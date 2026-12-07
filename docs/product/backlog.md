@@ -6,6 +6,25 @@ it is. Evidence for each item is in the [assessment](assessment.md).
 Size: **S** is a day or less, **M** a few days, **L** a week or more.
 Status: **Broken**, **Incomplete**, **Missing** or **Wrong for Musicat**, as in the assessment.
 
+## Owner decisions, December 7, 2026
+
+- Sonora's updater is disabled entirely until Musicat has its own secure update infrastructure.
+- Inherited Sonora services are off by default. Every remaining Sonora endpoint, telemetry call,
+  link and integration is audited.
+- YouTube Music search stays on by default, with a clear disclosure that queries leave Musicat
+  and a toggle that persists.
+- Private library metadata is never sent to an outside service without the listener's permission.
+- Sonora's Discord links go. Listener-facing Sonora branding becomes Musicat. Upstream
+  attribution and license notices stay.
+- Album, artist and shared-playlist hearts are hidden until they work.
+- Actionable failure toasts stay until dismissed, resolved or no longer relevant.
+- LRCLIB may become a lyrics fallback when Musicat has no suitable lyrics, subject to recording
+  verification, privacy requirements and the lyrics research.
+- Related fixes are grouped into reviewable pull requests rather than one per fix.
+- After P0: Home, a basic client-side radio over the existing library (no permanent
+  recommendation architecture), queue management and saving queues, a Musicat account section,
+  then Desktop parity.
+
 ## P0: before any friend runs a native build
 
 A friend should never get Sonora installed over Musicat, never have their library's metadata sent
@@ -13,9 +32,9 @@ to a server nobody told them about, and never press a button that always fails.
 
 | # | Item | Status | Size | Notes |
 |---|---|---|---|---|
-| 1 | Stop the updater from following Sonora's releases: off and hidden in Musicat builds until Musicat has its own release feed | Wrong for Musicat | S | `state/src/updates/mod.rs:24`, defaults at `state/src/settings.rs:933-934`. An installed build would install Sonora silently. |
-| 2 | Turn off Sonora's outbound services by default: official Sessions server, Discord cover upload, "Get Sonora" button, the install counter. Show the provider button only for https links | Wrong for Musicat | S | `listening/server.rs:10`, `artwork/src/lib.rs:28`, `discord/mod.rs:826-844`, `usage.rs:10`. |
-| 3 | Say that searches also go to YouTube Music, and give a switch to keep search inside Musicat. Rewrite `docs/PRIVACY.md` for Musicat | Missing | S | `state/src/search.rs` `ask_outside`. |
+| 1 | Disable Sonora's updater entirely: no release checks, no update card, no update settings, until Musicat has its own secure update infrastructure | Wrong for Musicat | S | `state/src/updates/mod.rs:24`, defaults at `state/src/settings.rs:933-934`. An installed build would install Sonora silently. |
+| 2 | Turn off Sonora's outbound services by default: official Sessions server, Discord cover upload, "Get Sonora" button, the install counter. Show the provider button only for https links. Audit every remaining Sonora endpoint, telemetry call and link | Wrong for Musicat | S | `listening/server.rs:10`, `artwork/src/lib.rs:28`, `discord/mod.rs:826-844`, `usage.rs:10`. |
+| 3 | Keep YouTube Music search on by default, disclose that queries go to YouTube Music, and add a persistent switch. Rewrite `docs/PRIVACY.md` for Musicat | Missing | S | `state/src/search.rs` `ask_outside`. |
 | 4 | Hide the album, artist and shared-playlist hearts when the provider cannot save them | Broken | S–M | Needs a typed capability the views can ask (`music::features`). `screens/artist.rs:582`, `screens/detail.rs:616`, `client.rs:693-748`. |
 | 5 | Search page: a suggestion click plays (cause to reproduce first) and leaves the page in a sensible state; a loading state instead of "No matches"; no empty Browse heading | Broken | M | `screens/search.rs:1308-1340,1416-1440,1562-1576,1891-1927`. |
 | 6 | The failure toast stays while it offers an action, pauses on keyboard focus, and says the song was skipped | Incomplete | S | `state/src/toast.rs:8`, `state/src/playback.rs:4376-4394`, `chrome/toasts.rs`. |
@@ -28,7 +47,7 @@ Where every session starts and what keeps the music going.
 | # | Item | Status | Size | Notes |
 |---|---|---|---|---|
 | 8 | Musicat Home: Continue listening, recently played (local history), recently added, albums, library mixes. Stop retrying an empty feed | Incomplete | L | Port Desktop's on-device Home (`src/widgets/musicat-home/`). "Recently added" needs a date-added column in the listing. Check that `tracks` has one; reading an existing column is not a schema change. |
-| 9 | Radio and autoplay for Musicat tracks, built in the client from the library listing (same artist, album, era, likes) | Missing | M | Implement `music::features::Radio` in `crates/musicat`. Lights up "Start radio", the queue toggle and similar shelves with no backend work. |
+| 9 | A basic radio and autoplay for Musicat tracks, built in the client from the library listing (same artist, album, era, likes), with no permanent recommendation architecture | Missing | M | Implement `music::features::Radio` in `crates/musicat`. Lights up "Start radio", the queue toggle and similar shelves with no backend work. |
 | 10 | Save the queue as a playlist | Missing | S | Queue header in `chrome/aside.rs:1202-1262`. Uses `create_playlist` and `add_track_to_playlist`. |
 | 11 | A Musicat account section: who is signed in, invite a friend, sign out (revoking the session), change password. Musicat's own card and sign-in on Accounts | Incomplete | M | `screens/settings/accounts.rs`, `crates/musicat/src/lib.rs:55-61,136-139`. |
 | 12 | Hide settings that never apply to a Musicat-only listener: Sessions, the Discord "Get Sonora" row, update rows, outside lyrics sources, offline and downloads, music folders, radio stations | Wrong for Musicat | M | Gate on the active provider rather than delete, so Sonora's own code stays mergeable. |
@@ -67,7 +86,7 @@ Where every session starts and what keeps the music going.
 | Saving albums and artists | A backend decision: there are no album or artist like tables |
 | Genres in Browse and genre pages | Checking whether `tracks` carries a genre column for listeners; if not, a backend change |
 | Server-side search, artist and playlist search tabs | The search benchmark and decisions 0004 and 0005 |
-| Lyrics fallback to LRCLIB for Musicat tracks with none | A lyrics product decision: Musicat is meant to be the one lyrics API |
+| Lyrics fallback to LRCLIB for Musicat tracks with no suitable lyrics | Allowed by the owner, subject to recording verification, privacy requirements and the lyrics research |
 | Downloads and offline play | A decision on keeping signed uploads on the device |
 | Owner tools (uploads, songs table, health, backups) in native | After the listener path reaches parity |
 

@@ -8,7 +8,8 @@ pages cover the product.
 |---|---|
 | [Assessment](assessment.md) | Area by area: what Sonora already does, what Musicat added, what is incomplete, broken or missing, and how it compares |
 | [Backlog](backlog.md) | Every improvement, ranked by what a listener notices, with evidence and size |
-| [Milestone 1](milestone-1.md) | The first concrete milestone: a build a friend can use without surprises |
+| [Milestone 1](milestone-1.md) | The first milestone: a build a friend can use without surprises |
+| [Progress](progress.md) | What has been done, how it was checked, and what is still owed |
 
 ## How this was assessed
 
