@@ -84,7 +84,7 @@ Where every session starts and what keeps the music going.
 | Listen Together on Musicat's Realtime, replacing Sonora Sessions | The synchronization investigation |
 | Plays reported to Musicat, so history and "play again" follow the listener across devices | The synchronization investigation (it writes the shared activity tables) |
 | Saving albums and artists | A backend decision: there are no album or artist like tables |
-| Genres in Browse and genre pages | Checking whether `tracks` carries a genre column for listeners; if not, a backend change |
+| Genres in Browse and genre pages | `tracks` has `genre` and `created_at` columns (checked December 7 on the local stack), so a genre list and "new" shelves need only a client read. Not scheduled yet. |
 | Server-side search, artist and playlist search tabs | The search benchmark and decisions 0004 and 0005 |
 | Lyrics fallback to LRCLIB for Musicat tracks with no suitable lyrics | Allowed by the owner, subject to recording verification, privacy requirements and the lyrics research |
 | Downloads and offline play | A decision on keeping signed uploads on the device |

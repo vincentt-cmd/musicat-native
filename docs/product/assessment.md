@@ -69,7 +69,7 @@ Musicat build.
 | | |
 |---|---|
 | Musicat | Library first, YouTube Music in its own section, version labels, exact-recording playback, find another version (#9). |
-| Broken (seen December 7) | Clicking a song in the search page's suggestion dropdown did not start playback, and the page then showed an empty "Browse" heading while the field still held the query. The page shows results only after a full search runs (`screens/search.rs:1562-1576,1891-1927`). Why playback did not start is not confirmed yet. |
+| Broken (seen December 7) | Clicking a song in the search page's suggestion dropdown did not start playback, and the page then showed an empty "Browse" heading while the field still held the query. The page shows results only after a full search runs (`screens/search.rs:1562-1576,1891-1927`). Retested December 7: suggestion rows played by click (4 times, including from a fresh launch) and by Enter. In the earlier reports, two songs had no audio file on the local stack, so storage returned 404 and the failure toast appeared. Two synthetic first clicks never reached the app. The empty Browse page is fixed in #12. |
 | Broken | The full results list shows "No matches" while the Musicat listing is still loading; it never checks `is_loading()` (`screens/search.rs:1416-1440`). |
 | Broken | Browse draws a heading over nothing, because Musicat has no genres (`screens/search.rs:1308-1340`). |
 | Incomplete | The best-match card shows no version label or album, unlike the rows below it (`screens/search.rs:1150-1158`). Artist and playlist tabs are always empty for Musicat. |
