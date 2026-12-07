@@ -3,6 +3,25 @@
 The newest entry is first. Each entry says what was done, how it was checked, and what is still
 owed. Append; do not rewrite old entries.
 
+## December 7, 2026: Milestone 2 started
+
+### Done
+
+- #15, queue saving (base #9):
+  - each account keeps its own saved queue, put aside on sign-out and returned on sign-in
+  - a queue never carries over to another account
+  - Save as playlist in the queue header saves the song playing and what is lined up after it
+- #16, Musicat account section (base #9, separate so it can be reviewed alone):
+  - Your account on Settings → Accounts: email and Change password (checks the current password first)
+  - sign-out ends the session on Musicat's server too
+- Radio (item 9) belongs to the architecture/benchmark session.
+
+### Owed after the search benchmark finishes
+
+- Local clippy and tests on #11, #12, #15 and #16.
+- Test-profile passes for #15 (restart, account switch, save as playlist) and #16 (sign-out
+  revokes, password change failures and success on a disposable account).
+
 ## December 7, 2026: Milestone 1 pull requests open
 
 ### Done
