@@ -110,6 +110,34 @@ from unfinished execution. The tests must also show that a prolonged provider ou
 healthy jobs, and that a manually retried job gets a fresh stall allowance. No other features in
 this milestone. A retry interface belongs to the owner tools in the backlog (PR #14).
 
+### Results, December 7 (local, between benchmark runs)
+
+The other session ran #3's tests first: SQL 9/9, concurrency 3/3 (after a test fix, `4b59aac`) and
+unit tests 5/5. #4's tests ran on separate throwaway databases, never at the same time as #3's:
+
+| Test | Result |
+|---|---|
+| `lyrics_worker_finish.sql` | 11/11, on #4's schema and on #3's schema plus the migration |
+| Mutation checks (the migration broken on purpose) | 7 of 7 caught |
+| #3's SQL and concurrency tests on #4's schema | 9/9 and 3/3 |
+| Unit tests and `deno check` | 8/8, clean |
+| End-to-end fault cases: real PostgREST and media function, LRCLIB stubbed, no other network | 10/10 |
+
+The end-to-end cases cover part 2's table:
+- 1: killed mid-job.
+- 2: two runs at once.
+- 3: a stale run publishes nothing, including its job row.
+- 4 and 8: finished twice, with no duplicates.
+- 6: always crashing; parked, then retried by hand.
+- 7: a batch cut off by a time limit.
+- Two outage cases: failing fast over six runs, and hanging within the run's time.
+
+**Confirmed and fixed:** counting a stall at claim time parked every job of a batch that was cut off
+(5 of 5, though one had begun). Following the owner's instruction, `7365215` counts the stall when a
+run begins a job (`lyrics_worker_start`, under its lease). After the fix, only the job that began is
+parked. Outages, misses and timing upgrades never stall, and a manual retry gets a fresh allowance.
+Case 5 (the owner's lock) is covered by #3's tests. #4 is now waiting for independent review.
+
 ### Order after the benchmark
 
 1. #3 and #4: the SQL cases, the two-transaction concurrency test and the Deno unit tests, on the
