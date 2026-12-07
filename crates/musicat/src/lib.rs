@@ -4,6 +4,7 @@
 
 pub(crate) mod auth;
 mod client;
+mod collection;
 mod lyrics;
 mod playback;
 
@@ -11,6 +12,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
+use music::features::PlaylistOrder;
 use music::{
     Catalog, Features, MusicApi as _, MusicProvider, PromptSink, ProviderSession, Shape, SignIn,
     SignInFailure, SignInProblem,
@@ -139,7 +141,7 @@ impl MusicProvider for MusicatProvider {
 fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSession {
     ProviderSession {
         profile,
-        features: Features::default(),
+        features: Features::default().with::<dyn PlaylistOrder>(Arc::new(client.clone())),
         api: Arc::new(client.clone()),
         playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),
