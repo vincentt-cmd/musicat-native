@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Search lists your Musicat results first and YouTube Music's in a section of its own below, each section loading on its own.
 - Search results name the version of a song, such as Live, Session, Acoustic, Edit or Remaster, and songs with the same name show their album.
 - When a song cannot be played, the message offers Find another version, which searches for the song so you can pick another recording.
+- Turn off Also search YouTube Music under Settings → General to keep what you type in search inside Musicat. It is on by default, and the setting says that your searches go to YouTube Music.
 - Copy a cover's image address from the full-size cover view.
 - Rearrange the title bar, sidebar and player bar: right-click the title bar and pick Customize panels, then drag buttons between the bars, back onto the page to remove them, or in from the page to add new ones like Equalizer, Quick search and Members.
 - Turn on Open at login in Settings → General to have Sonora start when you log in to your computer.
@@ -31,6 +32,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Musicat no longer looks for or installs updates, since the updates it followed were Sonora's. It returns once Musicat has its own update service.
+- Musicat no longer offers to count its installation on Sonora's server.
+- Sessions start only once you choose a server in Settings → Sessions: your own, or Sonora's official server if you turn it on.
+- Your Discord status no longer carries a Get Sonora button, is named after the service you listen on, and leaves out a link that only Musicat can open.
+- Your Discord status finds a cover online or uploads one only when you turn on Find covers online or Upload covers, and uploads go to Sonora's cover server only if you turn that on.
+- The window, taskbar, tray and system media controls say Musicat, and so do the app's messages.
 - Clearing the search in a song list scrolls back to the song you picked.
 - New Releases is no longer in the sidebar by default. Add it back from Customize panels.
 

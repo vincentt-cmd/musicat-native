@@ -193,7 +193,6 @@ pub(in crate::screens::settings) fn preview(
     let paused = playback.track().is_some() && !playback.wants_playing();
     let on = settings.discord_presence();
     let name = settings.discord_name();
-    let sonora_button = settings.discord_sonora_button();
     let provider_button = settings.discord_provider_button();
     let local_art = settings.artwork_for_local_files();
 
@@ -209,6 +208,13 @@ pub(in crate::screens::settings) fn preview(
             Some((slug, name, name))
         });
     let local = sample.id.as_ref().is_some_and(music::TrackId::is_local);
+    // music whose own art cannot be shared shows a cover only when the listener allowed a lookup
+    // by name, as the status itself does
+    let public_art = sample
+        .id
+        .as_ref()
+        .and_then(|id| session.provider_for(id))
+        .is_some_and(|provider| provider.public_art());
     // a local track belongs to the local files, so the button it would have stood for is the
     // one of the service in use, and there is none to offer while no service is
     let listen_on = match local {
@@ -249,7 +255,7 @@ pub(in crate::screens::settings) fn preview(
         let next = Duration::from_secs(1) - Duration::from_nanos(u64::from(elapsed.subsec_nanos()));
         state.tick.after(next, window, cx);
     }
-    let art = match hidden || local && !local_art {
+    let art = match hidden || !public_art && !local_art {
         true => None,
         false => sample.large_cover(cx),
     };
@@ -308,18 +314,6 @@ pub(in crate::screens::settings) fn preview(
             }),
         });
     }
-    buttons.push(Link {
-        id: "discord-preview-sonora-button",
-        label: t!("get-sonora"),
-        on: sonora_button,
-        press: on.then(|| -> Press {
-            Box::new(cx.listener(move |this, _, _, cx| {
-                this.settings.update(cx, |settings, cx| {
-                    settings.set_discord_sonora_button(!sonora_button, cx)
-                });
-            }))
-        }),
-    });
     // with the status off the card shows only what the status would
     buttons.retain(|link| link.on || link.press.is_some());
 

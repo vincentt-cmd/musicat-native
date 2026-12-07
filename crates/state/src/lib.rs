@@ -121,9 +121,14 @@ pub use sponsorblock::SponsorBlock;
 pub use tags::{TagState, Tags};
 pub use toast::{Outcome, Target, Toast, ToastAction, Toasts};
 pub use updates::{
-    Channel, Release, UpdateState, Updates, commit, start_staged, updates_itself, version,
+    Channel, Release, UpdateState, Updates, commit, start_staged, updates_enabled, updates_itself,
+    version,
 };
 pub use usage::Usage;
+
+/// The name the app goes by wherever the system shows it: the window title, the taskbar, the
+/// tray and the system's media controls.
+pub const APP_NAME: &str = "Musicat";
 pub use vault::CACHE_GB_RANGE;
 pub use wake::Wake;
 pub use window_shape::{apply_window_rounding, install_rounded_window_hook};

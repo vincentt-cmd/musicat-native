@@ -80,9 +80,11 @@ impl SettingsView {
             .then_some([Slot::AutoUpdate, Slot::Channel])
             .into_iter()
             .flatten();
+        // with updates off in this build, the version is all the group has to say
+        let checks = state::updates_enabled().then_some(Slot::Updates);
         vec![
             Group::new("settings-group-updates")
-                .rows([Slot::Version, Slot::Updates].into_iter().chain(itself)),
+                .rows([Slot::Version].into_iter().chain(checks).chain(itself)),
             Group::new("settings-group-project").rows([Slot::Log, Slot::License, Slot::Source]),
         ]
     }
@@ -114,6 +116,9 @@ impl SettingsView {
                 t!("update-downloading", name = release.version.as_str())
             }
             (UpdateState::Failed, false) => t!("update-failed"),
+            (UpdateState::Quiet, false) if !state::updates_enabled() => {
+                t!("settings-update-status-off")
+            }
             (UpdateState::Quiet, false) if !updates.can_check() => {
                 t!("settings-update-status-managed")
             }
@@ -157,9 +162,14 @@ impl SettingsView {
                 this.updates.update(cx, |updates, cx| updates.check(cx));
             }));
 
+        // a build that never looks for updates offers no button to look
+        let control = match state::updates_enabled() {
+            true => check.into_any_element(),
+            false => div().into_any_element(),
+        };
         Row::new(
             t!("settings-version-title", version = version.as_ref()),
-            check.into_any_element(),
+            control,
         )
         .status(status)
         .into_any_element()
