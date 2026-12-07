@@ -3,6 +3,33 @@
 The newest entry is first. Each entry says what was done, how it was checked, and what is still
 owed. Append; do not rewrite old entries.
 
+## December 7, 2026: review follow-ups on #15 and #16; Home started
+
+### Done
+
+- #15 (queue):
+  - A queue saved with no account goes only to the sign-in this computer kept. A fresh sign-in drops it.
+  - Restored songs are checked with the account before anything shows.
+  - Sign-out empties the in-memory queue, local files included.
+  - Save as playlist reads the playlist back and reports full, partial, failed or unchecked results.
+- #16 (account):
+  - Sign-out is now local first, with the server revoke in the background.
+  - Tokens are written to disk only while that same session is still the stored one.
+  - Debug output of credentials is redacted.
+  - The PR records the exact semantics: the refresh token is revoked at once; the access token stays valid until it expires.
+- #17, Musicat Home (base #9): Recently played (from `plays`), Recently added (`tracks.created_at`) and From the library.
+
+### Findings that need the owner
+
+- Musicat playlists can't hold a song twice: `playlist_tracks` is keyed by (playlist_id, track_id). Saving a queue keeps each song once; keeping repeats needs a schema change.
+- After sign-out, an already-issued access token stays usable until it expires: PostgREST and the media function's `getClaims` check only the signature and expiry. The window is the project's JWT expiry, which I haven't checked in production.
+- The local stack's auth emulation revokes every token on logout, ignoring `scope`, and has no password change. Confirming #16 against real Supabase needs the owner to pick a project and a disposable account.
+- Desktop's "Your mixes" is close to radio. Asked the radio session before building it.
+
+### Owed after the search benchmark finishes
+
+- Local clippy and tests on #11, #12, #15, #16 and #17, and the test-profile passes listed in each PR.
+
 ## December 7, 2026: Milestone 2 started
 
 ### Done
