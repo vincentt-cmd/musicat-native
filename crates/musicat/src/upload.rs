@@ -211,7 +211,11 @@ impl LibraryUploads for MusicatClient {
             )
             .await
             .context("cannot look for the uploaded song")?;
-        Ok(rows.into_iter().next().map(|row| row.id))
+        let found = rows.into_iter().next().map(|row| row.id);
+        if found.is_some() {
+            self.forget_listing();
+        }
+        Ok(found)
     }
 
     async fn commit(&self, commit: UploadCommit<'_>) -> Result<Committed> {
@@ -258,6 +262,7 @@ impl LibraryUploads for MusicatClient {
                     .into_iter()
                     .next()
                     .context("musicat wrote the song without answering its id")?;
+                self.forget_listing();
                 Ok(Committed::Row {
                     track_id: row.id,
                     already: false,

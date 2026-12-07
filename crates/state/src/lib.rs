@@ -447,7 +447,15 @@ pub fn init(
     });
     let radio_stations =
         cx.new(|cx| RadioStations::new(session.clone(), database.clone(), io.clone(), cx));
-    let uploads = cx.new(|cx| Uploads::new(session.clone(), database.clone(), io.clone(), cx));
+    let uploads = cx.new(|cx| {
+        Uploads::new(
+            session.clone(),
+            library.clone(),
+            database.clone(),
+            io.clone(),
+            cx,
+        )
+    });
     let usage = cx.new(|cx| Usage::new(session.clone(), database, io.clone(), cx));
     let pins = cx.new(|cx| Pins::new(settings.clone(), library.clone(), session.clone(), cx));
     let potoken = potoken::attach(cx);

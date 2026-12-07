@@ -443,6 +443,15 @@ impl MusicatClient {
         Ok(rows)
     }
 
+    /// Drops the last listing, so the next one reads a song added since.
+    pub(crate) fn forget_listing(&self) {
+        *self
+            .0
+            .listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
     /// The row of track `id`, from the listing when it is there and from the project otherwise.
     pub(crate) async fn row(&self, id: &str) -> Result<Row> {
         let held = self

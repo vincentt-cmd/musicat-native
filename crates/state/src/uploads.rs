@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use gpui::{AsyncApp, Context, Entity, Task, WeakEntity};
@@ -21,7 +21,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use storage::Database;
 
-use crate::{Io, Outcome, Session, SessionEvent, Shelf, Toasts, join};
+use crate::{Io, Library, Outcome, Session, SessionEvent, Shelf, Toasts, join};
 
 /// The extension of the files this queue takes.
 const FLAC: &str = "flac";
@@ -36,6 +36,10 @@ const LINK_TRIES: usize = 3;
 /// How many picked files are read at once: enough to keep the disk busy, few enough to leave
 /// the blocking threads for the rest of the app.
 const READ_PARALLEL: usize = 3;
+
+/// How often a long run of uploads has the library read again, so new songs show up while the
+/// rest are still on their way without reading a big library after every song.
+const LIBRARY_REFRESH: Duration = Duration::from_secs(60);
 
 /// One picked file and how far its upload got. Kept whole in the database, never with a link or
 /// a token.
@@ -164,6 +168,7 @@ pub struct Running {
 /// provider lets this account upload.
 pub struct Uploads {
     session: Entity<Session>,
+    library: Entity<Library>,
     database: Database,
     io: Io,
     /// The account and project the queue belongs to, while one that uploads is signed in.
@@ -182,11 +187,15 @@ pub struct Uploads {
     run_task: Option<Task<()>>,
     load_task: Option<Task<()>>,
     tick_task: Option<Task<()>>,
+    /// Songs that reached the library since it was last read again, and when that was.
+    added: usize,
+    refreshed_at: Instant,
 }
 
 impl Uploads {
     pub fn new(
         session: Entity<Session>,
+        library: Entity<Library>,
         database: Database,
         io: Io,
         cx: &mut Context<Self>,
@@ -199,6 +208,7 @@ impl Uploads {
         .detach();
         let mut uploads = Self {
             session,
+            library,
             database,
             io,
             destination: None,
@@ -213,6 +223,8 @@ impl Uploads {
             run_task: None,
             load_task: None,
             tick_task: None,
+            added: 0,
+            refreshed_at: Instant::now(),
         };
         uploads.load(cx);
         uploads
@@ -772,6 +784,7 @@ impl Uploads {
                 {
                     Toasts::show(Outcome::Done, "toast-uploads-finished", cx);
                 }
+                this.refresh_library(cx);
                 cx.notify();
             })
             .ok();
@@ -809,8 +822,31 @@ impl Uploads {
         Some((item, sent, cancel))
     }
 
+    /// Has the library read again when songs reached it since the last time, so they show up on
+    /// its pages without a manual refresh.
+    fn refresh_library(&mut self, cx: &mut Context<Self>) {
+        if self.added == 0 {
+            return;
+        }
+        self.added = 0;
+        self.refreshed_at = Instant::now();
+        self.library
+            .update(cx, |library, cx| library.refresh(Shelf::Streaming, cx));
+    }
+
     /// Applies how one upload ended. Answers whether the queue carries on.
     fn end(&mut self, outcome: Ended, cx: &mut Context<Self>) -> bool {
+        let landed = self.running.as_ref().is_some_and(|running| {
+            self.items
+                .iter()
+                .any(|item| item.id == running.id && matches!(item.step, Step::Done { .. }))
+        });
+        if landed {
+            self.added += 1;
+            if self.refreshed_at.elapsed() >= LIBRARY_REFRESH {
+                self.refresh_library(cx);
+            }
+        }
         self.running = None;
         self.tick_task = None;
         let go_on = match outcome {
