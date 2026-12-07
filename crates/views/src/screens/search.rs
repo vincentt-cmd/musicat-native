@@ -1016,18 +1016,32 @@ impl SearchView {
             Some(versions) => SharedString::from(format!("{versions} · {artists}")),
             None => artists,
         };
+        let open = link.clone().map(|url| {
+            Button::new(("search-outside-open", place))
+                .ghost()
+                .small()
+                .label(t!("search-outside-open", source = outside.name))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    cx.open_url(&url);
+                })
+        });
         Card::new((outside.kind, place), track.name.clone())
             .cover(track.cover.as_deref().map(str::to_owned))
             .fallback("icons/music.svg")
             .when(track.explicit, |card| card.explicit())
             .trailing(
                 div()
+                    .flex()
                     .flex_none()
+                    .items_center()
+                    .gap_2()
                     .whitespace_nowrap()
                     .text_size(theme.text(Text::Small))
                     .text_color(theme.muted_foreground)
                     .font_features(tabular())
-                    .child(clock(track.duration)),
+                    .child(clock(track.duration))
+                    .children(open),
             )
             .meta(ui::ClippedText::new("meta", meta))
             .when_some(link, |card, url| {
