@@ -8,6 +8,7 @@ mod collection;
 mod invite;
 mod lyrics;
 mod playback;
+mod radio;
 
 use std::sync::Arc;
 
@@ -147,7 +148,9 @@ impl MusicProvider for MusicatProvider {
 fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSession {
     ProviderSession {
         profile,
-        features: Features::default().with::<dyn PlaylistOrder>(Arc::new(client.clone())),
+        features: Features::default()
+            .with::<dyn PlaylistOrder>(Arc::new(client.clone()))
+            .with::<dyn music::features::Radio>(Arc::new(radio::MusicatRadio::new(client.clone()))),
         api: Arc::new(client.clone()),
         playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),

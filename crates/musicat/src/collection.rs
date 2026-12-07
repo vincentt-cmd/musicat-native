@@ -95,7 +95,7 @@ struct Placed {
 
 impl MusicatClient {
     /// Reads every row a query answers, a page at a time.
-    async fn every<T: DeserializeOwned>(
+    pub(crate) async fn every<T: DeserializeOwned>(
         &self,
         table: &str,
         query: &[(&str, String)],
