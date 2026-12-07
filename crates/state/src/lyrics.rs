@@ -1,10 +1,11 @@
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Entity, Task};
-use logic::lyrics::{allowed, awaits_better, gather, ordered_with_romanizer, sole};
+use logic::lyrics::{Gathered, allowed, awaits_better, gather, ordered_with_romanizer, sole};
 use lyrics::LOCAL;
 use lyrics::romanize::{Romanizer, Scripts};
 use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId, TrackKey, WritingSystem};
@@ -23,6 +24,23 @@ pub enum LyricsState {
 }
 
 const SAVE_DELAY: Duration = Duration::from_millis(800);
+
+/// How long to wait before each recheck of a track whose sole source is still looking, while
+/// its lyrics are on screen. Musicat's queue runs every five minutes, so the waits reach a
+/// little past one run and then stop.
+const RECHECKS: [Duration; 8] = [
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(60),
+    Duration::from_secs(60),
+    Duration::from_secs(60),
+];
+/// How long a recheck gives the lyrics to be drawn after asking for a redraw. Lyrics drawn in
+/// that time are on screen; lyrics not drawn are behind a closed panel.
+const SEEN_WAIT: Duration = Duration::from_millis(400);
 
 /// How many tracks keep their answer in memory. The rest are read back from the cache database,
 /// so this only has to cover the track playing, the next one and a few just played.
@@ -44,6 +62,13 @@ pub struct Lyrics {
     /// The track with a sole source whose lyrics the listener has had on screen, and so the one
     /// such track that is looked up while it stays the followed one.
     wanted: Option<String>,
+    /// The next recheck of the followed track while its sole source is still looking, and how
+    /// many have been made. Following another track drops both.
+    recheck: Option<Task<()>>,
+    rechecks: usize,
+    /// When the lyrics were last drawn, which is how a recheck tells an open panel from a
+    /// closed one.
+    seen: Cell<Option<Instant>>,
     /// The answers looked at most recently, newest first.
     recent: VecDeque<(String, Found)>,
     store: Sheets,
@@ -177,6 +202,9 @@ impl Lyrics {
             following_query: None,
             waiting: None,
             wanted: None,
+            recheck: None,
+            rechecks: 0,
+            seen: Cell::new(None),
             recent: VecDeque::new(),
             store,
             unsaved: Vec::new(),
@@ -260,10 +288,11 @@ impl Lyrics {
                     while let Some((_, mut found)) = incoming.recv().await {
                         hits.append(&mut found);
                     }
-                    join(worker)
+                    let gathered = join(worker)
                         .await
-                        .map_err(|error| LyricsState::Failed(error.to_string()))?
-                        .is_empty()
+                        .map_err(|error| LyricsState::Failed(error.to_string()))?;
+                    // a source still looking has not failed, it has nothing yet
+                    gathered.answered.is_empty() && gathered.pending.is_empty()
                 }
             };
             if all_failed {
@@ -346,6 +375,8 @@ impl Lyrics {
         self.picked = false;
         self.settled = false;
         self.revision = self.revision.wrapping_add(1);
+        self.recheck = None;
+        self.rechecks = 0;
 
         let query = self.query(&track, &id, cx);
         self.waiting = None;
@@ -367,6 +398,61 @@ impl Lyrics {
     /// lyrics calls as it draws them.
     pub fn waits(&self) -> bool {
         self.waiting.is_some()
+    }
+
+    /// Notes that the lyrics are being drawn now. Whatever draws them calls this on every draw,
+    /// which keeps a recheck going only while they are on screen.
+    pub fn seen(&self) {
+        self.seen.set(Some(Instant::now()));
+    }
+
+    /// Waits and then looks the followed track up again, for a track whose sole source is still
+    /// looking. It stops once the waits run out, once another track is followed, and once the
+    /// lyrics are no longer drawn, when the track waits again for its lyrics to be on screen.
+    fn pend(&mut self, id: String, track: Track, cx: &mut Context<Self>) {
+        let Some(wait) = RECHECKS.get(self.rechecks).copied() else {
+            log::debug!(
+                "lyrics: {} is still pending after every recheck, stopping",
+                track.name
+            );
+            self.state = LyricsState::Missing;
+            cx.notify();
+            return;
+        };
+        self.rechecks += 1;
+        // nothing is settled while the source is still looking, so its answer can still go up
+        self.settled = false;
+        self.state = LyricsState::Loading;
+        cx.notify();
+        self.recheck = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let asked = Instant::now();
+            // whatever shows the lyrics redraws as they change, and only while it is on screen
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                return;
+            }
+            cx.background_executor().timer(SEEN_WAIT).await;
+            this.update(cx, |this, cx| {
+                this.recheck = None;
+                if this.following.as_deref() != Some(id.as_str())
+                    || this.wanted.as_deref() != Some(id.as_str())
+                {
+                    return;
+                }
+                if this.seen.get().is_none_or(|seen| seen < asked) {
+                    log::debug!("lyrics: {} is off screen, rechecks stop", track.name);
+                    this.wanted = None;
+                    this.waiting = Some(track);
+                    this.rechecks = 0;
+                    this.state = LyricsState::Idle;
+                    cx.notify();
+                    return;
+                }
+                log::debug!("lyrics: rechecking {} ({})", track.name, this.rechecks);
+                this.load(id, track, cx);
+            })
+            .ok();
+        }));
     }
 
     /// Looks up the followed track's lyrics once they are on screen, for a track that waited
@@ -747,6 +833,8 @@ impl Lyrics {
         self.following_query = None;
         self.waiting = None;
         self.wanted = None;
+        self.recheck = None;
+        self.rechecks = 0;
         self.hits.clear();
         self.chosen = 0;
         self.picked = false;
@@ -840,6 +928,8 @@ impl Lyrics {
         let remembered = self.recall(&id);
         let stored = remembered.is_none().then(|| self.stored(&id, &track, cx));
         let query = self.query(&track, &id, cx);
+        // a track whose sole source is still looking is asked about again while it is on screen
+        let only = sole(&self.providers, query.track.as_ref()).is_some();
         let ranking = Arc::new(self.ranking(query.clone()));
         let io = self.io.clone();
         cx.spawn(async move |this, cx| {
@@ -933,8 +1023,10 @@ impl Lyrics {
             this.update(cx, |this, cx| {
                 let current = this.finished(&id);
                 match answered {
-                    Ok(answered) => {
+                    Ok(Gathered { answered, pending }) => {
                         crate::Network::reached(cx);
+                        let replied = !answered.is_empty();
+                        let empty = ranked.is_empty() && !instrumental;
                         // Failed requests can leave old sheets in the cache that this ranking
                         // did not see.
                         let reusable = !this.reads_file(&id, cx)
@@ -963,6 +1055,21 @@ impl Lyrics {
                                 ranking.scripts,
                                 cx,
                             );
+                        }
+                        // A sole source still looking is asked again, and one that failed is a
+                        // failure rather than a track with no lyrics. Neither is kept as an
+                        // answer, so the next look asks again.
+                        if current && only && empty {
+                            match (pending.is_empty(), replied) {
+                                (false, _) => this.pend(id.clone(), track.clone(), cx),
+                                (true, false) => {
+                                    this.state = LyricsState::Failed(
+                                        "the lyrics source did not answer".to_owned(),
+                                    );
+                                    cx.notify();
+                                }
+                                (true, true) => {}
+                            }
                         }
                     }
                     Err(error) => {
