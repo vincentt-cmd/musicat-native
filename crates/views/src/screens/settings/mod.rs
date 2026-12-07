@@ -1397,7 +1397,7 @@ impl SettingsView {
             Slot::LocalFolder => self.local_folder_row(cx),
             Slot::SubsonicLibrary => self.subsonic_library_row(cx),
             Slot::AccountEmail => self.account_email_row(cx),
-            Slot::AccountPassword => self.account_password_row(cx),
+            Slot::AccountPassword => self.account_password_row(),
             Slot::Folders => self.folders(cx),
             Slot::RadioLink => self.radio_link_row(cx),
             Slot::Stations => self.stations(cx),

@@ -152,7 +152,7 @@ impl SettingsView {
     }
 
     /// Opens the dialog that changes the signed-in account's password.
-    pub(super) fn account_password_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn account_password_row(&self) -> AnyElement {
         self.row(
             t!("settings-account-password"),
             Button::new("change-password")
