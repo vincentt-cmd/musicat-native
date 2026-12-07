@@ -85,6 +85,7 @@ toast-restore-failed = { $name } could not sign back in, so Sonora carried on wi
 toast-session-invalidated = Your { $name } session was invalidated
 toast-sign-in = Sign in
 toast-track-unplayable = { $name } could not be played
+toast-find-version = Find another version
 toast-playback-stopped = Playback stopped after several tracks in a row could not be played
 toast-track-timed-out = { $name } timed out. Check your connection
 toast-playback-timed-out = Playback stopped after several tracks in a row could not be played. The last one timed out, so check your connection

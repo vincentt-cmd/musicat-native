@@ -4373,16 +4373,19 @@ impl Playback {
                             }
                         }
                     }
-                    false => Toasts::linked(
-                        Outcome::Failed,
-                        match timed_out {
+                    false => {
+                        let key = match timed_out {
                             true => "toast-track-timed-out",
                             false => "toast-track-unplayable",
-                        },
-                        name,
-                        target,
-                        cx,
-                    ),
+                        };
+                        let mut toast = Toast::new(Outcome::Failed, key).name(name).target(target);
+                        // another recording is the listener's choice: the button only searches
+                        // for the song, and nothing plays until they pick one
+                        if let Some(asked) = failed.as_ref().and_then(versions_query) {
+                            toast = toast.open("toast-find-version", Target::Search(asked));
+                        }
+                        Toasts::post(toast, cx);
+                    }
                 }
                 cx.emit(PlaybackEvent::EndedPlayback);
                 match (exhausted || self.intent == Intent::Pause, self.repeat) {
@@ -4675,6 +4678,24 @@ fn song_target(track: &Track) -> Option<Target> {
         .as_ref()
         .filter(|id| !id.is_station())
         .map(|id| Target::Song(SharedString::from(id.to_string())))
+}
+
+/// What the search for another recording of `track` asks: the song's name without its version
+/// and the first artist, so every version of it turns up. A station or a nameless track has
+/// no other version to find.
+fn versions_query(track: &Track) -> Option<SharedString> {
+    if track.id.as_ref().is_some_and(TrackId::is_station) {
+        return None;
+    }
+    let name = music::version::plain(&track.name);
+    if name.is_empty() {
+        return None;
+    }
+    let artist = track
+        .artist_refs
+        .first()
+        .map_or(&*track.artists, |artist| artist.name.as_str());
+    Some(format!("{name} {artist}").trim().to_owned().into())
 }
 
 /// Says which files handed in from the OS could not be opened. One file is named with its

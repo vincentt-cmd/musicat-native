@@ -184,6 +184,15 @@ impl Powerbar {
         cx.global::<Installed>().0.clone()
     }
 
+    /// Opens the search page with the full results for `query`, as Enter in the panel does. A
+    /// toast that offers another version of a song asks through here.
+    pub(crate) fn search_for(query: String, cx: &mut App) {
+        let Some(bar) = cx.try_global::<Installed>().map(|i| i.0.clone()) else {
+            return;
+        };
+        bar.update(cx, |_, cx| cx.emit(PowerbarEvent::Search(query)));
+    }
+
     pub fn toggle(window: &mut Window, cx: &mut App) {
         let Some(bar) = cx.try_global::<Installed>().map(|i| i.0.clone()) else {
             return;
