@@ -4,6 +4,27 @@ The newest entry is first. Each entry says what was done, what was verified and 
 is open, so that work can resume from this file without the conversation that produced it.
 Append a new entry; do not rewrite an old one.
 
+## December 7, 2026: research reports reconciled with ADRs; two of my own errors corrected
+
+- The seven December 7 research files are preserved under `docs/research/`, byte-identical to
+  the owner's copies.
+- Four read-only reviews checked them against the code. Their facts are in ADRs 0005, 0007,
+  0008 and 0009 and in [research-vs-code.md](research/research-vs-code.md). All proposals stay
+  proposals.
+- **Corrected:** ADR 0008 and the sync plan said the native client keeps nothing on disk and
+  the backend has no cursor or tombstones. Both were wrong (see the dated notes in each).
+  Gate B now compares PowerSync with a purpose-built SQLite projection under one correctness
+  oracle (S11), after a PowerSync packaging and licence check (S0).
+- Gate C now uses the five-term vocabulary (recording, audio version, provider listing,
+  playable asset, timeline compatibility), two-level labels and two merge rates.
+- **Found, not fixed (owner decisions):** the `track_lyrics` lock race in music-app's media
+  function; `track_removals` readable by all; the destructive `keepOnly` duplicate merge;
+  Desktop's silent SoundCloud-to-YouTube stand-in; My Wave and radio still on Liner's API;
+  native Listen Together defaulting to Sonora's server.
+- The unpushed `docs/architecture-synthesis` branch carries the same research commit (here as
+  a cherry-pick) and needs a rebase before it is pushed.
+- The frozen default runs continue at T3. No winner is selected.
+
 ## December 7, 2026: four decision gates; blind review tool ready
 
 - The owner asked for internal search, local-first sync, recording identity and federated search

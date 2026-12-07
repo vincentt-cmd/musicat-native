@@ -174,6 +174,28 @@ candidate's ranking confuses them. It cannot show how hand-tagged uploads behave
 lack ISRCs and carry inconsistent titles. The T0 group is the only real-upload evidence, and it
 is small.
 
+### 3.4 Revision after the identity research (December 7, 2026)
+
+The [recording-identity research](../recording-identity.md) separates terms that sections
+3.1–3.3 treated as one. The vocabulary is defined in
+[ADR 0009](../../decisions/0009-recording-identity.md). These changes apply to the evaluation
+and take precedence over 3.1–3.2 where they differ:
+
+- **Size:** about 500 groups, not 2,000, as section 4 already scopes it. More groups would not
+  change a decision before the human check measures the label error.
+- **Two-level labels.** Each pair is labelled at two levels: *same recording* (a remaster
+  counts as the same recording) and *same audio version* (it does not). A remaster is
+  therefore a positive pair at the first level and a negative pair at the second.
+- **Two merge rates**, reported separately: wrong-recording merges (target 0) and
+  wrong-version merges (reported, with its own target set by the owner). One rate would hide
+  which failure a matcher makes.
+- **ISRC is not proof on its own.** The matcher "ISRC equality only" is added as a negative
+  control: remasters and regional releases sometimes share or swap ISRCs, so its
+  wrong-version merges are counted.
+- **Out of scope:** timeline compatibility (whether lyrics, timed comments or a Listen
+  Together position can move between two audio versions). It needs audio alignment, which this
+  evaluation does not do.
+
 ## 4. Order of work and scope
 
 Sections 1–2 serve gate A (internal search, [0004](../../decisions/0004-library-search-engine.md)).

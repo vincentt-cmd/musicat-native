@@ -22,6 +22,42 @@ Musicat's lossless copy of the same recording. The mechanism will be measured by
 [federated search benchmark](../research/search/federated-search-benchmark.md), which is
 separate from the library-search benchmark (ADR 0004).
 
+## Research input, December 7, 2026 (proposals, not decisions)
+
+From [backend-architecture.md](../research/backend-architecture.md),
+[recording-identity.md](../research/recording-identity.md) and the
+[synthesis](../research/architecture-synthesis.md), checked against the code:
+
+- **Typed outcomes per provider.** Each source answers with one of: results, empty, timeout,
+  offline, refused (auth), rate limited, error. Today's provider traits in `crates/music`
+  return untyped errors (`models.rs:710-718`, `search.rs:1356-1364`, `trouble.rs`), so a
+  section cannot yet say *why* it is empty. This is the first change the research asks for.
+- **A deadline and a concurrency limit per provider**, not one for the whole search. A slow
+  source ends as "timeout" in its own section; the others are unaffected.
+- **An outage is never cached as a miss.** Only a real "empty" may be cached; timeouts,
+  refusals and rate limits are not.
+- **Reuse the existing traits.** `MusicProvider`/`MusicApi` and `state::Search`'s debounce,
+  abort and preview already cover most of the per-query lifecycle. The research does not
+  justify a new framework.
+- **No silent substitution.** A result from one source is never played as another source's
+  recording without the listener's choice. Read from code: Desktop already does this for
+  Musicat tracks (`streamResolver.ts:184-200`). It does not for SoundCloud: a failed
+  SoundCloud stream silently falls back to a YouTube stand-in (`streamResolver.ts:117-130`).
+  Desktop also drops a SoundCloud result that matches a YouTube result within 10 s of
+  duration, which can hide a distinct version. Both conflict with the rules above. They are
+  recorded here, not changed.
+
+**Where the fan-out runs stays open.** The research weighs a server aggregator against client
+fan-out. Read from code: native's Session holds one streaming client; `musicat-welcome` has no
+external sections; Edge Functions today are media, tags, popular, cover and backup. A server
+aggregator would add a shared rate-limit quota across all listeners, provider credentials on the
+server, an extra hop of latency, and the server seeing every listener's queries. The candidate
+split is: keyless public catalogues are queried from the client; a server adapter only where a
+provider needs a secret or the client cannot reach it. The
+[federated benchmark](../research/search/federated-search-benchmark.md) measures it. If it
+shows a server adapter is needed, [0006](0006-backend-runtime.md)'s reopen trigger (a feature
+needing a service Edge Functions cannot provide well) is checked then.
+
 ## Product rules already given (December 6, 2026)
 
 - Musicat, YouTube Music and SoundCloud results appear in one ranked list, labelled by source.
