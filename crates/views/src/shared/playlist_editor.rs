@@ -16,6 +16,8 @@ pub(crate) enum Edit {
         addition: Addition,
         shelf: Shelf,
     },
+    /// A new playlist on the account from the queue's songs, in their order.
+    SaveQueue(Vec<TrackId>),
     /// The name and the cover of an owned playlist.
     Details(Playlist),
     Delete(Playlist),
@@ -165,6 +167,9 @@ impl PlaylistEditor {
                 library.update(cx, |library, cx| {
                     library.create_playlist(name, addition, shelf, cx);
                 })
+            }
+            Edit::SaveQueue(tracks) if !name.is_empty() => {
+                library.update(cx, |library, cx| library.save_queue(name, tracks, cx))
             }
             Edit::Details(playlist) => {
                 let renamed = (!name.is_empty() && name != playlist.name).then_some(name);
@@ -355,7 +360,7 @@ impl Render for PlaylistEditor {
         let deleting = matches!(edit, Edit::Delete(_));
         let asking = plain(&edit);
         let title = match &edit {
-            Edit::Create { .. } => t!("playlist-create-title"),
+            Edit::Create { .. } | Edit::SaveQueue(_) => t!("playlist-create-title"),
             Edit::Details(_) => t!("playlist-edit-title"),
             Edit::Delete(_) => t!("playlist-delete-title"),
             Edit::Again { .. } => t!("playlist-again-title"),

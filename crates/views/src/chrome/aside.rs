@@ -17,9 +17,9 @@ use music::features::Radio;
 use music::{Contributor, RadioSeed, Shape, Track, TrackId, Voice};
 use router::{Destination, LibraryTab, Link as _};
 use state::{
-    Addition, AppSettings, ListenMode, Lyrics, LyricsState, Network, Playback, PlaybackState,
-    Queue, QueuePosition, QueueSections as Sections, QueueSlot as Slot, QueueView,
-    RomanizationScripts, Shelf, SideTab, Sonora, Whence,
+    AppSettings, ListenMode, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue,
+    QueuePosition, QueueSections as Sections, QueueSlot as Slot, QueueView, RomanizationScripts,
+    Shelf, SideTab, Sonora, Whence,
 };
 use ui::{
     ActiveTheme as _, Avatar, Button, Card, ClippedText, DraggedPin, Edge, Glowing as _, Initials,
@@ -1251,10 +1251,7 @@ impl Aside {
                                     .disabled(songs.is_empty())
                                     .on_click(move |_, window, cx| {
                                         PlaylistEditor::open(
-                                            Edit::Create {
-                                                addition: Addition::Tracks(songs.clone()),
-                                                shelf: Shelf::Streaming,
-                                            },
+                                            Edit::SaveQueue(songs.clone()),
                                             window,
                                             cx,
                                         );

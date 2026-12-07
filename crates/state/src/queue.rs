@@ -72,10 +72,15 @@ impl Queue {
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedOut => {
-                // the account's queue waits for its return, and the next account starts with its own
-                this.settings
+                // the account's queue waits for its return, and the next account starts with
+                // none of it, its local files included
+                let shelved = this
+                    .settings
                     .update(cx, |settings, cx| settings.shelve_resume(cx));
-                this.edit(cx, Order::purge)
+                match shelved {
+                    true => this.edit(cx, Order::empty),
+                    false => this.edit(cx, Order::purge),
+                }
             }
             SessionEvent::LocalChanged => this.refresh_local(cx),
             SessionEvent::SignedIn | SessionEvent::Reconnected | SessionEvent::WentOffline => {}

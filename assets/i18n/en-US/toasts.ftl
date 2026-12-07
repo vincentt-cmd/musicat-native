@@ -260,3 +260,11 @@ toast-sample-lasting = This one stays until you close it
 toast-sample-burst = Toast number { $name }
 toast-scrobble-key-refused = { $name } refused your API key
 toast-scrobble-key-refused-note = Since 1 December 2026, Last.fm only accepts Last.fm Pro accounts.
+toast-queue-saved = Saved { $count ->
+    [one] 1 song
+   *[other] { $count } songs
+} to { $name }
+toast-queue-saved-partly = { $name } holds only { $count } of the queue's songs. The others could not be added
+toast-queue-saved-none = { $name } was made, but none of the queue's songs could be added
+toast-queue-saved-unread = { $name } was made, but whether every song went in could not be checked
+toast-queue-saved-once = Songs in the queue more than once were saved once, since this playlist holds each song once

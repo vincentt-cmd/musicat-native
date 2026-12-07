@@ -786,6 +786,49 @@ fn dated<'a, K: Clone + Eq + Hash + 'a>(
 }
 
 /// The text forms of `ids`, which is how a provider takes a list of tracks.
+/// A playlist made from the queue, with how many songs went out, how many it holds now (`None`
+/// when it could not be read back) and how many repeats were left at their first place.
+struct SavedQueue {
+    playlist: Playlist,
+    sent: usize,
+    held: Option<usize>,
+    folded: usize,
+}
+
+impl SavedQueue {
+    /// What the toast says. Anything short of every song stays up until it is closed.
+    fn toast(&self) -> Toast {
+        let name = self.playlist.name.clone();
+        let toast = match self.held {
+            Some(held) if held >= self.sent => {
+                Toast::new(Outcome::Done, "toast-queue-saved").count(held)
+            }
+            Some(0) => Toast::new(Outcome::Failed, "toast-queue-saved-none").lasting(),
+            Some(held) => Toast::new(Outcome::Warning, "toast-queue-saved-partly")
+                .count(held)
+                .lasting(),
+            None => Toast::new(Outcome::Warning, "toast-queue-saved-unread").lasting(),
+        };
+        let toast = toast.name(name);
+        match self.folded {
+            0 => toast,
+            _ => toast.note("toast-queue-saved-once"),
+        }
+    }
+}
+
+/// `tracks` with each song at its first place only, and how many later places were left out.
+fn once(tracks: Vec<TrackId>) -> (Vec<TrackId>, usize) {
+    let total = tracks.len();
+    let mut seen = HashSet::new();
+    let kept: Vec<TrackId> = tracks
+        .into_iter()
+        .filter(|track| seen.insert(track.clone()))
+        .collect();
+    let folded = total - kept.len();
+    (kept, folded)
+}
+
 fn texts(ids: &[TrackId]) -> Vec<String> {
     ids.iter().map(TrackId::to_string).collect()
 }
@@ -2681,6 +2724,72 @@ impl Library {
             false => artists.retain(|known| known.id != artist.id),
             _ => {}
         }
+    }
+
+    /// Makes a playlist called `name` from the queue's `tracks`, in their order, and says how
+    /// much of it the provider took. The songs go in one by one, so one the provider turns down
+    /// leaves the rest in, and the toast counts what the playlist holds afterwards rather than
+    /// what was sent. A provider whose playlists hold a song once gets each song at its first
+    /// place, and the toast says so.
+    pub fn save_queue(&mut self, name: String, tracks: Vec<TrackId>, cx: &mut Context<Self>) {
+        let shelf = Shelf::Streaming;
+        self.mutate_playlist(
+            PlaylistMutation {
+                action: "save the queue as a playlist",
+                done: None,
+                name: None,
+                target: None,
+                invalidated: Vec::new(),
+                shelf,
+            },
+            move |client| async move {
+                let (tracks, folded) = match client.playlist_repeats() {
+                    true => (tracks, 0),
+                    false => once(tracks),
+                };
+                let id = client.create_playlist(&name).await?;
+                for track in &tracks {
+                    if let Err(error) = client.add_track_to_playlist(&id, &track.to_string()).await
+                    {
+                        log::warn!("library: a song of the queue did not go in: {error:#}");
+                    }
+                }
+                let (playlist, held) = match client.playlist(&id).await {
+                    Ok(detail) if detail.continuation.is_none() => {
+                        let held = detail.tracks.len();
+                        (detail.playlist, Some(held))
+                    }
+                    Ok(detail) => {
+                        let listed = client.playlist_tracks(&id).await;
+                        (detail.playlist, listed.ok().map(|listed| listed.len()))
+                    }
+                    Err(error) => {
+                        log::warn!(
+                            "library: the playlist made from the queue is unreadable: {error:#}"
+                        );
+                        let playlist = Playlist {
+                            id: shelf.id(id),
+                            name,
+                            owned: true,
+                            ..Default::default()
+                        };
+                        (playlist, None)
+                    }
+                };
+                Ok(SavedQueue {
+                    playlist,
+                    sent: tracks.len(),
+                    held,
+                    folded,
+                })
+            },
+            move |this, saved, cx| {
+                Toasts::post(saved.toast(), cx);
+                this.insert_playlist(saved.playlist, cx);
+                this.read_playlists(shelf, cx);
+            },
+            cx,
+        );
     }
 
     /// Creates a playlist called `name` and fills it with `addition`, which may be empty.
@@ -4871,4 +4980,22 @@ where
         }
     }
     Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use music::TrackId;
+
+    use super::once;
+
+    #[test]
+    fn a_repeated_song_keeps_its_first_place_and_the_order_holds() {
+        let ids = |names: &[&str]| -> Vec<TrackId> {
+            names.iter().map(|&name| TrackId::from(name)).collect()
+        };
+        let (kept, folded) = once(ids(&["a", "b", "a", "c", "b"]));
+
+        assert_eq!(kept, ids(&["a", "b", "c"]));
+        assert_eq!(folded, 2);
+    }
 }

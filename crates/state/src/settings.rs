@@ -2544,35 +2544,49 @@ impl AppSettings {
     /// The saved queue that `account` of `provider` picks up on signing in. A queue another
     /// account of the provider left is put aside for that account first, and this account's own
     /// comes back from where it was put aside. A queue saved before queues named their account
-    /// goes to whichever account signs in.
+    /// goes only to a `reopened` sign-in, the one this computer kept, whose queue it must be; a
+    /// fresh sign-in cannot be shown to own it, so the queue is let go.
     pub fn resume_for(
         &mut self,
         provider: &str,
         account: Option<&str>,
+        reopened: bool,
         cx: &mut Context<Self>,
     ) -> Option<Resume> {
         if let Some(saved) = self.state.resume.as_ref() {
             if saved.provider != provider {
                 return None;
             }
-            if saved.account.is_none() || saved.account.as_deref() == account {
-                return Some(saved.clone());
+            match claim(saved, account, reopened) {
+                Claim::Mine => return Some(saved.clone()),
+                Claim::Unowned => {
+                    log::info!("settings: a saved queue with no account was let go");
+                    self.state.resume = None;
+                    self.save_state_quietly(cx);
+                }
+                Claim::Another => {
+                    self.shelve_resume(cx);
+                }
             }
-            self.shelve_resume(cx);
         }
         let resume = unshelve(&mut self.state.shelved, provider, account?)?;
+        // saved as the queue at once, so a quit before it is restored does not lose it
+        self.state.resume = Some(resume.clone());
         self.save_state_quietly(cx);
         Some(resume)
     }
 
-    /// Puts the saved queue aside for its account, as that account signs out. A queue saved
-    /// before queues named their account cannot be given back to the right one, so it goes.
-    pub fn shelve_resume(&mut self, cx: &mut Context<Self>) {
+    /// Puts the saved queue aside for its account, as that account signs out, and says whether
+    /// there was an account's queue to put aside. A queue saved before queues named their
+    /// account cannot be given back to the right one, so it goes.
+    pub fn shelve_resume(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(resume) = self.state.resume.take() else {
-            return;
+            return false;
         };
+        let owned = resume.account.is_some();
         shelve(&mut self.state.shelved, resume);
         self.save_state_quietly(cx);
+        owned
     }
 
     /// Saves quietly, since playback calls this every few seconds while it plays. Only the
@@ -3794,6 +3808,24 @@ fn shelve(shelved: &mut Vec<Resume>, resume: Resume) {
     shelved.truncate(SHELVED);
 }
 
+/// Whose the saved queue is, as `account` signs in.
+#[derive(Debug, PartialEq)]
+enum Claim {
+    Mine,
+    /// Saved before queues named their account, and not shown to be this account's.
+    Unowned,
+    Another,
+}
+
+fn claim(saved: &Resume, account: Option<&str>, reopened: bool) -> Claim {
+    match saved.account.as_deref() {
+        None if reopened => Claim::Mine,
+        None => Claim::Unowned,
+        Some(owner) if Some(owner) == account => Claim::Mine,
+        Some(_) => Claim::Another,
+    }
+}
+
 /// Takes the queue `account` of `provider` left waiting, if it left one.
 fn unshelve(shelved: &mut Vec<Resume>, provider: &str, account: &str) -> Option<Resume> {
     let at = shelved
@@ -4173,6 +4205,22 @@ mod tests {
         }
         assert_eq!(shelved.len(), SHELVED);
         assert!(unshelve(&mut shelved, "musicat", "first").is_none());
+    }
+
+    #[test]
+    fn a_queue_with_no_account_goes_only_to_the_kept_sign_in() {
+        let legacy = resume("musicat", "abc", 0.);
+        assert_eq!(claim(&legacy, Some("first"), true), Claim::Mine);
+        assert_eq!(claim(&legacy, Some("first"), false), Claim::Unowned);
+        assert_eq!(
+            claim(&of("first", "abc"), Some("first"), false),
+            Claim::Mine
+        );
+        assert_eq!(
+            claim(&of("first", "abc"), Some("second"), true),
+            Claim::Another
+        );
+        assert_eq!(claim(&of("first", "abc"), None, true), Claim::Another);
     }
 
     #[test]

@@ -215,6 +215,9 @@ pub struct Session {
     /// while a read is under way or when none was asked for.
     libraries: Option<Result<Libraries, String>>,
     libraries_task: Option<Task<()>>,
+    /// Whether the account signed in now is the sign-in this computer kept, reopened at launch,
+    /// rather than one signed in afresh.
+    reopened: bool,
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -295,6 +298,7 @@ impl Session {
             attempt: 0,
             libraries: None,
             libraries_task: None,
+            reopened: false,
         };
         session.keep_spares();
         session.restore_local(cx);
@@ -303,6 +307,13 @@ impl Session {
 
     pub fn state(&self) -> &SessionState {
         &self.state
+    }
+
+    /// Whether the account signed in now reopened the sign-in this computer kept. A queue saved
+    /// before queues named their account can only be that sign-in's, since signing out used to
+    /// wipe the saved queue.
+    pub(crate) fn reopened(&self) -> bool {
+        self.reopened
     }
 
     /// The signed-in account, which the saved play queue belongs to.
@@ -956,7 +967,7 @@ impl Session {
             let restored = join(io.spawn(async move { provider.restore().await })).await;
 
             this.update(cx, |this, cx| match restored {
-                Ok(Some(session)) => this.signed_in(session, index, cx),
+                Ok(Some(session)) => this.signed_in(session, index, true, cx),
                 Ok(None) => this.fall_back(index, None, cx),
                 // An account that is only out of reach is kept, and the app carries on offline.
                 Err(error) if Failure::new(&error).offline() && this.stored_active() => {
@@ -1173,7 +1184,7 @@ impl Session {
                 this.input = None;
                 this.window = None;
                 match authorized {
-                    Ok(session) => this.signed_in(session, index, cx),
+                    Ok(session) => this.signed_in(session, index, false, cx),
                     Err(error) => this.failed(&error, cx),
                 }
             })
@@ -1449,7 +1460,16 @@ impl Session {
         cx.emit(SessionEvent::SignedOut);
     }
 
-    fn signed_in(&mut self, session: ProviderSession, index: usize, cx: &mut Context<Self>) {
+    /// Takes up a session. `stored` says it reopened the sign-in this computer kept rather than
+    /// a new one.
+    fn signed_in(
+        &mut self,
+        session: ProviderSession,
+        index: usize,
+        stored: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.reopened = stored;
         let local = self.local_only;
         self.local_only = false;
         let replaced = self
