@@ -1343,6 +1343,11 @@ impl Aside {
     }
 
     fn verses(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // lyrics that wait to be on screen before they are asked for are on screen now
+        if self.lyrics.read(cx).waits() {
+            let lyrics = self.lyrics.clone();
+            cx.defer(move |cx| lyrics.update(cx, |lyrics, cx| lyrics.ask(cx)));
+        }
         let theme = *cx.theme();
         let playback = self.playback.read(cx);
         let (position, singing) = match playback.steered(cx) {
