@@ -4,14 +4,21 @@ Updated December 7, 2026. The order of work and what each step waits for. What h
 happened is in [PROGRESS.md](PROGRESS.md). The December 6 draft is kept in
 [research/product-roadmap.md](research/product-roadmap.md) as history.
 
+Product work and architecture work run side by side. Product steps below do not wait for the
+search benchmark or the long-term research unless their row says so.
+
 ## Native client
 
 | Step | What | Status | Waits for |
 |---|---|---|---|
 | 1 | Merge Sonora `main` at `6961ec50` (#5) | Open, checks green | Review. `main` has 11 docs commits the branch lacks, and both changed `AGENTS.md`. |
 | 2 | Welcome screen with sign-in and invite sign-up (#6) | Open, checks green, stacked on #5 | Step 1 |
-| 3 | Unified search | Paused for the architecture review | Gates A and D below (0004, 0005) |
-| 4 | Feature gap against Desktop: requests, inbox, owner tools, Listen Together | Not started | A list of what friends need first |
+| 3 | Unified search, Musicat first and outside sources in sections (#9) | Draft, checks green, stacked on #6 | Review as product work over today's in-memory matching. It must not fix an engine (gate A) or a fan-out that gate D cannot replace. |
+| 4 | Release safety: Sonora's updater, counter and default services off (#11) | Draft, stacked on #9 | Backlog P0 items 1–2 |
+| 5 | The rest of backlog P0, then P1: Home, basic client-side radio, queue, account section ([product backlog, #10](https://github.com/vincentt-cmd/musicat-native/pull/10)) | #10 open for review | P0 before any friend runs a native build |
+| 6 | Feature gap against Desktop: requests, inbox, owner tools, Listen Together | Not started | Backlog P2. Listen Together also waits for the long-term track below. |
+
+Docs-only pull requests: #7 (lyrics handoff), #8 (this review), #10 (backlog).
 
 ## Architecture review (in progress)
 
@@ -55,6 +62,34 @@ of another candidate.
 Superseded note: phase 2 once listed four owner blockers. They were resolved on December 7 (see
 [PROGRESS.md](PROGRESS.md)).
 
+## Long-term engineering direction (proposed)
+
+Added December 7, 2026 from [the architecture synthesis](research/architecture-synthesis.md) and
+its six reports, reconciled with the records and the code in
+[research/architecture-reconciliation.md](research/architecture-reconciliation.md). This is the
+proposed direction, not an authorization. No new infrastructure, backend rewrite or production
+migration follows from it. Each item becomes in force only through a record.
+
+**In force** = an accepted record or existing code. **Proposed** = recommended, not built on as
+decided. **Experiment** = bounded test that produces evidence and changes nothing in production.
+
+| Track | In force | Proposed | Next experiment or step | Waits for |
+|---|---|---|---|---|
+| Recording identity | Exact playback by upload UUID (0002) | The research's identity vocabulary; recording, version, provider and asset links, nullable and additive | Gate C as planned | Nothing. Fingerprinting stays out until gate C and a rights decision. |
+| Local data and sync | Postgres authoritative (0001); Sonora's `state.sqlite` and `cache.sqlite` | A persistent, permission-scoped local catalogue; PowerSync against a custom cursor | Gate B as planned. The vendor comparison only after gate B chooses a resident catalogue. | Gate B. A change feed is a reviewed migration. |
+| Backend and workers | Edge Functions; durable jobs in Postgres (0006, 0007) | A dedicated worker; River or Graphile; Go only through a new record | Fault test of the existing `lyrics_jobs` queue on the local stack | A measured 0006 or 0007 trigger before any new host |
+| Search | Musicat first, outside sources in sections (0005 update) | Engine per placement (0004); fan-out mechanism (0005) | The frozen benchmark, unchanged; then the federated benchmark | Gates A and D |
+| Audio delivery and engine | R2 and signed URLs (0002); Sonora's Symphonia and CPAL engine with gapless, ranged seek and sealed kept tracks | Defined position semantics (decoded, queued, audible) shared by lyrics, rooms and play events | Measure the incumbent against the report's provisional targets. libmpv only if it misses one. | A machine not running the benchmark |
+| Recommendations | Owner decision: basic client-side radio, no permanent architecture | A play event contract before any learned model | Implement Sonora's `Radio` for Musicat (backlog item 9) | A server-side play event for anything beyond radio |
+| Listen Together | Desktop's rooms on private Supabase Realtime | Server-authoritative timeline, common clock, exact uploads only | Audit Desktop's rooms; check Realtime revocation; reuse Sonora Session's client clock and drift logic | Engine position semantics; owner choice on Desktop and native in one room |
+| Production hardening | The `backup` function as today | Restore drills covering database and objects; observability; budgets | None scheduled | Friends release decision |
+
+Left out on purpose until a trigger is measured: a libmpv engine, a Go/TypeScript bake-off,
+PowerSync, an outbox, Chromaprint and AcoustID, a work and edition graph, room fencing across
+instances, learned recommenders, Temporal, Redis, an ANN service, sharding. Kubernetes, early
+microservices and a graph database are not planned. Reasons and triggers are in the
+[reconciliation](research/architecture-reconciliation.md#5-complexity-to-leave-out-now).
+
 ## Comparisons still owed
 
 - Electron, Tauri and native on one machine: cold start, idle memory, first audio, fullscreen
@@ -74,4 +109,6 @@ Superseded note: phase 2 once listed four owner blockers. They were resolved on 
 
 - Deploying a search engine, a Fastify service or standalone workers before their records are
   accepted.
+- Adopting any dependency, service or migration named in the December 7 research before a record
+  accepts it.
 - Merging recordings across providers by title and artist.

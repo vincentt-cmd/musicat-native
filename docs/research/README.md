@@ -21,6 +21,14 @@ Read the relevant documents before planning or implementation. These are dated r
 | [Multi-provider search](search/multi-provider-search.md) | What Sonora's provider abstraction needs for concurrent, progressive search |
 | [SoundCloud branch review](soundcloud-branch.md) | Upstream's unmerged SoundCloud provider and its compatibility |
 | [Reconciliation plan](reconciliation-plan.md) | Safe order for the open PRs and divergent branches |
+| [Architecture synthesis](architecture-synthesis.md) | December 7 umbrella proposal: invariants, decision register, parallel tracks. Proposed, not accepted |
+| [Architecture reconciliation](architecture-reconciliation.md) | The synthesis read against the records and the code: conflicts, missing dependencies, what Sonora already has, what to leave out |
+| [Recording identity](recording-identity.md) | Work, recording, version, release and asset vocabulary; MusicBrainz, Chromaprint, AcoustID, beets, Music Assistant |
+| [Local-first sync](local-first-sync.md) | Persistent scoped SQLite catalogue; PowerSync, Electric, RxDB; cursor, tombstone and revocation rules |
+| [Backend architecture](backend-architecture.md) | Modular monolith, durable Postgres jobs (River, Graphile), media lifecycle, provider orchestration |
+| [Recommendations](recommendations.md) | Catalogue-aware hybrid recommender; ListenBrainz, Implicit, LightFM, audio model rights |
+| [Listen Together](listen-together.md) | Server-authoritative timeline, clock math, Realtime authorization; Syncplay, Snapcast, Jellyfin |
+| [Audio playback](audio-playback.md) | Engine, range delivery, cache, gapless, position semantics; Symphonia, CPAL, libmpv |
 
 Current state is in [ARCHITECTURE.md](../ARCHITECTURE.md), the order of work in [ROADMAP.md](../ROADMAP.md), what has been done in [PROGRESS.md](../PROGRESS.md) and technology choices in [decisions/](../decisions/README.md).
 

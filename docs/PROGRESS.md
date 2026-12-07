@@ -4,6 +4,45 @@ The newest entry is first. Each entry says what was done, what was verified and 
 is open, so that work can resume from this file without the conversation that produced it.
 Append a new entry; do not rewrite an old one.
 
+## December 7, 2026: long-term research preserved and reconciled
+
+Branch `docs/architecture-synthesis`, stacked on #8. Docs only. No code, migration, dependency
+or deployment. The frozen search benchmark and its documents are untouched.
+
+### Done
+
+- Added the architecture synthesis and six research reports unchanged under `docs/research/`
+  (recording identity, local-first sync, backend architecture, recommendations, Listen Together,
+  audio playback). The engineering notes, lyrics handoff and unified search research they cite
+  were already here and are byte-identical, so no second copy was made.
+- Wrote [research/architecture-reconciliation.md](research/architecture-reconciliation.md):
+  each direction as in force, proposed or experiment; conflicts with records 0006–0009; missing
+  dependencies; what to leave out; owner decisions.
+- Added a long-term track table to the [roadmap](ROADMAP.md#long-term-engineering-direction-proposed)
+  and brought its native-client rows up to date with #7, #9, #10 and #11.
+
+### Verified, and how
+
+| Finding | How |
+|---|---|
+| None of the six reports audited a Musicat repository. They describe Desktop as the listener app. | Each report's evidence section |
+| Sonora's engine is Symphonia and CPAL on pinned forks, with a gapless join and resumable ranged seeks | `Cargo.toml`, `crates/engine/src/lib.rs`, `crates/sound/src/ranged.rs` |
+| Kept tracks are a sealed, size-limited persistent cache plus downloads | `crates/music/src/vault.rs` |
+| The bundled SQLite is built with FTS5 | `libsqlite3-sys` 0.40 `build.rs` |
+| A typed capability registry and a `Radio` trait exist | `crates/music/src/features.rs`, `crates/logic/src/station.rs` |
+| Sonora Session already samples a server clock and corrects drift, against Sonora's own server | `crates/state/src/listening/` |
+| Desktop's Listen Together uses private Supabase Realtime channels | Desktop `src/features/listen-together/engine/session.ts` |
+| Desktop silently plays a YouTube stand-in when a SoundCloud track fails | Desktop `src/features/player/engine/streamResolver.ts` lines 117–125 |
+| The synthesis's early search numbers match the preserved T1 results | [benchmark-results](research/search/benchmark-results.md) |
+| PR states: #5 and #6 open, checks green; #9 and #11 draft, stacked on #5 | `gh pr view` |
+
+### Open
+
+- Owner decisions listed in the reconciliation, section 6, including re-confirming YouTube Music
+  search on by default and Desktop's silent stand-in.
+- Not checked: whether kept tracks are separated per account; whether the engine's position
+  accounts for output latency; whether PowerSync has a supported Rust client.
+
 ## December 7, 2026: four decision gates; blind review tool ready
 
 - The owner asked for internal search, local-first sync, recording identity and federated search
