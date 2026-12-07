@@ -63,3 +63,24 @@ providers stubbed (`/egress/block`, as in the lyrics fixture). Each case states 
 Coordination: the session fixing the lock race was sent these requirements on December 7, with a
 suggested shape: one guarded publish that checks `lease_owner` and `leased_until > now()` together
 with the writes. The runtime tests run against its branch on the local stack, after the benchmark.
+
+## Status of the fix, December 7
+
+The lock-race fix is on `music-app` branch `lyrics-lock-guard`, draft PR #3 in `music-app`
+(base `lyrics-candidates`, tip `b422305`), from the other session. Read from code on that
+branch:
+
+- Choosing, flagging for review and clearing stored text now go through RPCs
+  (`lyrics_worker_choose`, `lyrics_worker_flag_review`, `lyrics_worker_clear_stored`). Each checks
+  `lease_owner = p_worker and leased_until > now()` in the same transaction as its writes. A
+  choice is a compare-and-set on what the run read and never replaces a locked choice.
+- **Still open against the owner's rule:** the job-row writes (the LRCLIB-cooldown requeue and the
+  final outcome, `media/index.ts` lines 869 and 942 on that branch) check `lease_owner` only. A
+  run whose lease expired, and whose job nobody else claimed, still records its outcome. Raised
+  with the other session, with a suggested guarded finish RPC.
+- **Not in the fix:** the attempts cap.
+- Its own tests (not yet run, waiting for the benchmark): nine deterministic SQL cases, a
+  two-transaction concurrency test and unit tests. They cover the owner override and stale fencing
+  at the RPC level, so part 2 here does not repeat them. Part 2 keeps the end-to-end cases (1, 2,
+  4, 6, 7, 8) and checks case 3 and 7's job-row writes, against that branch.
+
