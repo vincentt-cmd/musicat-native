@@ -106,7 +106,7 @@ fn recently_added(rows: &[Row]) -> Vec<&Row> {
 
 /// The albums of the newest years first, as Musicat Desktop lists From the library.
 fn newest(mut albums: Vec<Album>) -> Vec<Album> {
-    albums.sort_by(|a, b| b.year.cmp(&a.year));
+    albums.sort_by_key(|album| std::cmp::Reverse(album.year));
     albums.truncate(SHELF);
     albums
 }
