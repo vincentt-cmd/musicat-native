@@ -33,6 +33,7 @@ Read the relevant documents before planning or implementation. These are dated r
 | [Musicat audio cache](musicat-audio-cache.md) | Sonora's vault for a Musicat cache and offline downloads: keys, account scope, sign-out, eviction, revocation |
 | [PowerSync feasibility](powersync-feasibility.md) | Whether PowerSync's Rust SDK can live inside the native client (gate B) |
 | [Lyrics queue validation](lyrics-queue-validation.md) | `lyrics_jobs` crash recovery, leases and idempotency: code reading done, runtime cases planned |
+| [Research checked against code](research-vs-code.md) | Conflicts and defects found, plus first milestones for audio, recommendations and Listen Together |
 
 Current state is in [ARCHITECTURE.md](../ARCHITECTURE.md), the order of work in [ROADMAP.md](../ROADMAP.md), what has been done in [PROGRESS.md](../PROGRESS.md) and technology choices in [decisions/](../decisions/README.md).
 

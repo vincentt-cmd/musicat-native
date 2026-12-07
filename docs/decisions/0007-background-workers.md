@@ -10,6 +10,16 @@ Reported from the local lyrics prototype, not re-run: the worker finished jobs w
 closed, merged duplicate requests, recovered after a lease expired and kept an owner's
 correction.
 
+## Next step, December 7, 2026
+
+Before any host change, fault tests of `lyrics_jobs` on the local stack: a worker killed
+mid-job, two workers on one lease, and an owner correction arriving during a job. The backend
+review found one real defect to cover. In the music-app repository's `supabase/functions/media/index.ts`, line 829 reads
+`locked`, and line 890 later upserts `track_lyrics` with `locked: false` without checking it
+again. An owner lock written between the two is lost. The same file guards a similar write
+with `.eq("locked", false)` at line 894. The fix belongs to the product side and is reported to
+the owner, not made here.
+
 ## What is proposed
 
 Dedicated worker processes, outside Edge Functions, that take jobs from the same tables.
