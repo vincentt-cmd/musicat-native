@@ -1310,6 +1310,26 @@ impl SearchView {
         let theme = *cx.theme();
         let pad = theme.metrics.inset;
         let width = cells::content_width(window, pad * 2., cx);
+        // a provider without genres has nothing to browse, so no heading over an empty page:
+        // with words typed and the panel put away, the page says how to see every match
+        if found.is_empty() {
+            let hint = (!self.typed.trim().is_empty()).then(|| {
+                let words = t!("search-press-enter");
+                div()
+                    .id("search-press-enter")
+                    .role(Role::Status)
+                    .aria_label(words.clone())
+                    .child(vacant(words, cx))
+            });
+            return div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .map(|this| gutter.pad(this))
+                .children(hint)
+                .into_any_element();
+        }
         let plates = shelves::grid("genre", found, width, window, cx);
 
         div()
@@ -1415,7 +1435,11 @@ impl SearchView {
             false => None,
         };
         if seats.is_empty() {
-            let title = t!("search-no-matches");
+            // no seats yet while the search is still out is not a search that found nothing
+            let title = match self.search.read(cx).is_loading() {
+                true => t!("search-outside-waiting"),
+                false => t!("search-no-matches"),
+            };
             let empty = div()
                 .id(SharedString::from(format!("{id}-empty")))
                 .role(Role::Status)

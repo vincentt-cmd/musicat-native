@@ -761,6 +761,9 @@ pub struct Playback {
     blocked_until: Option<Instant>,
     /// Loads that failed since audio last played or the user last chose a track.
     failures: u8,
+    /// The failure toast that offers another version, kept up until the listener closes it or
+    /// a later failure takes its place.
+    failed_toast: Option<usize>,
     /// Loads the provider turned down for now since audio last played or the user last picked a
     /// track. It sets how long the next retry waits.
     throttles: u8,
@@ -956,6 +959,7 @@ impl Playback {
             skipped: None,
             blocked_until: None,
             failures: 0,
+            failed_toast: None,
             throttles: 0,
             paused_at: None,
             refused: None,
@@ -4352,6 +4356,9 @@ impl Playback {
                 self.position = Duration::ZERO;
                 self.clock.reset(Duration::ZERO, false);
                 let exhausted = self.failures >= FAILURE_LIMIT;
+                if let Some(id) = self.failed_toast.take() {
+                    Toasts::close(id, cx);
+                }
                 match exhausted {
                     true => {
                         log::warn!("playback: {FAILURE_LIMIT} tracks failed in a row, stopping");
@@ -4381,10 +4388,15 @@ impl Playback {
                         let mut toast = Toast::new(Outcome::Failed, key).name(name).target(target);
                         // another recording is the listener's choice: the button only searches
                         // for the song, and nothing plays until they pick one
-                        if let Some(asked) = failed.as_ref().and_then(versions_query) {
-                            toast = toast.open("toast-find-version", Target::Search(asked));
+                        let offers = failed.as_ref().and_then(versions_query);
+                        let lasting = offers.is_some();
+                        if let Some(asked) = offers {
+                            toast = toast
+                                .open("toast-find-version", Target::Search(asked))
+                                .lasting();
                         }
-                        Toasts::post(toast, cx);
+                        let id = Toasts::post(toast, cx);
+                        self.failed_toast = lasting.then_some(id);
                     }
                 }
                 cx.emit(PlaybackEvent::EndedPlayback);

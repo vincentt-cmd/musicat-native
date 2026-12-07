@@ -997,11 +997,17 @@ fn album_tiles(album: &Album, cx: &App) -> Vec<Tile> {
     let library = sonora.library.clone();
     let state = library.read(cx);
     let saved = state.saved_album(&album.id);
-    let heart = heart_tile(saved).when(!state.pending_album(&album.id), |tile| {
-        let album = album.clone();
-        tile.on_click(move |_, cx| {
-            let library = Sonora::global(cx).library.clone();
-            library.update(cx, |library, cx| library.toggle_album(album.clone(), cx));
+    let hearts = sonora
+        .session
+        .read(cx)
+        .saves(Shelf::of(&album.id), MediaKind::Album);
+    let heart = hearts.then(|| {
+        heart_tile(saved).when(!state.pending_album(&album.id), |tile| {
+            let album = album.clone();
+            tile.on_click(move |_, cx| {
+                let library = Sonora::global(cx).library.clone();
+                library.update(cx, |library, cx| library.toggle_album(album.clone(), cx));
+            })
         })
     });
 
@@ -1025,7 +1031,7 @@ fn album_tiles(album: &Album, cx: &App) -> Vec<Tile> {
             })
     });
 
-    [heart]
+    heart
         .into_iter()
         .chain(shelved)
         .chain(set_download_tile(Saved::Album(album.clone()), cx))
@@ -1092,22 +1098,20 @@ pub(crate) fn album_menu(
 /// artists, and the pin.
 fn artist_tiles(artist: &SavedArtist, cx: &App) -> Vec<Tile> {
     let sonora = Sonora::global(cx);
-    let follow = sonora
-        .session
-        .read(cx)
-        .client_of(Shelf::of(&artist.id))
-        .is_some()
-        .then(|| {
-            let state = sonora.library.read(cx);
-            let saved = state.saved_artist(&artist.id);
-            heart_tile(saved).when(!state.pending_artist(&artist.id), |tile| {
-                let artist = artist.clone();
-                tile.on_click(move |_, cx| {
-                    let library = Sonora::global(cx).library.clone();
-                    library.update(cx, |library, cx| library.toggle_artist(artist.clone(), cx));
-                })
+    let session = sonora.session.read(cx);
+    let follow = (session.client_of(Shelf::of(&artist.id)).is_some()
+        && session.saves(Shelf::of(&artist.id), MediaKind::Artist))
+    .then(|| {
+        let state = sonora.library.read(cx);
+        let saved = state.saved_artist(&artist.id);
+        heart_tile(saved).when(!state.pending_artist(&artist.id), |tile| {
+            let artist = artist.clone();
+            tile.on_click(move |_, cx| {
+                let library = Sonora::global(cx).library.clone();
+                library.update(cx, |library, cx| library.toggle_artist(artist.clone(), cx));
             })
-        });
+        })
+    });
     follow
         .into_iter()
         .chain(artist.pin().map(|pin| pin_tile(pin, cx)))
@@ -1171,7 +1175,11 @@ pub(crate) fn artist_menu(
 /// The tiles of a playlist menu: the heart that keeps someone else's playlist in the library,
 /// the download and the pin.
 fn playlist_tiles(playlist: &Playlist, cx: &App) -> Vec<Tile> {
-    let kept = (!playlist.owned).then(|| {
+    let keeps = Sonora::global(cx)
+        .session
+        .read(cx)
+        .saves(Shelf::of(&playlist.id), MediaKind::Playlist);
+    let kept = (!playlist.owned && keeps).then(|| {
         let saved = Sonora::global(cx)
             .library
             .read(cx)

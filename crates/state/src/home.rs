@@ -321,12 +321,13 @@ impl Home {
         }
     }
 
-    /// The end of a fetch. One that brought nothing is tried again after a `RETRIES` pause,
-    /// since a provider's home is the kind of call that fails for a moment and then works.
+    /// The end of a fetch. One that failed and brought nothing is tried again after a `RETRIES`
+    /// pause, since a provider's home is the kind of call that fails for a moment and then works.
+    /// One that answered with an empty feed is left alone: asking again brings the same nothing.
     fn fed(&mut self, cx: &mut Context<Self>) {
         self.feeding = false;
         self.mix(cx);
-        if self.sections.is_empty() && self.recent.is_empty() {
+        if self.sections.is_empty() && self.recent.is_empty() && self.error.is_some() {
             if let Some(&after) = RETRIES.get(self.failures) {
                 self.failures += 1;
                 self.task = Some(cx.spawn(async move |this, cx| {

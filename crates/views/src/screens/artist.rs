@@ -14,7 +14,7 @@ use crate::shared::blend::Joined;
 use crate::shared::cells;
 use i18n::t;
 use music::features::Playcounts;
-use music::{ItemId, SavedArtist, Track};
+use music::{ItemId, MediaKind, SavedArtist, Track};
 use state::{AppSettings, ArtistDetail, Origin, Playback, Shelf, Sonora};
 use ui::ActiveTheme as _;
 use ui::Listing as _;
@@ -571,11 +571,13 @@ impl ArtistView {
     fn favorite_button(&self, cx: &App) -> Option<Button> {
         let theme = *cx.theme();
         let target = self.saved_artist(cx)?;
-        // Without a provider holding the artist there is nothing for this to toggle.
-        Sonora::global(cx)
-            .session
-            .read(cx)
-            .client_of(Shelf::of(&target.id))?;
+        // Without a provider holding the artist, or one that keeps favorite artists, there is
+        // nothing for this to toggle.
+        let session = Sonora::global(cx).session.read(cx);
+        session.client_of(Shelf::of(&target.id))?;
+        if !session.saves(Shelf::of(&target.id), MediaKind::Artist) {
+            return None;
+        }
         let library = Sonora::global(cx).library.clone();
         let saved = library.read(cx).saved_artist(&target.id);
 
