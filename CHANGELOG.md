@@ -32,6 +32,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Signing out of Musicat ends the session on Musicat's server too, so its sign-in stops working wherever it was copied. Your other devices stay signed in.
 - Clearing the search in a song list scrolls back to the song you picked.
 - New Releases is no longer in the sidebar by default. Add it back from Customize panels.
 
