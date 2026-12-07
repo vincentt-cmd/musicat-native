@@ -85,20 +85,20 @@ Added December 7, 2026 at the owner's request, from the investigation in
 
 | # | Item | Status | Size | Notes |
 |---|---|---|---|---|
-| 33 | Musicat audio cache: a played track is kept so the next online play needs no download | Missing | M | Reuse Sonora's vault with `shelf("musicat").within(<account id>)`. The vault's encryption does not separate accounts on one machine, so the scope is required. Every play is authorized by `media` first and only then uses cached bytes, so an unshared upload stops playing. Cached tracks never play offline. Clear the account's entries on sign-out (today the whole cache; a per-scope removal is a small vault addition). Open: whether `media` can return an asset revision for the cache key. |
-| 34 | Explicit offline downloads: tracks the listener chooses play with no network | Missing | M–L | Same shelf and scope, in the downloads place. Plays offline for a lease window after the last successful authorization, and is deleted when an online check is refused. A disconnected device keeps playing until the lease ends, and the app says so. Waits for owner decisions: the lease window, and whether sign-out keeps downloads. Replaces the parked "Downloads and offline play" row. |
+| 33 | Musicat audio cache: a played track is kept so the next online play needs no download | Missing | M | Reuse Sonora's vault with `shelf("musicat").within(<account id>)`. The vault's encryption does not separate accounts on one machine, so the scope is required. Every play is authorized by `media` first and only then uses cached bytes, so an unshared upload stops playing. Cached tracks never play offline. Signing out removes the account's cache after confirmation. A refused authorization removes the entry. The size limit stays configurable (`cache_gb`). Independent per-account keys are investigated (one vault per account recommended). Open: whether `media` can return an asset revision for the cache key. |
+| 34 | Explicit offline downloads: tracks the listener chooses play with no network | Missing | M–L | Same shelf and scope, in the downloads place. Plays offline for 30 days (provisional, owner decision) after the last successful authorization, and is deleted when an online check is refused. A disconnected device keeps playing until then, and the app says so. Signing out removes the account's downloads after confirmation. Adds a configurable download size limit. Replaces the parked "Downloads and offline play" row. |
 
 ## Parked: waits on an open investigation or a decision
 
 | Item | Waits for |
 |---|---|
-| Listen Together on Musicat's Realtime, replacing Sonora Sessions | The synchronization investigation |
+| Listen Together in native: Sonora's session client with an adapted Sonora Sessions server under Musicat's control. Host-controlled playback by default, optional shared controls, members may add to the queue, host-only moderation, transfer and removal; authenticated Musicat accounts only, with the room code as an invitation. Desktop keeps its Realtime rooms during the transition, with no cross-client rooms | A local prototype after the search benchmark (never publicly hosted), then the release requirements in PR #13's sessions review, section 13: authentication, roles, no private metadata leakage, revisioned state, concurrent queue edits, missed messages, membership revocation |
 | Plays reported to Musicat, so history and "play again" follow the listener across devices | The synchronization investigation (it writes the shared activity tables) |
 | Saving albums and artists | A backend decision: there are no album or artist like tables |
 | Genres in Browse and genre pages | `tracks` has `genre` and `created_at` columns (checked December 7 on the local stack), so a genre list and "new" shelves need only a client read. Not scheduled yet. |
 | Server-side search, artist and playlist search tabs | The search benchmark and decisions 0004 and 0005 |
 | Lyrics fallback to LRCLIB for Musicat tracks with no suitable lyrics | Allowed by the owner, subject to recording verification, privacy requirements and the lyrics research |
-| Downloads and offline play | Now proposed as item 34, which still waits for the lease-window decision |
+| Downloads and offline play | Now proposed as item 34 (30-day provisional authorization decided) |
 | Owner tools (uploads, songs table, health, backups) in native | After the listener path reaches parity |
 
 ## Not planned
