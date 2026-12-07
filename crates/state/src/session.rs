@@ -1373,10 +1373,12 @@ impl Session {
         }
     }
 
-    /// Signs out here at once, then has an account that can end its session on the service do
-    /// that too, from the tokens it still holds, so its refresh token stops working wherever it
-    /// was copied. A service out of reach changes nothing here: the sign-out is already done, and
-    /// the session runs out on the service by itself.
+    /// Signs out here at once: the kept sign-in is forgotten before anything is sent, so the
+    /// sign-out is complete whether or not the service answers. An account that can end its
+    /// session on the service then asks it to, from the tokens it still holds, so its refresh token
+    /// stops working wherever it was copied. That request is best effort: when the service is out
+    /// of reach, takes longer than `REVOKE_WAIT`, or the app quits first, the session is left to
+    /// run out on the service by itself, and nothing here waits on it or tries it again.
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
         let account = self
             .active

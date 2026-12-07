@@ -32,7 +32,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Signing out of Musicat signs you out on this computer at once, even when Musicat is out of reach, and then ends the session on Musicat's server so it cannot be renewed from a copy. Your other devices stay signed in.
+- Signing out of Musicat signs you out on this computer at once, even when Musicat is out of reach, and then asks Musicat's server to end the session so it cannot be renewed from a copy. Ending it on the server is best effort: if Musicat cannot be reached or the app quits first, the session runs out on the server by itself. Your other devices stay signed in.
 - Clearing the search in a song list scrolls back to the song you picked.
 - New Releases is no longer in the sidebar by default. Add it back from Customize panels.
 
