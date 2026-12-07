@@ -16,9 +16,10 @@ use i18n::t;
 use music::{Declined, Invite, SignIn, SignInProblem};
 use state::{Failure, Session};
 use ui::ActiveTheme as _;
-use ui::{Button, Field, Form, Input, LEADING, Text};
+use ui::{Button, Field, Form, Input, LEADING, Room, Text};
 
 use super::login::LoginView;
+use crate::chrome::Chrome;
 
 /// The dithered cat, one for dark themes (light dots) and one for light themes (dark dots),
 /// registered by the binary's asset source.
@@ -26,12 +27,8 @@ const ART_DARK: &str = "brand/musicat-welcome-dark.png";
 const ART_LIGHT: &str = "brand/musicat-welcome-light.png";
 /// The share of the window's width the artwork takes, as on Musicat Desktop (1.05 to 1).
 const ART_SHARE: f32 = 1.05 / 2.05;
-/// Below this window width the artwork steps aside and the form has the window alone.
-const NARROW: Pixels = px(760.);
 /// How wide the form's column stands.
 const COLUMN: Pixels = px(360.);
-/// The space around the form, as on Musicat Desktop.
-const PAD: Pixels = px(28.);
 
 pub struct WelcomeView {
     session: Entity<Session>,
@@ -56,6 +53,8 @@ pub struct WelcomeView {
 impl WelcomeView {
     pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        let chrome = Chrome::entity(cx);
+        cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         let slug = session
             .read(cx)
             .providers()
@@ -351,7 +350,7 @@ impl Render for WelcomeView {
                     div()
                         .absolute()
                         .top(theme.metrics.title_bar)
-                        .left(PAD)
+                        .left(theme.metrics.inset)
                         .child(
                             Button::new("welcome-back")
                                 .ghost()
@@ -367,7 +366,8 @@ impl Render for WelcomeView {
                 .into_any_element();
         }
         let busy = self.busy(cx);
-        let wide = window.viewport_size().width >= NARROW;
+        // on a narrow window the artwork steps aside and the form has the window alone
+        let wide = Chrome::room(window, cx).fits(Room::Wide);
         let art = match theme.background.l < 0.5 {
             true => ART_DARK,
             false => ART_LIGHT,
@@ -404,7 +404,7 @@ impl Render for WelcomeView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .p(PAD)
+                    .p(theme.metrics.inset)
                     .pt(theme.metrics.title_bar)
                     .overflow_y_scroll()
                     .child(

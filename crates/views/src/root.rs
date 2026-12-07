@@ -22,8 +22,8 @@ use ui::{
 };
 
 use crate::chrome::{
-    Busy, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionJoin, ThemeInvite, TitleBar,
-    TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled,
+    Busy, Chrome, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionJoin, ThemeInvite,
+    TitleBar, TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled,
 };
 use crate::screens::customize::{self, CustomizeView};
 use crate::screens::radio::RadioView;
@@ -1384,6 +1384,11 @@ impl Render for Root {
             SessionState::Authorizing(_) => self.signing_in,
         };
         self.signing_in = show_sign_in;
+        // The welcome fills the window with no sidebar beside it, so the room it lays itself
+        // out in is the whole window, whatever the workspace last left open.
+        if show_sign_in {
+            Chrome::publish(Pixels::ZERO, Pixels::ZERO, Pixels::ZERO, cx);
+        }
         self.follow_focus_fallback(cx);
 
         match self.pending.take() {
