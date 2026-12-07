@@ -1022,7 +1022,8 @@ impl Default for StateValues {
             shuffle: false,
             repeat: Repeat::Off,
             radio: true,
-            provider: "spotify".to_owned(),
+            // a new profile starts at Musicat's welcome
+            provider: "musicat".to_owned(),
             tables: HashMap::new(),
             sorting: HashMap::new(),
             filters: HashMap::new(),

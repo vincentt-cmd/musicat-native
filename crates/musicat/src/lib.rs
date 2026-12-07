@@ -5,6 +5,7 @@
 pub(crate) mod auth;
 mod client;
 mod collection;
+pub mod invite;
 mod lyrics;
 mod playback;
 
@@ -25,7 +26,7 @@ pub use lyrics::MusicatLyrics;
 /// cache, so it must not change.
 pub(crate) const NAME: &str = "Musicat";
 /// The slug of the provider and of its one account.
-pub(crate) const SLUG: &str = "musicat";
+pub const SLUG: &str = "musicat";
 
 /// What a link to one track starts with, ahead of the track's id.
 pub(crate) const TRACK_LINK: &str = "musicat://track/";

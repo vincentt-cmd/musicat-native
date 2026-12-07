@@ -45,23 +45,35 @@ impl Credentials {
     }
 }
 
+/// The project a build was made for, when the same two variables were set while it compiled. A
+/// release build carries them, so a person signing in only types an email and a password.
+const BUILT_URL: Option<&str> = option_env!("MUSICAT_SUPABASE_URL");
+const BUILT_KEY: Option<&str> = option_env!("MUSICAT_SUPABASE_KEY");
+
+/// One of the project's two values: the environment's when it sets one, which lets a run point
+/// at another project such as the local stack, and otherwise the one the build carries.
+fn configured(var: &str, built: Option<&str>) -> Option<String> {
+    std::env::var(var)
+        .ok()
+        .or_else(|| built.map(str::to_owned))
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
 /// The project a new sign-in goes to. `typed` is the server field of the sign-in dialog: an
 /// address typed there wins, and anything else, such as the word `musicat`, means the project
-/// the environment names. The key always comes from the environment.
+/// the app is configured with. The key always comes from that configuration.
 pub fn project(typed: &str) -> Result<(String, String)> {
     let typed = typed.trim().trim_end_matches('/');
     let server = match typed.contains("://") {
         true => typed.to_owned(),
-        false => std::env::var(URL_VAR)
+        false => configured(URL_VAR, BUILT_URL)
             .with_context(|| format!("{URL_VAR} is not set, so the musicat project is unknown"))?
-            .trim()
             .trim_end_matches('/')
             .to_owned(),
     };
-    let key = std::env::var(KEY_VAR)
-        .with_context(|| format!("{KEY_VAR} is not set, so the musicat project has no key"))?
-        .trim()
-        .to_owned();
+    let key = configured(KEY_VAR, BUILT_KEY)
+        .with_context(|| format!("{KEY_VAR} is not set, so the musicat project has no key"))?;
     if !server.starts_with("https://") && !server.starts_with("http://127.0.0.1") {
         anyhow::bail!("the musicat project address must be https");
     }

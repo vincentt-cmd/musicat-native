@@ -11,6 +11,7 @@ icons.workspace = true
 jiff.workspace = true
 lyrics.workspace = true
 music.workspace = true
+musicat.workspace = true
 input.workspace = true
 router.workspace = true
 scrobble.workspace = true

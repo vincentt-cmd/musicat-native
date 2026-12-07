@@ -2,6 +2,32 @@ members-title = Members
 members-empty = Start or join a Session to see who is listening with you
 members-picked = Queued the song playing now
 
+# welcome (Musicat)
+welcome-title = Sign in to Musicat
+welcome-intro = Use the email and password of your Musicat account.
+welcome-join-title = Join Musicat
+welcome-join-intro = Enter the code you were sent, then choose how you'll sign in.
+welcome-email = Email
+welcome-password = Password
+welcome-new-password = Choose a password (at least 8 characters)
+welcome-code = Invite code
+welcome-code-hint = ABCDE-FGHJK
+welcome-name = Your name
+welcome-joined-note = Your account is ready. Sign in to finish.
+welcome-sign-in = Sign in to Musicat
+welcome-signing-in = Signing in…
+welcome-join = Create account
+welcome-joining = Creating your account…
+welcome-have-invite = I have an invite code
+welcome-have-account = I already have an account
+welcome-other-ways = Other ways to listen
+welcome-back = Back to Musicat
+welcome-wrong-password = That email and password don't match a Musicat account.
+welcome-invite-missing = Fill in the invite code, your name, your email and a password.
+welcome-invite-short-password = Choose a password of at least { $count } characters.
+welcome-invite-failed = Couldn't create the account. Check your connection and try again.
+welcome-unconfigured = Musicat isn't set up in this build.
+
 # login
 login-restoring = Checking your saved session…
 login-authorizing = Waiting for authorization in your browser…

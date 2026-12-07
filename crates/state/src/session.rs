@@ -865,8 +865,8 @@ impl Session {
     }
 
     /// Opens the active provider's stored sign-in. One that cannot be opened hands over to the
-    /// next provider with an account stored and then to a guest session, so the sign-in page
-    /// comes up only when there is nothing at all to carry on with.
+    /// next provider with an account stored, so the sign-in page comes up only when there is no
+    /// account at all to carry on with.
     pub fn restore(&mut self, cx: &mut Context<Self>) {
         if self.is_pending() {
             return;
@@ -913,10 +913,10 @@ impl Session {
     }
 
     /// Moves past a provider whose stored sign-in did not open, to the next provider with an
-    /// account stored, or failing that to a guest session. The provider keeps its error for the
-    /// settings page, and a toast says it could not sign back in, or that the provider invalidated
-    /// the session when it refused the stored sign-in outright. With nowhere to go the
-    /// session ends the way it always did, on the sign-in page.
+    /// account stored. The provider keeps its error for the settings page, and a toast says it
+    /// could not sign back in, or that the provider invalidated the session when it refused the
+    /// stored sign-in outright. With no account to go to, the session ends on Musicat's welcome
+    /// rather than in a guest session nobody asked for; guest mode stays one choice away there.
     fn fall_back(&mut self, failed: usize, error: Option<&Error>, cx: &mut Context<Self>) {
         let provider = self.providers[failed].clone();
         self.passed.push(failed);
@@ -926,20 +926,7 @@ impl Session {
             .enumerate()
             .find(|(index, provider)| provider.stored() && !self.passed.contains(index))
             .map(|(index, _)| index);
-        let guest = self
-            .providers
-            .iter()
-            .enumerate()
-            .find(|(index, provider)| {
-                !self.passed.contains(index)
-                    && provider
-                        .sign_in_options()
-                        .iter()
-                        .any(|option| matches!(option, SignIn::Anonymous))
-            })
-            .map(|(_, provider)| provider.slug());
-
-        if next.is_none() && guest.is_none() {
+        let Some(next) = next else {
             match error {
                 Some(error) => self.failed(error, cx),
                 None => {
@@ -949,7 +936,7 @@ impl Session {
                 }
             }
             return;
-        }
+        };
 
         match error {
             Some(error) => {
@@ -989,14 +976,7 @@ impl Session {
         self.features = Features::default();
         cx.emit(SessionEvent::SignedOut);
 
-        if let Some(index) = next {
-            return self.restore_at(index, cx);
-        }
-        if let Some(slug) = guest {
-            // A sign-in only starts from a settled state, and nothing renders in between.
-            self.state = SessionState::SignedOut;
-            self.start_sign_in(slug, SignIn::Anonymous, SecretInput::Browser, cx);
-        }
+        self.restore_at(next, cx);
     }
 
     pub fn sign_in(&mut self, slug: &str, method: SignIn, cx: &mut Context<Self>) {

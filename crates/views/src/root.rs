@@ -46,7 +46,8 @@ use crate::shells::Shell;
 use crate::shells::workspace::Workspace;
 use crate::{
     Adaptive, ArtistView, DetailView, EqualizerView, FolderView, FullscreenView, GenreView,
-    HistoryView, HomeView, LibraryView, LoginView, ReleasesView, SettingsView, SongView, UserView,
+    HistoryView, HomeView, LibraryView, ReleasesView, SettingsView, SongView, UserView,
+    WelcomeView,
 };
 
 /// How much smaller than its size the fullscreen player starts as it opens, zooming up to fill
@@ -183,7 +184,8 @@ pub struct Root {
     session: Entity<Session>,
     playback: Entity<Playback>,
     io: Io,
-    login: Entity<LoginView>,
+    /// Musicat's welcome, which stands in for the app while no account is signed in.
+    welcome: Entity<WelcomeView>,
     title_bar: Entity<TitleBar>,
     ambient: Entity<Ambient>,
     /// The question before a Jam link is joined, drawn over whichever shell is up so a link
@@ -267,7 +269,7 @@ impl Root {
         })
         .detach();
 
-        let login = cx.new(|cx| LoginView::new(session.clone(), cx));
+        let welcome = cx.new(|cx| WelcomeView::new(session.clone(), cx));
 
         let navigation = router::trail(cx);
 
@@ -432,7 +434,7 @@ impl Root {
             session,
             playback,
             io,
-            login,
+            welcome,
             title_bar,
             shells: Shells {
                 workspace,
@@ -1792,7 +1794,7 @@ impl Render for Root {
             .children(arriving)
             // The sign-in screen fills the whole window, under the bar.
             .when(show_sign_in, |this| {
-                this.child(div().absolute().inset_0().child(self.login.clone()))
+                this.child(div().absolute().inset_0().child(self.welcome.clone()))
             })
             // The bar only changes when it is told to, so a frame drawn for the lyrics or the
             // progress bar replays it rather than building it again.

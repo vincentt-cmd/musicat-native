@@ -19,6 +19,8 @@ const ARTWORK: &[&str] = &[
     "tray/template-18.png",
     "tray/template-36.png",
     "windows/sonora.svg",
+    "musicat/welcome-dark.png",
+    "musicat/welcome-light.png",
 ];
 
 fn main() {

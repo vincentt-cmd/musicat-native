@@ -23,6 +23,18 @@ const APP_ICON_SVG: &[u8] = artwork!("windows/sonora.svg");
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const APP_ICON_SVG: &[u8] = artwork!("linux/sonora.svg");
 
+/// The dithered cat behind Musicat's welcome, for dark and for light themes.
+const WELCOME: [(&str, &[u8]); 2] = [
+    (
+        "brand/musicat-welcome-dark.png",
+        artwork!("musicat/welcome-dark.png"),
+    ),
+    (
+        "brand/musicat-welcome-light.png",
+        artwork!("musicat/welcome-light.png"),
+    ),
+];
+
 /// RGBA icon sizes shared by X11 windows and status notifier pixmaps.
 #[cfg(target_os = "linux")]
 pub const LINUX_ICONS: &[(u32, &[u8])] = &[
@@ -55,6 +67,9 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if path == APP_ICON {
             return Ok(Some(Cow::Borrowed(APP_ICON_SVG)));
+        }
+        if let Some((_, bytes)) = WELCOME.iter().find(|(name, _)| *name == path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
         }
         if let Some(bytes) = icons::asset(path) {
             return Ok(Some(Cow::Borrowed(bytes)));
