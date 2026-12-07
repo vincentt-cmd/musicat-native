@@ -152,8 +152,10 @@ impl Render for SettingsHeader {
                             .block_mouse_except_scroll()
                             .child(search),
                     )
+                    // the tabs may grow past the column into the header's margins, so a named
+                    // row a little wider than the column still shows whole instead of scrolling
                     .child(
-                        div().flex().justify_center().w(layout.width).child(
+                        div().flex().justify_center().w_full().child(
                             div()
                                 .flex()
                                 .min_w_0()
