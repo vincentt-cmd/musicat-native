@@ -18,6 +18,7 @@ jobs:
   # A report nobody can act on. The clock only runs while the context is still missing, and
   # the triage workflow takes the label off the moment the reporter supplies it.
   unanswered:
+    if: vars.MUSICAT_BOTS == 'true'
     runs-on: ubuntu-latest
 
     steps:
@@ -47,6 +48,7 @@ jobs:
   # Everything else, on a much longer fuse. Anything on the roadmap, wanted, or already
   # judged important is left alone.
   dormant:
+    if: vars.MUSICAT_BOTS == 'true'
     runs-on: ubuntu-latest
 
     steps:
@@ -78,6 +80,7 @@ jobs:
   # stands. The owner's own, anything labelled `keep`, and anything its author pushed to in the
   # last week stay open.
   pulls:
+    if: vars.MUSICAT_BOTS == 'true'
     runs-on: ubuntu-latest
 
     permissions:

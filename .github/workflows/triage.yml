@@ -33,10 +33,11 @@ jobs:
     # the context the report was missing, and a hand-run for anything else. The bot's own
     # comment can never match, so it cannot answer itself.
     if: >-
+      vars.MUSICAT_BOTS == 'true' && (
       github.event_name != 'issue_comment' ||
       (github.event.issue.pull_request == null &&
        github.event.comment.user.login == github.event.issue.user.login &&
-       contains(github.event.issue.labels.*.name, 'needs-info'))
+       contains(github.event.issue.labels.*.name, 'needs-info')))
 
     runs-on: ubuntu-latest
 
