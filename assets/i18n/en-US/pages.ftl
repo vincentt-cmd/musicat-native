@@ -206,7 +206,6 @@ search-outside = On { $source }
 search-outside-waiting = Searching…
 search-outside-failed = { $source } didn't answer
 search-outside-opens = Opens on { $source }
-search-outside-open = Open in { $source } ↗
 version-live = Live
 version-session = Session
 version-acoustic = Acoustic
