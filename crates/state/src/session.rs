@@ -144,6 +144,17 @@ pub enum Source {
     },
 }
 
+/// A service whose public catalog search asks beside the signed-in account, such as YouTube
+/// Music while Musicat is signed in. Its results keep the service's own ids, so they are told
+/// apart from the account's by this, never by their text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Outside {
+    /// The provider's kind, the same for each of its accounts.
+    pub kind: &'static str,
+    /// What the service is called, as a section of results is headed.
+    pub name: &'static str,
+}
+
 pub struct Session {
     state: SessionState,
     providers: Vec<Arc<dyn MusicProvider>>,
@@ -643,6 +654,28 @@ impl Session {
     pub fn provider_slug(&self) -> Option<&'static str> {
         let provider = &self.providers[self.active?];
         Some(provider.slug())
+    }
+
+    /// The public catalogs of the providers that offer one, each with the provider it belongs
+    /// to. Search asks them beside the signed-in account, leaving out the signed-in provider's
+    /// own, which its session already searches.
+    pub fn catalogs(&self) -> Vec<(Outside, Arc<dyn MusicApi>)> {
+        self.providers
+            .iter()
+            .filter_map(|provider| {
+                let outside = Outside {
+                    kind: provider.kind(),
+                    name: provider.name(),
+                };
+                Some((outside, provider.catalog()?))
+            })
+            .collect()
+    }
+
+    /// The provider the signed-in account belongs to, the same for each of its accounts.
+    pub fn provider_kind(&self) -> Option<&'static str> {
+        let provider = &self.providers[self.active?];
+        Some(provider.kind())
     }
 
     /// The scope that owns the saved play queue, including a local-only run.

@@ -26,6 +26,8 @@ mod track_id;
 pub use track_id::TrackId;
 pub mod trouble;
 pub mod vault;
+pub mod version;
+pub use version::Version;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1398,6 +1400,13 @@ pub trait MusicProvider: Send + Sync {
     /// so playback can start before the library has loaded. Only for a provider whose tracks
     /// are files.
     fn playback_factory(&self) -> Option<Arc<dyn PlaybackFactory>> {
+        None
+    }
+
+    /// The provider's public catalog, searched with no account and keeping nothing on disk, so
+    /// it can be asked beside another provider's session. Only `search` and `share_url` are
+    /// asked of it. Only a provider with a public catalog answers.
+    fn catalog(&self) -> Option<Arc<dyn MusicApi>> {
         None
     }
     /// Reads an arbitrary file on disk as a track, for a provider whose tracks are files. Used

@@ -106,8 +106,8 @@ pub use remote::{Remote, attach as attach_remote};
 pub use requirements::{Requirement, Requirements};
 pub use scan::Scan;
 pub use scrobble::{ScrobbleRow, ScrobbleState, Scrobbling};
-pub use search::{AlbumHit, ArtistHit, Hit, Kind, PlaylistHit, Search};
-pub use session::{Failure, ProviderInfo, Session, SessionEvent, SessionState, Source};
+pub use search::{AlbumHit, Answer, ArtistHit, Hit, Kind, PlaylistHit, Search, Section};
+pub use session::{Failure, Outside, ProviderInfo, Session, SessionEvent, SessionState, Source};
 pub use settings::{
     AppSettings, ConnectName, DiscordBadge, DiscordName, FilterValue, FullscreenControlsAutohide,
     LYRICS_SOURCES, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, RomanizationScripts,

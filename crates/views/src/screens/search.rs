@@ -9,14 +9,15 @@ use gpui::{
 };
 use i18n::t;
 use input::{SEARCH_CONTEXT, SearchQueue};
-use music::{Album, Playlist, SavedArtist, Track};
+use music::{Album, Playlist, SavedArtist, Track, Version};
 use router::{Destination, navigate};
 use ui::Input;
 
 use crate::chrome::{Chrome, Sides};
 use crate::shared::menus::{ItemMenu, album_menu, artist_menu, playlist_menu};
 use state::{
-    AlbumHit, ArtistHit, Genres, Hit, Kind, Listed, Network, Playback, PlaylistHit, Search, Sonora,
+    AlbumHit, Answer, ArtistHit, Genres, Hit, Kind, Listed, Network, Outside, Playback,
+    PlaylistHit, Search, Section, Sonora,
 };
 use ui::ActiveTheme as _;
 use ui::{
@@ -888,8 +889,13 @@ impl SearchView {
         cx: &App,
     ) -> Card {
         let current = self.current(hit);
+        // songs that share a name are different recordings, so each names its album
+        let twin = !compact && self.has_twin(hit, cx);
 
         hit_card(hit, place, compact, current, cx)
+            .when(twin, |card| {
+                card.meta(subtitle(hit, place, false, true, cx.theme()))
+            })
             .when(opens(hit), |card| card.press(pressed(hit, me)))
             .when_some(self.transport(hit, me, cx), |card, (playing, play)| {
                 card.play(playing, play)
@@ -905,6 +911,131 @@ impl SearchView {
             .when(chosen, |card| {
                 card.aria_selected(true).aria_active_descendant()
             })
+    }
+
+    /// Whether another song among the results has the same name as `hit`.
+    fn has_twin(&self, hit: &Hit, cx: &App) -> bool {
+        let Hit::Song(track) = hit else {
+            return false;
+        };
+        let named = self
+            .search
+            .read(cx)
+            .hits()
+            .iter()
+            .filter(|other| matches!(other, Hit::Song(other) if other.name.eq_ignore_ascii_case(&track.name)))
+            .count();
+        named > 1
+    }
+
+    /// The sections of the services outside the signed-in account, under its own results.
+    /// Each loads on its own, so one still waiting or failed leaves the others and the
+    /// account's results as they are.
+    fn outside(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let sections = self.search.read(cx).sections();
+        if sections.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_6()
+                .pt_6()
+                .children(sections.iter().map(|section| self.section(section, cx)))
+                .into_any_element(),
+        )
+    }
+
+    /// One outside service's section: its name, then its results or why there are none.
+    fn section(&self, section: &Section, cx: &Context<Self>) -> AnyElement {
+        let outside = section.outside;
+        let label = t!("search-outside", source = outside.name);
+        let heading = eyebrow(label.clone(), cx)
+            .id(SharedString::from(format!(
+                "search-outside-{}",
+                outside.kind
+            )))
+            .role(Role::Heading)
+            .aria_level(2)
+            .aria_label(label.clone())
+            .pb_1();
+        let status = |words: SharedString| {
+            div()
+                .id(SharedString::from(format!(
+                    "search-outside-{}-status",
+                    outside.kind
+                )))
+                .role(Role::Status)
+                .aria_label(words.clone())
+                .child(vacant(words, cx))
+                .into_any_element()
+        };
+        let body = match &section.answer {
+            Answer::Waiting => status(t!("search-outside-waiting")),
+            Answer::Failed => status(t!("search-outside-failed", source = outside.name)),
+            Answer::Found(tracks) if tracks.is_empty() => status(t!("search-no-matches")),
+            Answer::Found(tracks) => div()
+                .id(SharedString::from(format!(
+                    "search-outside-{}-list",
+                    outside.kind
+                )))
+                .role(Role::ListBox)
+                .aria_label(label)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(tracks.iter().enumerate().map(|(place, track)| {
+                    self.outside_card(outside, track, place, tracks.len(), cx)
+                }))
+                .into_any_element(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(heading)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// A song of an outside service. It keeps the service's own id and opens on the service's
+    /// page, since the signed-in account cannot play or save it.
+    fn outside_card(
+        &self,
+        outside: Outside,
+        track: &Track,
+        place: usize,
+        total: usize,
+        cx: &Context<Self>,
+    ) -> Card {
+        let theme = cx.theme();
+        let link = self.search.read(cx).outside_link(outside, track);
+        let artists = SharedString::from(track.artists.clone());
+        let meta = match version_names(track) {
+            Some(versions) => SharedString::from(format!("{versions} · {artists}")),
+            None => artists,
+        };
+        Card::new((outside.kind, place), track.name.clone())
+            .cover(track.cover.as_deref().map(str::to_owned))
+            .fallback("icons/music.svg")
+            .when(track.explicit, |card| card.explicit())
+            .trailing(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground)
+                    .font_features(tabular())
+                    .child(clock(track.duration)),
+            )
+            .meta(ui::ClippedText::new("meta", meta))
+            .when_some(link, |card, url| {
+                card.press(move |_, _, cx| cx.open_url(&url))
+            })
+            .aria_position_in_set(place + 1)
+            .aria_size_of_set(total)
+            .aria_description(t!("search-outside-opens", source = outside.name))
     }
 
     /// Whether `hit` is the song or station loaded in the player now, playing or paused.
@@ -1264,6 +1395,11 @@ impl SearchView {
         };
         let seats = self.seats(only, cx);
         let combined = only == Kind::ALL;
+        // the outside services' songs follow the account's, in the list that holds songs
+        let tail = match combined || only == SONGS {
+            true => self.outside(cx),
+            false => None,
+        };
         if seats.is_empty() {
             let title = t!("search-no-matches");
             let empty = div()
@@ -1272,16 +1408,21 @@ impl SearchView {
                 .aria_label(title.clone())
                 .flex_none()
                 .child(vacant(title, cx));
-            return match lead {
-                Some(lead) => div()
+            return match (lead, tail) {
+                (None, None) => empty.into_any_element(),
+                (lead, tail) => div()
+                    .id(SharedString::from(format!("{id}-only")))
                     .flex()
                     .flex_col()
+                    .flex_1()
+                    .min_h_0()
                     .gap_1()
+                    .overflow_y_scroll()
                     .map(|this| gutter.pad(this))
-                    .child(lead)
+                    .children(lead)
                     .child(empty)
+                    .children(tail)
                     .into_any_element(),
-                None => empty.into_any_element(),
             };
         }
 
@@ -1343,7 +1484,15 @@ impl SearchView {
                     .fade_top(FADE)
                     .map(|this| gutter.pad(this))
                     .pb(theme.metrics.inset)
-                    .child(div().flex().flex_col().gap_1().children(lead).child(deck)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .children(lead)
+                            .child(deck)
+                            .children(tail),
+                    ),
             )
             .into_any_element()
     }
@@ -1528,7 +1677,7 @@ fn meta(hit: &Hit, compact: bool) -> SharedString {
 pub(crate) fn hit_card(hit: &Hit, place: usize, compact: bool, current: bool, cx: &App) -> Card {
     let theme = cx.theme();
     let local = marks_local(hit, cx);
-    let meta = subtitle(hit, place, compact, theme);
+    let meta = subtitle(hit, place, compact, compact, theme);
     let card = match hit {
         Hit::Song(track) => Card::new(("song", place), track.name.clone())
             .cover(track.cover.as_deref().map(str::to_owned))
@@ -1578,8 +1727,9 @@ fn marks_local(hit: &Hit, cx: &App) -> bool {
     !Sonora::global(cx).session.read(cx).local_only() && hit.is_local()
 }
 
-/// The line under a hit's name, where every artist, owner and album links to its page.
-fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement {
+/// The line under a hit's name, where every artist, owner and album links to its page. A song
+/// leads with the versions its title names, and names its album when `album` is set.
+fn subtitle(hit: &Hit, place: usize, compact: bool, album: bool, theme: &Theme) -> AnyElement {
     if let (Hit::Album(album), false) = (hit, compact) {
         return cards::released(
             format!("album-artist-{place}"),
@@ -1618,12 +1768,16 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
     };
 
     let links = cells::artist_links(id, artists, fallback, muted).truncate();
-    if !compact {
+    let versions = match hit {
+        Hit::Song(track) => version_names(track),
+        Hit::Album(_) | Hit::Artist(_) | Hit::Playlist(_) | Hit::Station(_) => None,
+    };
+    if !compact && !album && versions.is_none() {
         return links.into_any_element();
     }
 
     let album = match hit {
-        Hit::Song(track) if !track.album.is_empty() => Some(
+        Hit::Song(track) if album && !track.album.is_empty() => Some(
             InlineLinks::new(
                 format!("song-album-{place}"),
                 [InlineLink::new(
@@ -1643,12 +1797,43 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
         .flex()
         .min_w_0()
         .gap_1()
-        .child(div().flex_none().child(tag(kind)))
+        .when(compact, |this| {
+            this.child(div().flex_none().child(tag(kind)))
+        })
+        .when_some(versions, |this, versions| {
+            this.child(div().flex_none().child(versions))
+                .child(div().flex_none().child(BULLET))
+        })
         .child(links)
         .when_some(album, |this, album| {
             this.child(div().flex_none().child(BULLET)).child(album)
         })
         .into_any_element()
+}
+
+/// The versions a song's title and album name, such as "Live · Acoustic", or `None` for a
+/// plain studio take.
+fn version_names(track: &Track) -> Option<SharedString> {
+    let names: Vec<SharedString> = track
+        .versions()
+        .into_iter()
+        .map(|version| match version {
+            Version::Live => t!("version-live"),
+            Version::Session => t!("version-session"),
+            Version::Acoustic => t!("version-acoustic"),
+            Version::Edit => t!("version-edit"),
+            Version::Alternate => t!("version-alternate"),
+            Version::Clean => t!("version-clean"),
+            Version::Remaster => t!("version-remaster"),
+            Version::Remix => t!("version-remix"),
+            Version::Demo => t!("version-demo"),
+            Version::Instrumental => t!("version-instrumental"),
+            Version::Video => t!("version-video"),
+            Version::Album => t!("version-album"),
+            Version::Rerecorded => t!("version-rerecorded"),
+        })
+        .collect();
+    (!names.is_empty()).then(|| names.join(" · ").into())
 }
 
 pub(crate) fn tag(kind: Kind) -> SharedString {

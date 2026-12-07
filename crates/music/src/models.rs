@@ -338,6 +338,11 @@ impl Track {
         self.id.as_ref().and_then(TrackId::provider)
     }
 
+    /// Which recording of the song this is, as its title and album name it.
+    pub fn versions(&self) -> Vec<crate::Version> {
+        crate::version::versions(&self.name, &self.album)
+    }
+
     /// Whether the track's id is `id` in its text form, as a provider call or a stored row
     /// names it.
     pub fn has_id(&self, id: &str) -> bool {

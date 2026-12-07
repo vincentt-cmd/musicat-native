@@ -31,9 +31,9 @@ use music::features::{
     PlaylistVisibility, Qualities, Radio, SkipSegments, SongArrival,
 };
 use music::{
-    AccountChoices, AccountKind, Arrival, Features, InputSource, MusicProvider, PlaybackFactory,
-    PromptSink, ProviderSession, RadioSeed, Shape, SignIn, SignInFailure, SignInProblem,
-    SignInPrompt, UserProfile, WebSignIn, credentials,
+    AccountChoices, AccountKind, Arrival, Features, InputSource, MusicApi, MusicProvider,
+    PlaybackFactory, PromptSink, ProviderSession, RadioSeed, Shape, SignIn, SignInFailure,
+    SignInProblem, SignInPrompt, UserProfile, WebSignIn, credentials,
 };
 use serde::{Deserialize, Serialize};
 use ytmusic::YtMusic;
@@ -424,6 +424,12 @@ impl MusicProvider for YouTubeProvider {
 
     fn sign_in_options(&self) -> Vec<SignIn> {
         vec![SignIn::Anonymous, SignIn::Secret]
+    }
+
+    /// A guest client over the public catalog. It stores no guest session and starts no cast
+    /// remote, so asking it leaves the signed-in account and the stored sign-ins alone.
+    fn catalog(&self) -> Option<Arc<dyn MusicApi>> {
+        Some(Arc::new(YouTubeClient::new(self.guest_client())))
     }
 
     fn stored(&self) -> bool {

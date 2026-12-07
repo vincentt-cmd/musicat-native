@@ -4,19 +4,24 @@ use std::mem::DropGuard;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use gpui::{App, Context, Entity, Task};
 use music::link::{self, Linked};
 use music::{
-    Album, ArtistRef, Found, ItemId, MusicApi, Playlist, RadioStation, SavedArtist, SearchPart,
-    Track, TrackId,
+    Album, ArtistRef, Found, ItemId, MediaKind, MusicApi, Playlist, RadioStation, SavedArtist,
+    SearchPart, Track, TrackId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
 
-use crate::{Io, Library, Network, RadioStations, Session, SessionEvent, Shelf, Sonora, join};
+use crate::{
+    Io, Library, Network, Outside, RadioStations, Session, SessionEvent, Shelf, Sonora, join,
+};
 
 const DEBOUNCE: Duration = Duration::from_millis(250);
+/// How long an outside service gets to answer before its section says it could not, so a slow
+/// one never holds a search open.
+const OUTSIDE_WAIT: Duration = Duration::from_secs(10);
 /// How many artists' portraits are remembered between searches.
 const KEPT_PORTRAITS: usize = 512;
 const LIMIT: usize = 20;
@@ -306,6 +311,24 @@ struct SearchRows<'a> {
     playlists: &'a [&'a [Playlist]],
 }
 
+/// What one outside service has answered for the query so far.
+#[derive(Clone, Debug)]
+pub enum Answer {
+    Waiting,
+    Found(Vec<Track>),
+    /// The service failed or took longer than `OUTSIDE_WAIT`. The account's own results stand.
+    Failed,
+}
+
+/// The results of one service outside the signed-in account, as a section of their own under
+/// the account's. Each track keeps the service's own id, which only `outside` makes sense of:
+/// none of them is the account's, so none is played or saved through it.
+#[derive(Clone, Debug)]
+pub struct Section {
+    pub outside: Outside,
+    pub answer: Answer,
+}
+
 /// A search against the provider and the library, ranked into hits as the answers land. The
 /// search page holds two: one for the results of a submitted query and one that suggests hits
 /// while the query is typed.
@@ -329,6 +352,13 @@ pub struct Search {
     io: Io,
     task: Option<Task<()>>,
     faces: Option<Task<()>>,
+    /// Whether this search also asks the outside services' catalogs.
+    asks_outside: bool,
+    /// The outside services' catalogs, read from the session the first time they are asked.
+    catalogs: Option<Vec<(Outside, Arc<dyn MusicApi>)>>,
+    sections: Vec<Section>,
+    /// One request per outside service, each answering on its own.
+    outside_tasks: Vec<Task<()>>,
 }
 
 impl Search {
@@ -379,7 +409,32 @@ impl Search {
             io,
             task: None,
             faces: None,
+            asks_outside: false,
+            catalogs: None,
+            sections: Vec::new(),
+            outside_tasks: Vec::new(),
         }
+    }
+
+    /// Asks the public catalogs of the other providers too, each in a section of its own.
+    pub fn with_outside_sources(mut self) -> Self {
+        self.asks_outside = true;
+        self
+    }
+
+    /// The outside services' sections, in the order the providers are listed.
+    pub fn sections(&self) -> &[Section] {
+        &self.sections
+    }
+
+    /// The service's own page for a track of an outside section, where it plays.
+    pub fn outside_link(&self, outside: Outside, track: &Track) -> Option<String> {
+        let (_, api) = self
+            .catalogs
+            .as_ref()?
+            .iter()
+            .find(|(asked, _)| *asked == outside)?;
+        api.share_url(MediaKind::Track, track.provider_id()?)
     }
 
     /// Delivers early provider results to the full search page's columns.
@@ -441,6 +496,8 @@ impl Search {
         self.preview_hits = None;
         self.loading = false;
         self.error = None;
+        self.sections.clear();
+        self.outside_tasks.clear();
     }
 
     /// Debounces text searches and resolves active-provider links into metadata and name searches.
@@ -458,6 +515,14 @@ impl Search {
         self.error = None;
         self.task = None;
         let linked = self.session.read(cx).read_link(&query);
+        // a pasted link names one of the account's own items, which no other service holds
+        self.ask_outside(
+            match linked {
+                Some(_) => "",
+                None => &query,
+            },
+            cx,
+        );
         if linked.is_some() {
             self.matching.clear();
             self.catalog.clear();
@@ -625,6 +690,73 @@ impl Search {
             })
             .ok();
         }));
+    }
+
+    /// Asks each outside service's catalog for `query` on its own, after the same pause the
+    /// account's search waits. What answered for an earlier query is dropped at once, and an
+    /// answer that lands after the query changed is thrown away.
+    fn ask_outside(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.outside_tasks.clear();
+        self.sections.clear();
+        let session = self.session.read(cx);
+        if !self.asks_outside || query.is_empty() || session.local_only() {
+            return;
+        }
+        let active = session.provider_kind();
+        let catalogs = match &self.catalogs {
+            Some(catalogs) => catalogs.clone(),
+            None => {
+                let catalogs = session.catalogs();
+                self.catalogs = Some(catalogs.clone());
+                catalogs
+            }
+        };
+        for (outside, api) in catalogs {
+            if Some(outside.kind) == active {
+                continue;
+            }
+            self.sections.push(Section {
+                outside,
+                answer: Answer::Waiting,
+            });
+            let io = self.io.clone();
+            let query = query.to_owned();
+            self.outside_tasks.push(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(DEBOUNCE).await;
+                let asked = query.clone();
+                let found = join(io.spawn(async move {
+                    tokio::time::timeout(OUTSIDE_WAIT, api.search(&asked))
+                        .await
+                        .context("the service took too long")?
+                }))
+                .await;
+                this.update(cx, |this, cx| {
+                    if this.query != query {
+                        return;
+                    }
+                    let Some(section) = this
+                        .sections
+                        .iter_mut()
+                        .find(|section| section.outside == outside)
+                    else {
+                        return;
+                    };
+                    section.answer = match found {
+                        Ok(mut tracks) => {
+                            tracks.truncate(LIMIT);
+                            Answer::Found(tracks)
+                        }
+                        Err(error) => {
+                            log::warn!("search: {} found nothing: {error:#}", outside.name);
+                            Answer::Failed
+                        }
+                    };
+                    cx.notify();
+                })
+                .ok();
+            }));
+        }
+        cx.notify();
     }
 
     /// Fetches the portraits of the artist hits that have none, each from the client of the
