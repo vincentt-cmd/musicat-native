@@ -195,6 +195,19 @@ impl PlaylistEditor {
     }
 }
 
+/// How many places of songs the queue holds more than once a playlist of the account leaves out,
+/// keeping each song at its first place. `None` when there are none, or the account's playlists
+/// take a song twice.
+fn left_out(songs: &[TrackId], cx: &App) -> Option<usize> {
+    let client = Sonora::global(cx).session.read(cx).client()?;
+    if client.playlist_repeats() {
+        return None;
+    }
+    let distinct = songs.iter().collect::<std::collections::HashSet<_>>().len();
+    let repeats = songs.len() - distinct;
+    (repeats > 0).then_some(repeats)
+}
+
 fn plain(edit: &Edit) -> bool {
     matches!(edit, Edit::Delete(_) | Edit::Again { .. })
 }
@@ -371,6 +384,9 @@ impl Render for PlaylistEditor {
             Edit::Delete(playlist) => Some(t!("confirm-delete-named", name = &playlist.name)),
             Edit::Again { playlist, .. } => {
                 Some(t!("playlist-again-confirm", name = &playlist.name))
+            }
+            Edit::SaveQueue(songs) => {
+                left_out(songs, cx).map(|count| t!("playlist-queue-repeats", count = count))
             }
             _ => None,
         };

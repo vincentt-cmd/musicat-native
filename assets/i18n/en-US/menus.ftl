@@ -111,6 +111,10 @@ smart-rules-problem-bad-order = The order is asc or desc
 # playlist editor
 playlist-name-placeholder = Playlist name
 playlist-create-title = Create playlist
+playlist-queue-repeats = { $count ->
+    [one] A song is in the queue twice. Playlists here hold each song once, so its later place will be left out.
+   *[other] Some songs are in the queue more than once. Playlists here hold each song once, so { $count } later places will be left out.
+}
 playlist-create-shelf = Save to
 playlist-edit-title = Edit playlist
 playlist-cover-choose = Choose picture
