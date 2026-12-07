@@ -1,9 +1,30 @@
-# sonora
+# Musicat Native
 
-A native, familiar music streaming client.
+Musicat is a desktop player for a shared music library, built on Sonora's Rust and GPUI client.
+Sonora is the upstream project. The workspace uses Rust edition 2024 and resolver 3. The binary
+crate and Cargo package are still named `sonora`.
 
-Built with Rust and [GPUI](https://github.com/zed-industries/zed), Zed's UI framework.
-Cargo workspace, edition 2024, resolver 3.
+## Musicat product rules
+
+- **Use Musicat as the primary account.** The welcome screen leads with Musicat sign-in and
+  invite signup. Restore a valid saved session directly into Musicat. Local Files and internet
+  radio remain available without a third-party account.
+- **Keep playback sources intentional.** Spotify account linking, Spotify Connect and Soloist
+  are outside Musicat's product scope. Check playback, search, account settings and lyrics
+  registration separately when changing provider availability. Keep unrelated Sonora code
+  intact when a registration or capability change serves the same purpose.
+- **Play the selected upload.** Resolve Musicat uploads by their existing UUID and use the
+  signed URL for that recording. A retry or expired link must resolve the same upload. Keep
+  live, remastered, clean, edited and studio recordings distinct even when titles match.
+- **Preserve Musicat's account and media boundaries.** Use the existing Supabase Auth and
+  Postgres backend, and authorize private recordings before returning signed Cloudflare R2
+  URLs. Preserve row-level access rules and keep privileged credentials on the server.
+- **Keep lyrics tied to the recording.** Musicat uploads use Musicat's lyrics response.
+  Preserve available original timing and attribution, and maintain compatibility with the
+  old Tauri client when evolving the backend response.
+- **Keep the prototype isolated.** Preserve its own profile, instance socket, credential
+  storage and Windows startup entry. Use an isolated profile and local backend when testing
+  signup or playback changes.
 
 ## Crate layout
 
@@ -18,6 +39,7 @@ crates/
   sound/      the real-time sound path: decoders, progressive download, equalizer, analysers,
               paced output queue, output devices (no models, no GPUI)
   engine/     the one playback engine every provider plays through, Spotify included
+  musicat/    Musicat provider: account, library, upload playback and lyrics backend adapters
   spotify/ youtube/ apple/ tidal/ deezer/ subsonic/ jellyfin/ plex/ local/
               one crate per provider
   spotifyapis/
@@ -58,9 +80,10 @@ sonora → views → state → logic → lyrics → music → sound
          every ui-side crate → i18n, icons → gpui
 ```
 
-- `state` and `views` see only the traits and models of `music`, never a provider crate, so a
-  change to a provider rebuilds that provider and `sonora` alone. Only `sonora/src/main.rs` names
-  a concrete provider. Soloist, scrobbling, lyrics and cover lookup are not providers, so `state`
+- `state` and `views` see only the traits and models of `music`, never a provider crate. Keep
+  provider changes behind the existing interfaces. Register concrete providers in the
+  binary. Musicat invite redemption uses the same boundary, with orchestration in `state`
+  and form rendering in `views`. Soloist, scrobbling, lyrics and cover lookup are not providers, so `state`
   and `views` reach them as the `soloist`, `scrobble`, `lyrics` and `artwork` crates.
 - A provider never depends on another provider. What two of them share goes into `music`, into
   `lyrics` when it reads or ranks lyrics, or into `sound` when it touches the sound path.
@@ -152,6 +175,11 @@ sonora → views → state → logic → lyrics → music → sound
 
 ## Building and checks
 
+For a code change, run formatting, a workspace compile check and any focused checks that cover
+changed behavior. Use the workspace-wide test and lint commands below when the scope calls for
+them or when reproducing CI. For a docs-only change, review the diff. Before handing off, review
+the diff against the rules that apply and report the checks actually run.
+
 ```sh
 nix develop                    # or direnv allow
 cargo run --locked --package sonora
@@ -163,8 +191,7 @@ cargo clippy --workspace --all-targets
 ```
 
 The devShell brings cargo, clippy and rustfmt of the pinned `rust-toolchain.toml`. The flake's
-default package compiles the working tree. CI caches the `stable` branch, the `nightly` branch and
-main on sonora.cachix.org.
+default package compiles the working tree.
 `.cargo/config.toml` links with mold on `x86_64-unknown-linux-gnu`, so mold must be on PATH, or
 build with `RUSTFLAGS=""`. `crates/widevine` compiles C++, so a C++ compiler is needed too.
 `dx serve --hot-patch` patches a running debug build in about a second on every save. The first
@@ -235,6 +262,5 @@ nobody can see needs none.
 
 `CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Add to
 `## [Unreleased]` as features land, under `Added`, `Changed` or `Fixed`. Each entry is one short
-line saying what someone using Sonora can now do, since the notes are posted to Discord. Leave out
-implementation details and any work no user can observe. Cutting a release is the
-`release-sonora` skill.
+line describing the user-visible change. Keep upstream entries intact and leave implementation-only
+changes out.
