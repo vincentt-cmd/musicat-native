@@ -3140,7 +3140,7 @@ impl Playback {
         let revived = self.queue.update(cx, |queue, cx| {
             let revived = queue.revive(resume, cx);
             queue.refresh(|id| read.get(&id.to_string()), cx);
-            revived.and(queue.current().cloned())
+            revived.and_then(|_| queue.current().cloned())
         });
         let Some(track) = revived else {
             return;
