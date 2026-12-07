@@ -11,6 +11,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Musicat opens on a welcome screen: sign in with your email and password, or join with an invite code.
 - Search lists your Musicat results first and YouTube Music's in a section of its own below, each section loading on its own.
+- Start a radio from any Musicat song: it plays on with songs from your Musicat library like it, favoring the ones you like and play.
 - Search results name the version of a song, such as Live, Session, Acoustic, Edit or Remaster, and songs with the same name show their album.
 - When a song cannot be played, the message offers Find another version, which searches for the song so you can pick another recording.
 - Copy a cover's image address from the full-size cover view.
