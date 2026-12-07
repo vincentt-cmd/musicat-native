@@ -38,6 +38,15 @@ By the benchmark in
 with its decision rule fixed before the first run. This record is then replaced by an accepted
 one that cites the results.
 
+Added December 7, 2026, at the owner's request: the frozen results alone do not decide this
+record. The decision also waits for the
+[supplementary validation](../research/search/validation-plan.md): a label audit, a
+human-reviewed query set and a recording-identity evaluation. It also waits for the
+[sync lifecycle and pagination evaluation](../research/search/sync-lifecycle-plan.md),
+because an embedded engine's cost includes install, caching, incremental sync and revocation,
+not only query latency. All of it is read with the [limitations](../research/search/limitations.md).
+The frozen decision rule itself is unchanged.
+
 ## Constraints on any outcome
 
 - Results carry upload UUIDs ([0002](0002-r2-media-and-exact-recording-playback.md)).

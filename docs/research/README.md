@@ -12,6 +12,15 @@ Read the relevant documents before planning or implementation. These are dated r
 | [Provider integrations](lyrics/provider-integrations.md) | Provider APIs, source references, formats and research gaps |
 | [Unified search research](search/unified-search.md) | Open-source references, search representation, ranking, federated execution and acceptance plan |
 | [Search benchmark methodology](search/benchmark-methodology.md) | Measured library facts and the design for comparing in-client, PostgreSQL, Meilisearch and Typesense search |
+| [Search benchmark freeze](search/benchmark-freeze.md) | Hashes, seeds, knobs and fixed numbers frozen before any run, with dated amendments |
+| [Search benchmark results](search/benchmark-results.md) | Results as they arrive; no winner until default, tuned and validation runs finish |
+| [Search evaluation limitations](search/limitations.md) | What the search evidence can and cannot support |
+| [Search validation plan](search/validation-plan.md) | Label audit, human-reviewed queries, recording-identity evaluation |
+| [Sync lifecycle plan](search/sync-lifecycle-plan.md) | Install, cache, incremental sync, revocation, network use; OFFSET vs keyset listing |
+| [Federated search benchmark design](search/federated-search-benchmark.md) | Provider concurrency, progressive results, cancellation, dedupe, timeouts, failure isolation |
+| [Multi-provider search](search/multi-provider-search.md) | What Sonora's provider abstraction needs for concurrent, progressive search |
+| [SoundCloud branch review](soundcloud-branch.md) | Upstream's unmerged SoundCloud provider and its compatibility |
+| [Reconciliation plan](reconciliation-plan.md) | Safe order for the open PRs and divergent branches |
 
 Current state is in [ARCHITECTURE.md](../ARCHITECTURE.md), the order of work in [ROADMAP.md](../ROADMAP.md), what has been done in [PROGRESS.md](../PROGRESS.md) and technology choices in [decisions/](../decisions/README.md).
 

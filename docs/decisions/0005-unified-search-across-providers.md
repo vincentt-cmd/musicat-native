@@ -3,6 +3,25 @@
 Status: Proposed. The product rules are the owner's; the mechanism is not designed yet.
 Recorded December 7, 2026.
 
+## Update, December 7, 2026: sections replace the single list
+
+The owner's Step 3 instruction of December 7 replaces the "one ranked list" rule below:
+
+- Musicat library results show first, as soon as they are ready.
+- Each enabled external source loads on its own, in its own labelled section. A slow or failed
+  source leaves the Musicat results usable. Results from a superseded query are discarded.
+- Album, live, session, clean and alternate edits are told apart from metadata. Distinct
+  recordings stay separate even when their titles match.
+- A Musicat pick plays the exact upload id. External results keep their own source ids. A
+  substitute recording is only ever the listener's explicit choice.
+- In this step, picking an external result opens it on the service's site. In-app external
+  playback is a later change.
+
+The rest of the December 6 rules stand where they do not conflict, including preferring
+Musicat's lossless copy of the same recording. The mechanism will be measured by the
+[federated search benchmark](../research/search/federated-search-benchmark.md), which is
+separate from the library-search benchmark (ADR 0004).
+
 ## Product rules already given (December 6, 2026)
 
 - Musicat, YouTube Music and SoundCloud results appear in one ranked list, labelled by source.

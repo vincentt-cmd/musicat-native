@@ -4,6 +4,43 @@ The newest entry is first. Each entry says what was done, what was verified and 
 is open, so that work can resume from this file without the conversation that produced it.
 Append a new entry; do not rewrite an old one.
 
+## December 7, 2026: phase 2, frozen benchmark running; validation phase planned
+
+Production untouched. Every run is local in WSL (`Ubuntu-24.04`, user `bench`, `~/msb`). The
+harness and scripts are in the local repo `C:\Users\Owner\Documents\musicat-search-bench`
+(commit `9d0dfe6`, no remote). The corpus, queries, labels, T0 export and raw results are never
+committed.
+
+### Done
+
+- Harness built (Rust: A0, A0f, A0d, A1, Tantivy, FTS5, PostgreSQL with RLS, Meilisearch with
+  tenant tokens, Typesense with scoped keys). It records build/open, cold/warm latency, memory,
+  CPU, canary leaks, change visibility, concurrency and revocation.
+- Normaliser parity with `textnorm.py` checked over the whole corpus. Four Rust-side
+  differences were fixed; 1 field in 4,001,200 still differs (freeze amendment 2).
+- Smoke test of all nine candidates on T0. The default runs, T0–T3 plus T2
+  sync/leak/concurrency, started at 11:23 UTC (`scripts/wsl/run-defaults.sh`).
+- Tuning grid, 10 variants per engine, committed before any tuned or T2 result
+  (`scripts/tuning-grid.json`).
+- Gateway round-trip baseline measured (unauthenticated, no data).
+- Freeze amendments 1–8 written; early T1 default results preserved in
+  [benchmark-results](research/search/benchmark-results.md).
+- Owner's supplementary requests of December 7 turned into plans, none run yet:
+  [validation plan](research/search/validation-plan.md) (label audit, human set, recording
+  identity), [sync lifecycle and pagination](research/search/sync-lifecycle-plan.md),
+  [federated benchmark design](research/search/federated-search-benchmark.md),
+  [limitations](research/search/limitations.md).
+
+### Open, in order
+
+1. Finish the default runs; run `sync_payload.py`; run `run-tuning.sh`; run the winning tuned
+   variants on every tier; fill in benchmark-results.
+2. Validation phase: sensitivity re-scoring, then the human review tool and the owner's queries
+   (needs the owner's time), then the MusicBrainz full dump and identity groups.
+3. Sync lifecycle and pagination experiments on local database copies.
+4. Freeze and run the federated benchmark.
+5. Only then propose ADR 0004/0005 outcomes. No winner is selected before that.
+
 ## December 7, 2026: architecture review, phase 1
 
 Branch `docs/architecture-reevaluation`, from `main` at `234bf22a`. Docs only. No code, no
