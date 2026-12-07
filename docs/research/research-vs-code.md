@@ -23,6 +23,9 @@ kept here for later milestones; they are not decision gates now.
 
 ## 1. Conflicts and defects found in code
 
+Prioritised security findings, and where each fix stands, are in
+[security-findings.md](security-findings.md).
+
 | # | Where | What | Why it matters | Status |
 |---|---|---|---|---|
 | 1 | music-app `supabase/functions/media/index.ts:829,890` | Reads `track_lyrics.locked`, later upserts with `locked: false` unguarded | An owner's lock written between the two is lost | Defect. Reported to the owner; fix is product-side. Test listed in 0007 |
