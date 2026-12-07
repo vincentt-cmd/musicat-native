@@ -40,3 +40,6 @@ crate's `Cargo.toml` (docs.rs, version 0.2.1), and the GitHub pages of
 
 If step 1 fails and no upstream release aligns `rusqlite`, PowerSync drops out of gate B and the
 custom typed cursor remains the candidate. Gate B's must-have evidence is unchanged either way.
+
+This is the first part of record 0008's PowerSync packaging and licence check (S0), and it is
+read alongside it. The comparison candidate is 0008's purpose-built projection (D-proj).

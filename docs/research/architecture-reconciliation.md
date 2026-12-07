@@ -74,8 +74,10 @@ Two more facts the reports could not have known:
 ### 3.2 Persistent local SQLite and incremental sync
 
 - **In force:** Postgres is authoritative ([0001](../decisions/0001-supabase-postgres-system-of-record.md)).
-  Clients hold the listing in memory and re-download it to see any change (read from code,
-  [0008](../decisions/0008-catalogue-sync-and-local-cache.md)).
+  The native client keeps the whole listing as one JSON value in `cache.sqlite`, keyed by provider
+  rather than account, restored at launch and dropped on sign-out, and downloads everything again
+  to see a change. Desktop keeps it in memory only. (Corrected; see 8.10 and
+  [0008](../decisions/0008-catalogue-sync-and-local-cache.md).)
 - **Conflict:** the synthesis marks "persistent SQLite read model" as *adopt direction*. Gate B
   has not decided whether clients hold the catalogue at all (its option C caches nothing).
   **Reconciled:** a persistent local store for a listener's **own** state (likes, playlists,
@@ -88,8 +90,12 @@ Two more facts the reports could not have known:
   revocation. If it fails that check, the custom typed cursor is the remaining candidate. The
   research's protocol rules (ordered commit boundary, atomic cursor and data apply, tombstones,
   generation resets, realtime only as a wake-up) apply to either.
-- **Missing:** a server change feed (cursor and tombstones) is a production migration. Record
-  0008 already requires it to go through review. Nothing here applies one.
+- **Exists, with risks (corrected, see 8.10):** the schema already has a change cursor
+  (`tracks.updated_at`, set by a trigger) and tombstones (`track_removals`, 30 days), and the
+  legacy Tauri client syncs incrementally with them. Not confirmed on production. The cursor is
+  stamped at transaction start, so a late commit can fall behind a client's cursor (the
+  research's late-commit trap). `track_removals` is readable by every signed-in user. Any fix is
+  a reviewed migration. Nothing here applies one.
 
 ### 3.3 Modular backend and durable workers
 
@@ -168,7 +174,9 @@ Things one or more directions need that nothing in the plan supplies yet:
 
 1. **Owner decisions on rights** (lyrics storage and display, MusicBrainz fields, AcoustID,
    audio models). They gate every enrichment job and are independent of engineering.
-2. **A server change feed** (cursor, tombstones) for any incremental sync. A reviewed migration.
+2. **A commit-ordered change cursor** for any incremental sync. A cursor and tombstones exist,
+   but the cursor can skip late commits and the tombstones leak ids (3.2). Fixes are reviewed
+   migrations.
 3. **A server-side play event.** Recommendations, cross-device history and "play again" need it.
    The local log exists.
 4. **Engine position semantics** (3.5). Answered from code (8.3). The measured device latency
@@ -385,4 +393,17 @@ proposed backlog items.
 Native development comes first. The Desktop change (no silent YouTube stand-in) is recorded, small
 and correctness-related, and scheduled after native P0 unless the owner pulls it forward. Desktop
 gets no other substantial work unless it fixes an immediate correctness or security problem.
+
+### 8.10 Correction, December 7
+
+Sections 3.2 and 4 first said that clients keep the listing only in memory and that the backend
+has no change cursor or tombstones. Both repeated the first version of record 0008, which #8 has
+since corrected from the code: the native listing is persisted in `cache.sqlite`, and the schema
+has `tracks.updated_at` and `track_removals`. The text above is corrected. Two points follow for
+this document's own findings:
+
+- The persisted listing, like the vault (8.8), is keyed by provider, not by account. Both need
+  the same account partitioning or purge on account switch.
+- The PowerSync check in [powersync-feasibility.md](powersync-feasibility.md) is the first part of
+  record 0008's packaging and licence check (S0). It does not replace S0's other questions.
 

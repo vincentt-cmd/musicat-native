@@ -42,6 +42,9 @@ not the key that seals it. So:
   isolation **by addressing**: the entries still sit on disk, and anything running as that OS user
   with the master key can open them.
 
+The persisted catalogue listing in `cache.sqlite` has the same property: it is keyed by provider,
+not by account (record 0008). Any account-switch handling should cover both.
+
 **Sign-out**: the downloads entity clears its lists on `SessionEvent::SignedOut`
 (`crates/state/src/downloads.rs`, `clear`). The files stay. The cache is not touched. Not checked:
 what the downloads page shows when another account signs in afterwards.
