@@ -92,6 +92,26 @@ branch:
   - Migration `20261207150000` (one column, default 0; two functions) is not applied anywhere.
     Nine SQL cases and unit tests are written but not run.
   - With #4, cases 3, 6 and 7 are expected to pass. They are checked end to end after the benchmark.
+  - Owner, December 7: the stalls counter and the provisional limit of three stalls in a row are
+    approved, subject to testing. No further expansion.
+  - Parked jobs stay inspectable: the owner can read `lyrics_jobs`, and parked rows have state
+    `review` with `last_outcome` starting "stopped:". They can be retried by hand: set
+    `state = 'queued', run_after = now()`. Parking resets `stalls` (`eda5dab`), so a single crash
+    after a retry doesn't park the job again.
+  - Outages, misses and timing upgrades end in finished runs, because every provider request times
+    out after 8 to 10 s. They keep their own counters and waits and don't count as stalls (SQL case 10).
+  - Known exception, for case 7 to measure: a run cut off mid-batch by the function's time limit
+    leaves the jobs it never reached with a stall. If case 7 shows healthy jobs being parked, the
+    smallest fix is to count a stall only for jobs a run actually started. That is not in #4.
+
+### Order after the benchmark
+
+1. #3 and #4: the SQL cases, the two-transaction concurrency test and the Deno unit tests, on the
+   local stack.
+2. The end-to-end fault cases 1 to 8 above, against #4.
+3. Then the other approved experiments: PowerSync on Windows, the local Sonora Sessions prototype,
+   and the wired and Bluetooth latency measurements.
+4. Each completed PR goes to independent review before anything is merged or deployed.
 - Its own tests (not yet run, waiting for the benchmark): nine deterministic SQL cases, a
   two-transaction concurrency test and unit tests. They cover the owner override and stale fencing
   at the RPC level, so part 2 here does not repeat them. Part 2 keeps the end-to-end cases (1, 2,
