@@ -99,7 +99,7 @@ Added December 7, 2026 at the owner's request, from the investigation in
 | Server-side search, artist and playlist search tabs | The search benchmark and decisions 0004 and 0005 |
 | Lyrics fallback to LRCLIB for Musicat tracks with no suitable lyrics | Allowed by the owner, subject to recording verification, privacy requirements and the lyrics research |
 | Downloads and offline play | Now proposed as item 34 (30-day provisional authorization decided) |
-| Owner tools (uploads, songs table, health, backups) in native | After the listener path reaches parity |
+| Owner tools (uploads, songs table, health, backups, and viewing and retrying parked lyrics jobs) in native | After the listener path reaches parity |
 
 ## Not planned
 
