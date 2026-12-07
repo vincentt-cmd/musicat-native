@@ -387,13 +387,16 @@ impl Uploads {
         cx.notify();
     }
 
-    /// Sets what to do with every possible duplicate still under review.
+    /// Sets what to do with every possible duplicate still waiting for a choice. One already
+    /// chosen file by file keeps its choice.
     pub fn decide_possible(&mut self, decision: Decision, cx: &mut Context<Self>) {
         let ids: Vec<String> = self
             .items
             .iter()
             .filter(|item| {
-                item.step == Step::Review && matches!(item.verdict, Verdict::Possible(_))
+                item.step == Step::Review
+                    && matches!(item.verdict, Verdict::Possible(_))
+                    && item.decision.is_none()
             })
             .map(|item| item.id.clone())
             .collect();
