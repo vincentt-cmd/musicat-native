@@ -1,146 +1,242 @@
 # Library search benchmark: methodology
 
-December 7, 2026. A design, written before any engine was run. Nothing here is a result. Results
-go in `benchmark-results.md` beside this file, with the date, machine and engine versions of the
-run. This is the evidence [ADR 0004](../../decisions/0004-library-search-engine.md) waits for.
+Version 2, December 7, 2026. Supersedes version 1 of the same day. This file describes the
+design and is frozen before any candidate runs. Results go in `benchmark-results.md` beside it,
+with the date, machine and versions of each run. The freeze is recorded in `benchmark-freeze.md`,
+which carries the hashes of the corpora, queries, labels and this specification. This is the
+evidence [ADR 0004](../../decisions/0004-library-search-engine.md) waits for.
 
 ## The question
 
-Which engine should answer a search over Musicat's own uploads: the client itself, PostgreSQL,
-Meilisearch or Typesense? External providers (YouTube Music and others) are outside this
-benchmark. They answer their own searches, and merging them is
-[ADR 0005](../../decisions/0005-unified-search-across-providers.md).
+Which architecture should answer a search over Musicat's own catalogue? The candidates are
+embedded search in the client, PostgreSQL, or a dedicated search service. External providers
+such as YouTube Music answer their own searches. Merging their results is
+[ADR 0005](../../decisions/0005-unified-search-across-providers.md), measured separately.
 
-## What was measured before designing it
+## Scale: what the benchmark designs for
 
-Read-only counts from the production database on December 7, 2026:
+Musicat is meant to become a full music streaming platform, not a personal library manager. The
+production library on December 7, 2026 (340 tracks, 4 accounts) is an early-development
+snapshot. It is the real-world baseline for metadata quality, not the design target.
 
-| Fact | Value |
-|---|---|
-| Tracks | 340, all shared |
-| Album artists / albums | 128 / 206 |
-| Accounts | 4 |
-| Tracks with an ISRC | 0 |
-| Tracks with non-ASCII metadata | 17 |
-| Tracks with CJK metadata | 0 |
-| Titles carrying a version word (live, remaster, session, edit, acoustic, version, demo, mix) | 63 |
-| Same title and artist on more than one upload | 1 group |
-| Size of `tracks` with its indexes | 1480 kB |
-| Search extensions installed | none (`pg_trgm`, `unaccent`, `fuzzystrmatch`, `pgroonga` and `rum` are available) |
+| Tier | Tracks | Role |
+|---|---|---|
+| T0 | 340 | Real production metadata. Checks behaviour on real, hand-tagged data. |
+| T1 | 10,000 | Near-term growth. |
+| T2 | 100,000 | **Primary design target.** The decision is made here. |
+| T3 | 1,000,000 | Long-term stress test. Reported as headroom; a candidate may fail it without being excluded. |
 
-Read from the code, not run:
+Beyond catalogue size, the decision also weighs:
 
-- There is no server-side search. Musicat Desktop and the native client both download the whole
-  track listing as the signed-in account and match it in memory.
-- The native provider (`crates/musicat/src/client.rs`, `search`) keeps a row only when the whole
-  query, as one string, sits inside a single field. A query that spans fields, such as
-  `george michael careless whisper`, should therefore find nothing. Sonora's own ranking
-  (`crates/state/src/search.rs`) scores each term across title, artist and album, but it only
-  sees what the provider returned.
-- Desktop (`musicatSearch.ts`) requires every word, folds case and accents, and has no typo
-  tolerance.
-- Access is one rule: `shared or is_owner()` on `public.tracks`.
+- **Several users at once.** A server-side engine serves every user, so throughput and tail
+  latency under concurrency matter. An embedded engine runs on each user's device, so
+  per-device cost matters instead: the download, index build, memory and storage of the
+  catalogue on every client.
+- **Continuous ingestion.** Uploads and metadata edits arrive all the time. The benchmark
+  measures how quickly each candidate reflects them and what they cost while queries run.
+- **Large external catalogues.** These stay at their providers and are searched there. Musicat
+  does not index YouTube Music.
+- **Network use.** Per keystroke for server-side search; per sync for embedded search.
+- **Extensibility.** Other entity types (albums, artists, playlists), facets, and an ISRC or
+  other identifier lookup. These are recorded as capabilities, not scored.
 
-Two consequences shape the design. The client already holds the whole library, so searching in
-the client is a fourth candidate, and it pays no network round trip. And the real library cannot
-show how the engines behave at scale, on CJK text or on ISRC lookups, so the benchmark needs
-larger and more varied corpora beside it.
+The benchmark does not favour the current small catalogue, and it does not reward complexity
+added only for hypothetical growth. Every cost is measured at every tier, so a reader can see
+where an architecture stops being adequate.
+
+## What was established before designing it
+
+From production, read only, on December 7, 2026: 340 tracks, all shared, 132 distinct artist
+strings, 206 albums, no ISRC, no CJK, 17 tracks with non-ASCII metadata, 63 version-marked
+titles, 3 titles shared by more than one upload. No search extension is installed. `pg_trgm`,
+`unaccent`, `fuzzystrmatch`, `pgroonga` and `rum` are available.
+
+From code:
+
+- No server-side search exists. Both clients download the account's listing (`order=id.asc`,
+  1,000 rows a page) and match it in memory.
+- **The native multi-field bug is reproduced.** The Musicat provider keeps a row only when
+  the whole query, as one string, sits inside one field. A test against the real `Row::mentions`
+  at `f1bf42a4` gave:
+
+  | Query | Found |
+  |---|---|
+  | `careless whisper`, `george michael`, `careless` | yes |
+  | `george michael careless whisper`, `careless whisper george michael` | no |
+  | `careless george michael`, `whisper careless` | no |
+  | `careles wisper` | no |
+
+  Sonora's ranking in `state::Search` scores terms across fields, but it only ranks what the
+  provider returned.
+- Polaris, studied in its source at `1d096e09`, has no typo tolerance, no relevance ranking and
+  no accent folding. It finds case-insensitive substrings through bigram posting lists, sorts
+  results by artist, year and album, and rebuilds its whole index on every change. What is worth
+  borrowing is its data layout: interned strings, value-level postings, and scanning the rarest
+  n-gram first. Its matching is not worth borrowing.
 
 ## Candidates
 
-| Id | Candidate | Notes |
+| Id | Candidate | Where it runs |
 |---|---|---|
-| A | In the client, over the listing it already downloads | A0 is today's native matcher, as the baseline. A1 is a tokenised matcher with accent folding, prefix on the last word and bounded typo tolerance, written for this benchmark. |
-| B | PostgreSQL 17 | One `security invoker` function over `pg_trgm`, `unaccent` and a weighted `simple` `tsvector`, with row-level security on. `pgroonga` is tried only if B fails the CJK cases. |
-| C | Meilisearch | Self-hosted, default ranking rules first, then a tuned configuration. |
-| D | Typesense | Self-hosted, default first, then tuned. |
+| A0 | Today's native matcher: `Row::mentions` filter, then Sonora's `fit` and `placed` ordering, copied verbatim | In the client |
+| A0d | Today's Desktop matcher (`musicatSearch.ts`): every word, accent folding, title weighted | In the client |
+| A1 | Improved native matcher, written for this benchmark (below) | In the client |
+| E1 | Tantivy | Embedded, in the client |
+| E2 | SQLite FTS5 | Embedded, in the client |
+| P | PostgreSQL 17 with `pg_trgm` and `unaccent`, row-level security on | Server |
+| M | Meilisearch | Server |
+| S | Typesense | Server |
 
-Every engine is run in its default configuration and in a tuned one, and both are reported, so a
-result cannot come from tuning one engine harder than another. Exact versions are pinned and
-recorded at run time.
+A hosted engine is not assumed to beat an embedded one, and the reverse is not assumed either.
+
+### A1, the improved native matcher
+
+A1 is specified before any run so that its design cannot follow the test results.
+
+- **Normalisation:** NFKD, combining marks removed, lowercase. Apostrophes are dropped. `$` and
+  `!` between letters become `s` and `i`. Other punctuation separates tokens, and the joined
+  form is indexed too (`ac/dc` gives `ac`, `dc` and `acdc`).
+- **Index:** interned field values, a sorted token dictionary held in an FST, and postings from
+  token to value to track, using `u32` ids throughout.
+- **Matching:** every query word must match some field. The last word also matches as a prefix.
+  Typos follow Meilisearch's default budget: none up to 4 characters, 1 edit for 5 to 8, 2 for 9
+  and more, with transpositions counted as one edit. When nothing matches, words are dropped
+  from the end until something does.
+- **Ranking, as ordered criteria in Meilisearch's style:**
+  1. words matched;
+  2. fewer typos;
+  3. a field match for the whole query, or words in their query order;
+  4. field importance: title, then artist, album artist, album;
+  5. exact word over prefix;
+  6. a plain cut over a version-marked cut when the query names no version;
+  7. id.
+- **Updates:** a mutable delta beside the frozen FST, with tombstones for deletes, merged in the
+  background.
+
+### Configurations
+
+Every engine runs twice. The **default** configuration is the engine as documented, given raw
+fields. The **tuned** configuration may use only the knobs listed in the freeze file, and is
+tuned on the tuning half of the queries alone, with at most 10 configurations tried per engine,
+all of them logged. Tuned configurations may index a pre-normalised field and a `version_marked`
+attribute produced by one shared function, so every engine gets the same help.
 
 ## Corpora
 
-| Tier | Rows | Source | Purpose |
-|---|---|---|---|
-| T0 | 340 | The real library, exported read-only | What listeners search today |
-| T1 | 10,000 | T0 plus public recordings | A large personal library |
-| T2 | 100,000 | T0 plus public recordings | The size Polaris and Navidrome target |
-| T3 | 1,000,000 | T0 plus public recordings | Stress only; reported, not decisive |
+- **T0:** the real 340 tracks: shared metadata only (id, title, artist, album artist, album,
+  duration, year, genre, track and disc number, format, lossless, explicit). No account data,
+  storage keys, lyrics or audio. The export is kept local and uncommitted, and its MD5 was
+  checked against one computed by the database.
+- **T1 to T3:** T0 plus recordings sampled with a fixed seed from the MusicBrainz canonical dump
+  of December 3, 2026 (CC0). The tiers are nested (T0 ⊂ T1 ⊂ T2 ⊂ T3), so a query's targets mean
+  the same thing in every tier. The sample is stratified so that every tier holds other
+  recordings of the same titles, version-marked titles, and Japanese, Chinese, Korean, Cyrillic
+  and accented Latin metadata.
+- **Private rows:** 10% of public rows are marked private and owned by an owner account. Each
+  tier also holds canary rows: private copies of query targets with distinguishing titles. A
+  listener's search must never return one.
+- **Gaps, stated:** the canonical dump has no ISRC, so ISRC lookup is recorded as a capability,
+  not measured. Romanised and native spellings of the same name are not linked in the data, so
+  cross-script search is not measured.
 
-Public rows come from the MusicBrainz core data (CC0): recording title, artist credit, release,
-length and ISRC. They are sampled with a fixed seed so that they include other versions of the
-same songs, other songs with the same titles, and Japanese, Chinese, Korean, Cyrillic and
-accented Latin metadata. The real rows keep their UUIDs in every tier, so the labelled queries
-stay valid while the public rows act as distractors. Each tier also marks a fixed 10% of rows
-private, since production has no private upload to test against.
+## Queries and relevance labels
 
-## Queries and judgments
+Queries are generated from the corpora by a seeded script, then reviewed. The script, its output
+and the label rules are hashed into the freeze file before any candidate runs.
 
-About 200 queries, written and labelled before any engine is run and frozen in a file with its
-hash recorded. Each names the expected recording or recordings by UUID with a grade from 0 to 3.
-
-| Category | Examples |
+| Category | How it is built |
 |---|---|
-| Exact | `george michael careless whisper` |
-| Any order | `careless george michael` |
-| Prefix, per keystroke | `c`, `co`, `cow`, … `cowboys ang` |
-| Typos | `frnak ocean`, `careles wisper`; one and two edits, transpositions, first-letter errors |
-| Accents and punctuation | `beyonce`, `asap rocky`, `acdc`, `pink white` |
-| Ambiguous | `1999` with and without an artist |
-| Versions | album cut against edit; studio against Bedroom Session; live, remaster; two uploads with one title |
-| Multilingual | CJK without spaces, romanised against native script, Cyrillic |
-| Degenerate | one character, punctuation only, no match, 200 characters |
+| Exact | `artist title` and `title artist` for sampled targets |
+| Any order | First title word, then the artist; a title with words swapped |
+| Title only | The title alone; every row with that title is labelled |
+| Keystroke traces | Each prefix of `title artist` as typed, every character |
+| Typos | Seeded single and double edits (substitution, deletion, insertion, transposition), including first-letter errors, in title or artist |
+| Accents and punctuation | Folded forms of names that carry diacritics or symbols |
+| Versions | A title with a version word (`edit`, `live`, `session`), and the plain title where several cuts exist |
+| Ambiguous | Titles that several artists share, with and without the artist |
+| Multilingual | Native-script titles and artists from public rows, with CJK prefixes |
+| Album | An album name; its tracks are labelled |
+| Degenerate | One character, punctuation only, no-match strings, 200 characters |
 
-Typo variants are generated by a seeded script and reviewed by hand. Half of the queries are
-used for tuning and the other half only for the reported numbers.
+**Label rules,** applied by one script to every tier:
+
+- Grade 3: the query's targets, and any row that is the same recording: same normalised title,
+  same normalised primary artist and the same version words.
+- Grade 1: another cut of the same song (same base title and artist, other version words), when
+  the query names no version. When the query names a version, other cuts get grade 0.
+- Title-only and ambiguous queries: every plain cut with that title gets grade 3, and its other
+  cuts grade 1.
+- Album queries: the album's tracks get grade 2.
+- Everything else gets grade 0. No-match queries have no relevant rows.
+
+**Against overfitting:** queries are split in half by a hash of their target, so every variant
+of one target falls in the same half. Tuning sees only the tuning half. Reported relevance comes
+from the other half alone. The default configurations run before any tuning.
 
 ## Measurements
 
-| Dimension | How |
+| Dimension | Measure |
 |---|---|
-| Relevance | Top-1 accuracy, MRR, NDCG@10 and recall@10, overall and per category, on the held-out half |
-| Version discrimination | Share of version queries whose first result is another cut of the song; share where every cut is listed and told apart |
-| Typo tolerance, prefix, order, multilingual | The per-category numbers above, plus the zero-result rate |
-| Latency | p50, p95 and p99 over at least 2,000 queries per tier, measured twice: inside the engine and end to end from the client process. One client and eight concurrent. Keystroke traces are replayed with the real debounce. |
-| Cold and warm | Cold is the first 50 queries after a process restart with the page cache dropped. Warm is after 500 warm-up queries. Candidate A's cold cost is the listing download and index build. |
-| Network | Engines are measured on loopback, then the measured round trip from this PC to the production region is added and shown as a separate column. Candidate A has none. |
-| CPU and memory | Peak and steady resident memory, CPU seconds for indexing and per 1,000 queries, and index size on disk, sampled from the process |
-| Index synchronisation | Time from an insert, a metadata edit, a delete and a change of `shared` in Postgres until search reflects it. Also: the engine down during a write, a restart, a full rebuild, and a drift check after 10,000 random writes. B is transactional by construction and is still measured. |
-| Permissions | As a listener, an owner and a signed-out caller: private rows never returned, filter injection through the query, a scoped key reused after access is revoked, time until an unshared track disappears. One leak disqualifies a configuration. |
-| Hosting and maintenance | Smallest instance that meets the latency target at T2, the list price on the day with its source, and a count of what each option adds: services, secrets, backups, upgrade steps and failure modes |
+| Relevance | NDCG@10 (gain 2^grade − 1), MRR to the first grade-3 row, top-1 accuracy, recall@10 of grade-3 rows: overall and per category, per tier, on the held-out half |
+| Instant search | Keystrokes until the target reaches first place and stays there |
+| Version discrimination | Wrong cut first: rank 1 is grade 1 while a grade-3 row exists |
+| Zero results | Share of answerable queries with no result; share of no-match queries with any result |
+| Latency | p50, p95 and p99 per tier, warm (5 repetitions of every query and trace) and cold (the first 50 after a process restart with the page cache dropped). Servers are measured twice: engine-reported and from the client. |
+| Concurrency | Servers at 1, 8 and 32 concurrent clients: throughput and p95 |
+| Remote search | Server latency plus the measured round trip from this PC to the production region, compared with the 150 ms target |
+| Startup | Process start to first answered query, with the index already built |
+| Index construction | Wall time and CPU seconds from corpus file to searchable |
+| Memory | Peak and steady resident memory of the process holding the index |
+| CPU | CPU seconds for indexing and per 1,000 queries |
+| Storage | Index size on disk |
+| Synchronisation | 1,000 mixed inserts, edits, deletes and changes of `shared` at a steady rate while queries run: time until each is visible (p50, p95), and query p95 during the run. For embedded candidates also the size of the full and incremental downloads a client needs, raw and compressed. |
+| Permissions | Listener, owner and signed-out callers; canary leaks; filter injection through the query; a scoped key reused after revocation. One leak disqualifies a configuration. |
+| Hosting and maintenance | Resources needed to meet the targets at T2, the services, secrets, backups and upgrade steps each adds, and list prices with their source and date |
+
+## Targets and decision rule
+
+Fixed before the first run:
+
+| Target | Value |
+|---|---|
+| Local search p95 at T1 | 10 ms |
+| Local search p95 at T2 | 30 ms |
+| Local search p95 at T3 | 100 ms |
+| Remote library search, end to end, p95 | 150 ms |
+| Relevance margin that justifies a new service | +0.05 NDCG@10 over the best simpler candidate at T2 |
+
+1. A configuration that leaks a private row is out.
+2. Candidates are compared at T2. T3 is headroom.
+3. A candidate must meet its latency target at T2. Embedded candidates meet the local target on
+   the client. Server candidates meet the remote target end to end.
+4. Candidates are ordered from fewest to most moving parts: in-client code, an embedded library,
+   PostgreSQL (already operated), then a new service. A candidate later in that order is chosen
+   only with a margin of at least +0.05 NDCG@10, or when every earlier candidate misses a target
+   or lacks a needed capability.
+5. **Client sync is a separate gate for embedded candidates.** An embedded design means every
+   client holds the catalogue. At T2 its full download, compressed, and its index build on the
+   client are reported against provisional limits of 25 MB and 2 s. A candidate that fails them
+   can still be chosen for a per-user subset, such as likes, playlists or offline tracks, but
+   not as the catalogue search. The raw numbers are reported, so other limits can be applied.
 
 ## Environment and reproducibility
 
-- One machine for every candidate: Ryzen 7 7800X3D, 31 GB, with the engines on Linux so that
-  PostgreSQL, Meilisearch and Typesense share a kernel and a filesystem. Typesense publishes no
-  Windows build, and this PC has no Docker and no WSL distribution yet, so installing one is a
-  prerequisite. Engines are capped to the CPU and memory of the smallest hosted plan under
-  consideration, and also run uncapped.
-- The harness lives outside the Cargo workspace, in its own folder, as the lyrics prototype does.
-  It never touches production: T0 is exported once, read-only, and every run is against local
-  instances.
-- One command builds the corpora from a seed, starts each engine, loads it, runs the queries and
-  writes raw per-query records. Summaries are computed from those records by a second command.
-- Each configuration is run five times. Medians are reported with the spread.
-- The real library's metadata and any credentials stay out of the committed files. The committed
-  results use counts and query categories, and name only public recordings.
-
-## Decision rule, fixed in advance
-
-1. Any permission leak removes a configuration.
-2. Candidates are compared at the tier that matches the library's expected size in two years.
-   That number is the owner's to give. Larger tiers are reported as headroom.
-3. A candidate that adds a service must earn it: at least 5 points of NDCG@10 over the best
-   simpler candidate, or a category the simpler one cannot serve, or the simpler one missing the
-   latency target (first library result within 150 ms of the last keystroke, end to end).
-4. Within those margins the candidate with fewer moving parts wins.
-5. The thresholds in 3 are proposals until the owner confirms them, and they are confirmed before
-   the first run.
+- **Machine:** one PC with a Ryzen 7 7800X3D and 31 GB, running WSL 2 with Ubuntu 24.04. Every
+  candidate runs in the same distribution, kernel and ext4 filesystem. Servers and the
+  in-process harness are pinned to the same set of physical cores. Remote clients run on
+  separate cores.
+- **Harness:** `musicat-search-bench`, a local repository outside every product repository.
+  Raw production data, downloaded dumps and build output are ignored by git.
+- **Commands:** one builds the corpora from seeds, one generates queries and labels, one runs a
+  candidate and writes raw per-query records, and one summarises the records. Every figure in
+  the results file can be recomputed from the raw records.
+- **Network:** nothing a candidate does reaches production. The only production access is the
+  one read-only T0 export, plus round-trip timing of an unauthenticated request to the
+  project's gateway, which carries no data.
 
 ## Known limits
 
-- One machine and one network path. Hosted engines may behave differently from self-hosted ones.
-- Public metadata is cleaner than hand-tagged uploads, so T1 to T3 may flatter every engine.
-- The judgments are one person's. Disputed queries are listed with the results.
-- Personalisation, popularity and merging with external providers are not measured here.
+- One machine and one network path. Managed hosted engines may perform differently.
+- MusicBrainz metadata is cleaner and more consistent than hand-tagged uploads.
+- Labels come from rules. Disputed queries are listed with the results.
+- Personalisation, popularity and merging across providers are not measured here.
