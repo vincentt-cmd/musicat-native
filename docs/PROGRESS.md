@@ -4,6 +4,36 @@ The newest entry is first. Each entry says what was done, what was verified and 
 is open, so that work can resume from this file without the conversation that produced it.
 Append a new entry; do not rewrite an old one.
 
+## December 7, 2026 (20:56 UTC): benchmark stopped at the owner's request; where to resume
+
+The machine was handed back mid-way through the tuned runs. Nothing is running. The full state, the
+exact commands and the order to resume are in `musicat-search-bench/RESUME.md` (commit `0907db6`).
+No held-out results have been summarised or reported yet. The engine decision stays open pending
+held-out validation.
+
+- **Done:**
+  - defaults on T0–T3, including the original Typesense T2 8-client `408` failure, unchanged;
+  - tuning, 50 variants. The selections are fixed in `tuned-choice.json`, sha256 `887dda0e…1b8f31`;
+  - tuned runs on T0–T2 for all five engines, and on T3 for FTS5 and Tantivy;
+  - the T2 permission, concurrency and sync runs on the tuned settings.
+- **Failed (a result):** Typesense tuned T1 cold-open pass, `503 Not Ready or Lagging` on key
+  creation after `/health` answered ok. Its warm pass stands. The cause is unconfirmed.
+- **Interrupted (not a result):** PostgreSQL tuned T3 warm pass, at 3,027 of 8,820 result lines.
+  The partial files are set aside.
+- **Deferred, in order:**
+  1. the remaining tuned T3 runs (PostgreSQL, Meilisearch, Typesense);
+  2. the HTTP 408 check;
+  3. the Typesense T2 8-client rerun;
+  4. the one repeat of the Typesense tuned T1 cold-open pass;
+  5. the review self-test;
+  6. held-out summaries, then the blind review.
+- **Harness change since the defaults** (freeze amendment 10): concurrency runs count errors and keep
+  going. They report attempted requests, successes and errors by status. Throughput and latency
+  come from answered queries only, and HTTP error responses are excluded from the percentiles.
+- **Owner's sealed human queries:** sha256
+  `67cb05731b2bd5b18c02bfe890bb31a07d34c843c251382517c094a398df7f45`, 100 queries. Not run yet;
+  never used for tuning.
+
 ## December 7, 2026: owner-approved fixes prepared; security findings recorded
 
 The owner approved seven items. All are on unmerged branches, and nothing is deployed:
