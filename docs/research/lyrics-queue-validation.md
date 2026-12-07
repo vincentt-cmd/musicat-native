@@ -76,9 +76,13 @@ branch:
   choice is a compare-and-set on what the run read and never replaces a locked choice.
 - **Still open against the owner's rule:** the job-row writes (the LRCLIB-cooldown requeue and the
   final outcome, `media/index.ts` lines 869 and 942 on that branch) check `lease_owner` only. A
-  run whose lease expired, and whose job nobody else claimed, still records its outcome. Raised
-  with the other session, with a suggested guarded finish RPC.
+  run whose lease expired, and whose job nobody else claimed, still records its outcome.
 - **Not in the fix:** the attempts cap.
+- **Agreed follow-up, open:** both gaps stay out of `music-app` PR #3, which is limited to the lock
+  race. The other session lists them in #3's description as one follow-up: a
+  `lyrics_worker_finish(p_track, p_worker, p_next jsonb)` with the same lease check, returning
+  whether it applied, plus the attempts cap. Until that lands, cases 3, 6 and 7 are expected to
+  fail on the job-row writes and the attempts bound.
 - Its own tests (not yet run, waiting for the benchmark): nine deterministic SQL cases, a
   two-transaction concurrency test and unit tests. They cover the owner override and stale fencing
   at the RPC level, so part 2 here does not repeat them. Part 2 keeps the end-to-end cases (1, 2,
