@@ -14,7 +14,7 @@ use gpui::{
 };
 use i18n::t;
 use music::{Declined, Invite, SignIn, SignInProblem};
-use state::{Failure, Session};
+use state::{Failure, Session, SessionEvent};
 use ui::ActiveTheme as _;
 use ui::{Button, Field, Form, Input, LEADING, Room, Text};
 
@@ -74,6 +74,18 @@ impl WelcomeView {
             })
             .detach();
         }
+        // A password is spent once an account signs in, so the form a sign-out comes back to
+        // never holds it. A failed sign-in signs nothing in and keeps it for the retry.
+        cx.subscribe(&session, {
+            let password = password.clone();
+            move |this, _, event, cx| {
+                if matches!(event, SessionEvent::SignedIn) {
+                    this.signed_here = false;
+                    password.update(cx, |input, cx| input.set_text("", cx));
+                }
+            }
+        })
+        .detach();
         Self {
             session,
             slug,
