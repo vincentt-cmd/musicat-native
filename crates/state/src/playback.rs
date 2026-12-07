@@ -3082,13 +3082,10 @@ impl Playback {
         let Some(slug) = session.playback_slug() else {
             return;
         };
-        let Some(resume) = self
-            .settings
-            .read(cx)
-            .resume()
-            .filter(|resume| resume.provider == slug)
-            .cloned()
-        else {
+        let account = session.account_id().map(str::to_owned);
+        let Some(resume) = self.settings.update(cx, |settings, cx| {
+            settings.resume_for(slug, account.as_deref(), cx)
+        }) else {
             return;
         };
 

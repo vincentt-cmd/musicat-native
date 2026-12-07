@@ -71,7 +71,12 @@ impl Queue {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
-            SessionEvent::SignedOut => this.edit(cx, Order::purge),
+            SessionEvent::SignedOut => {
+                // the account's queue waits for its return, and the next account starts with its own
+                this.settings
+                    .update(cx, |settings, cx| settings.shelve_resume(cx));
+                this.edit(cx, Order::purge)
+            }
             SessionEvent::LocalChanged => this.refresh_local(cx),
             SessionEvent::SignedIn | SessionEvent::Reconnected | SessionEvent::WentOffline => {}
         })
@@ -111,11 +116,12 @@ impl Queue {
     }
 
     fn remember(&mut self, cx: &mut Context<Self>) {
-        let resume = self
-            .session
-            .read(cx)
+        let session = self.session.read(cx);
+        let account = session.account_id().map(str::to_owned);
+        let resume = session
             .playback_slug()
-            .and_then(|slug| self.order.record(slug));
+            .and_then(|slug| self.order.record(slug))
+            .map(|resume| Resume { account, ..resume });
         self.settings
             .update(cx, |settings, cx| settings.set_resume(resume, cx));
     }

@@ -17,9 +17,9 @@ use music::features::Radio;
 use music::{Contributor, RadioSeed, Shape, Track, TrackId, Voice};
 use router::{Destination, LibraryTab, Link as _};
 use state::{
-    AppSettings, ListenMode, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue,
-    QueuePosition, QueueSections as Sections, QueueSlot as Slot, QueueView, RomanizationScripts,
-    Shelf, SideTab, Sonora, Whence,
+    Addition, AppSettings, ListenMode, Lyrics, LyricsState, Network, Playback, PlaybackState,
+    Queue, QueuePosition, QueueSections as Sections, QueueSlot as Slot, QueueView,
+    RomanizationScripts, Shelf, SideTab, Sonora, Whence,
 };
 use ui::{
     ActiveTheme as _, Avatar, Button, Card, ClippedText, DraggedPin, Edge, Glowing as _, Initials,
@@ -32,6 +32,7 @@ use unicode_bidi::{BidiClass, Direction};
 use crate::chrome::{Chrome, PlayerBar, section_label};
 use crate::shared::menus::ItemMenu;
 use crate::shared::pins::Pinned as _;
+use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 use crate::shared::{effects, quiet};
 
 const QUEUE: &str = "queue";
@@ -1237,6 +1238,29 @@ impl Aside {
                                 )
                             },
                         )
+                        // the account's songs of the queue as a new playlist; files on this
+                        // computer and stations stay out, since the account cannot hold them
+                        .when_some(self.lined_up(cx), |this, songs| {
+                            this.child(
+                                Button::new("save-queue")
+                                    .ghost()
+                                    .small()
+                                    .icon("icons/list-plus.svg")
+                                    .tooltip("queue-save")
+                                    .tint(theme.muted_foreground)
+                                    .disabled(songs.is_empty())
+                                    .on_click(move |_, window, cx| {
+                                        PlaylistEditor::open(
+                                            Edit::Create {
+                                                addition: Addition::Tracks(songs.clone()),
+                                                shelf: Shelf::Streaming,
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                            )
+                        })
                         .child(
                             Button::new("reset-queue")
                                 .ghost()
@@ -1261,6 +1285,23 @@ impl Aside {
                         ),
                 )
             })
+    }
+
+    /// The account's songs from the one playing to the end of what is lined up, or `None` while
+    /// no account is signed in to save them to.
+    fn lined_up(&self, cx: &App) -> Option<Vec<TrackId>> {
+        let session = Sonora::global(cx).session.read(cx);
+        if !session.shelf_in_use(Shelf::Streaming) {
+            return None;
+        }
+        let songs = self
+            .queue
+            .read(cx)
+            .lined_up()
+            .filter_map(|track| track.id.clone())
+            .filter(|id| !id.plays_locally())
+            .collect();
+        Some(songs)
     }
 
     fn follow(&self, cx: &mut Context<Self>) -> Option<Div> {

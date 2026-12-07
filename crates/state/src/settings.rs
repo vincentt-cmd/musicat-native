@@ -392,6 +392,9 @@ fn system_font() -> String {
 const SAVE_DELAY: Duration = Duration::from_millis(300);
 /// The `app_state` row of the runtime state.
 const RUNTIME: &str = "runtime";
+/// How many signed-out accounts keep their queue for when they sign in again.
+const SHELVED: usize = 4;
+
 /// The `app_state` row of the resumed track's position, newer than the runtime state's own.
 const RESUME_POSITION: &str = "resume_position";
 const SAVE_RETRY_DELAY: Duration = Duration::from_secs(1);
@@ -1000,6 +1003,9 @@ struct StateValues {
     sidebar_pin_sort: String,
     sidebar_pin_reversed: bool,
     resume: Option<Resume>,
+    /// The queues of accounts signed out of on this computer, newest first, each waiting for
+    /// its account to sign in again.
+    shelved: Vec<Resume>,
     window: Option<Frame>,
     system_theme: String,
     /// The variant last chosen in each theme family, by family id.
@@ -1034,6 +1040,7 @@ impl Default for StateValues {
             sidebar_pin_sort: String::new(),
             sidebar_pin_reversed: false,
             resume: None,
+            shelved: Vec::new(),
             window: None,
             system_theme: ThemeKind::Dark.id().to_owned(),
             theme_variants: HashMap::new(),
@@ -2534,6 +2541,40 @@ impl AppSettings {
         self.save_state_quietly(cx);
     }
 
+    /// The saved queue that `account` of `provider` picks up on signing in. A queue another
+    /// account of the provider left is put aside for that account first, and this account's own
+    /// comes back from where it was put aside. A queue saved before queues named their account
+    /// goes to whichever account signs in.
+    pub fn resume_for(
+        &mut self,
+        provider: &str,
+        account: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Option<Resume> {
+        if let Some(saved) = self.state.resume.as_ref() {
+            if saved.provider != provider {
+                return None;
+            }
+            if saved.account.is_none() || saved.account.as_deref() == account {
+                return Some(saved.clone());
+            }
+            self.shelve_resume(cx);
+        }
+        let resume = unshelve(&mut self.state.shelved, provider, account?)?;
+        self.save_state_quietly(cx);
+        Some(resume)
+    }
+
+    /// Puts the saved queue aside for its account, as that account signs out. A queue saved
+    /// before queues named their account cannot be given back to the right one, so it goes.
+    pub fn shelve_resume(&mut self, cx: &mut Context<Self>) {
+        let Some(resume) = self.state.resume.take() else {
+            return;
+        };
+        shelve(&mut self.state.shelved, resume);
+        self.save_state_quietly(cx);
+    }
+
     /// Saves quietly, since playback calls this every few seconds while it plays. Only the
     /// position is written, not the whole state with the queue it carries.
     pub fn set_resume_position(&mut self, position: f32, cx: &mut Context<Self>) {
@@ -3742,9 +3783,28 @@ fn take(pinned: &mut Vec<Held>, slug: &str, pin: &Pin) -> bool {
 
 /// Carries the position over from the previous record while the same track is current on the
 /// same provider.
+/// Puts `resume` first among the queues waiting for their account, in place of one that account
+/// left before. A queue with no account is dropped, and the oldest go past `SHELVED`.
+fn shelve(shelved: &mut Vec<Resume>, resume: Resume) {
+    if resume.account.is_none() {
+        return;
+    }
+    shelved.retain(|kept| kept.provider != resume.provider || kept.account != resume.account);
+    shelved.insert(0, resume);
+    shelved.truncate(SHELVED);
+}
+
+/// Takes the queue `account` of `provider` left waiting, if it left one.
+fn unshelve(shelved: &mut Vec<Resume>, provider: &str, account: &str) -> Option<Resume> {
+    let at = shelved
+        .iter()
+        .position(|kept| kept.provider == provider && kept.account.as_deref() == Some(account))?;
+    Some(shelved.remove(at))
+}
+
 fn carry(previous: Option<&Resume>, next: &mut Resume) {
     let playing = |resume: &Resume| resume.current.as_ref().map(|stub| stub.id.clone());
-    let same = previous.filter(|old| old.provider == next.provider);
+    let same = previous.filter(|old| old.provider == next.provider && old.account == next.account);
     next.position = same
         .filter(|old| playing(old) == playing(next))
         .map_or(0., |old| old.position);
@@ -4080,6 +4140,59 @@ mod tests {
         );
         assert!(values.romanization_scripts.contains(WritingSystem::Chinese));
         assert!(!values.romanization_scripts.contains(WritingSystem::Other));
+    }
+
+    fn of(account: &str, playing: &str) -> Resume {
+        Resume {
+            account: Some(account.to_owned()),
+            ..resume("musicat", playing, 0.)
+        }
+    }
+
+    #[test]
+    fn each_account_gets_back_its_own_queue() {
+        let mut shelved = Vec::new();
+        shelve(&mut shelved, of("first", "abc"));
+        shelve(&mut shelved, of("second", "def"));
+
+        let first = unshelve(&mut shelved, "musicat", "first").expect("first kept its queue");
+        assert_eq!(first.current.map(|stub| stub.id), Some("abc".into()));
+        assert!(unshelve(&mut shelved, "musicat", "first").is_none());
+        assert!(unshelve(&mut shelved, "spotify", "second").is_none());
+        assert_eq!(shelved.len(), 1);
+    }
+
+    #[test]
+    fn an_account_keeps_only_its_latest_queue_and_old_ones_go() {
+        let mut shelved = Vec::new();
+        shelve(&mut shelved, of("first", "abc"));
+        shelve(&mut shelved, of("first", "def"));
+        assert_eq!(shelved.len(), 1);
+        for account in ["a", "b", "c", "d", "e"] {
+            shelve(&mut shelved, of(account, "abc"));
+        }
+        assert_eq!(shelved.len(), SHELVED);
+        assert!(unshelve(&mut shelved, "musicat", "first").is_none());
+    }
+
+    #[test]
+    fn a_queue_with_no_account_is_not_kept() {
+        let mut shelved = Vec::new();
+        shelve(&mut shelved, resume("musicat", "abc", 0.));
+        assert!(shelved.is_empty());
+    }
+
+    #[test]
+    fn another_account_never_inherits_a_position() {
+        let previous = Resume {
+            position: 42.,
+            ..of("first", "abc")
+        };
+        let mut next = of("second", "abc");
+
+        carry(Some(&previous), &mut next);
+
+        assert_eq!(next.position, 0.);
     }
 
     #[test]

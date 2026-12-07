@@ -29,6 +29,10 @@ const KEPT_UPCOMING: usize = 200;
 )]
 pub struct Resume<O> {
     pub provider: String,
+    /// The account of the provider the queue belongs to. A queue saved before queues named
+    /// their account has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     pub position: f32,
     /// The one origin older versions saved for the whole queue, read only to restore such a queue.
     #[serde(skip_serializing)]
@@ -91,6 +95,7 @@ impl<O> Default for Resume<O> {
     fn default() -> Self {
         Self {
             provider: String::new(),
+            account: None,
             position: 0.,
             origin: None,
             origins: Vec::new(),
@@ -302,6 +307,7 @@ fn record<'a, O: Clone + PartialEq + 'a>(
         .collect();
     Resume {
         provider: provider.to_owned(),
+        account: None,
         position: 0.,
         origin: None,
         origins,
@@ -738,6 +744,19 @@ impl<O: Clone + PartialEq> Order<O> {
         self.source
             .iter()
             .position(|entry| entry.uid == current.uid)
+    }
+
+    /// The song playing and what is lined up after it, without the suggestions at the end:
+    /// what a playlist made from the queue holds.
+    pub fn lined_up(&self) -> impl Iterator<Item = &Track> {
+        self.current
+            .iter()
+            .chain(
+                self.upcoming
+                    .iter()
+                    .filter(|entry| entry.kind != QueueKind::Suggested),
+            )
+            .map(|entry| entry.track.as_ref())
     }
 
     /// The full upcoming play order, including recommendations.
@@ -1911,5 +1930,16 @@ mod tests {
 
         trim(&mut past, 0);
         assert!(past.is_empty());
+    }
+
+    #[test]
+    fn a_playlist_from_the_queue_starts_at_the_song_playing_and_leaves_suggestions_out() {
+        let mut order = super::Order::new(false);
+        order.start(vec![track("a"), track("b"), track("c")], 1, Some(()));
+        order.suggest(vec![track("similar")], ());
+
+        let names: Vec<_> = order.lined_up().map(|track| track.name.clone()).collect();
+
+        assert_eq!(names, ["b", "c"]);
     }
 }

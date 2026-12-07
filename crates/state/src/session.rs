@@ -305,6 +305,14 @@ impl Session {
         &self.state
     }
 
+    /// The signed-in account, which the saved play queue belongs to.
+    pub(crate) fn account_id(&self) -> Option<&str> {
+        match &self.state {
+            SessionState::SignedIn(profile) => Some(&profile.id),
+            _ => None,
+        }
+    }
+
     /// The signed-in account that can use a matching Soloist pairing.
     pub(crate) fn soloist_account(&self) -> Option<&str> {
         match &self.state {
