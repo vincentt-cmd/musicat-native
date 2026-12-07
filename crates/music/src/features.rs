@@ -317,6 +317,19 @@ pub trait Invites: Send + Sync {
     async fn redeem(&self, invite: &Invite) -> Result<()>;
 }
 
+/// The signed-in account's own sign-in, which settings shows, changes and ends.
+#[async_trait]
+pub trait AccountSecurity: Send + Sync {
+    /// The email the account signs in with.
+    fn email(&self) -> String;
+    /// Sets `new` as the account's password once `current` proves it is the account's owner.
+    /// A wrong `current` is a [`crate::SignInFailure`] in the error's chain, and a new password
+    /// the service turns down is a [`crate::Declined`].
+    async fn change_password(&self, current: &str, new: &str) -> Result<()>;
+    /// Ends this sign-in on the service, so its tokens stop working wherever they are kept.
+    async fn revoke(&self) -> Result<()>;
+}
+
 impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}
@@ -335,6 +348,7 @@ impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
 impl Feature for dyn AiMarks {}
 impl Feature for dyn Invites {}
+impl Feature for dyn AccountSecurity {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}

@@ -87,6 +87,8 @@ enum Slot {
     /// The row that opens the radio stations page, saying how many stations there are.
     RadioLink,
     SubsonicLibrary,
+    AccountEmail,
+    AccountPassword,
     Folders,
     /// The radio stations page's list with its add, import and export buttons.
     Stations,
@@ -1072,6 +1074,11 @@ impl SettingsView {
                 t!("settings-radio-stations-detail"),
             ),
             Slot::SubsonicLibrary => (t!("settings-subsonic-library"), SharedString::default()),
+            Slot::AccountEmail => (t!("settings-account-email"), SharedString::default()),
+            Slot::AccountPassword => (
+                t!("settings-account-password"),
+                t!("settings-account-password-detail"),
+            ),
             Slot::Theme => (t!("settings-theme"), t!("settings-theme-detail")),
             Slot::Adaptive => (t!("settings-adaptive"), t!("settings-adaptive-detail")),
             Slot::CommunityThemes => (
@@ -1389,6 +1396,8 @@ impl SettingsView {
             Slot::AccountsLink => self.accounts_link_row(cx),
             Slot::LocalFolder => self.local_folder_row(cx),
             Slot::SubsonicLibrary => self.subsonic_library_row(cx),
+            Slot::AccountEmail => self.account_email_row(cx),
+            Slot::AccountPassword => self.account_password_row(cx),
             Slot::Folders => self.folders(cx),
             Slot::RadioLink => self.radio_link_row(cx),
             Slot::Stations => self.stations(cx),

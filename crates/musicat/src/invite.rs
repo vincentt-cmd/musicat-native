@@ -14,7 +14,7 @@ use crate::auth;
 use crate::client::lost;
 
 /// The shortest password the project takes for a new account.
-const PASSWORD_MIN: usize = 8;
+pub(crate) const PASSWORD_MIN: usize = 8;
 /// The longest name the project keeps for a new account.
 const NAME_MAX: usize = 40;
 

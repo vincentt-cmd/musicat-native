@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Musicat opens on a welcome screen: sign in with your email and password, or join with an invite code.
 - Search lists your Musicat results first and YouTube Music's in a section of its own below, each section loading on its own.
 - Search results name the version of a song, such as Live, Session, Acoustic, Edit or Remaster, and songs with the same name show their album.
+- Settings → Accounts has a Your account section for Musicat: the email you sign in with, and Change password, which asks for your current password first.
 - When a song cannot be played, the message offers Find another version, which searches for the song so you can pick another recording.
 - Copy a cover's image address from the full-size cover view.
 - Rearrange the title bar, sidebar and player bar: right-click the title bar and pick Customize panels, then drag buttons between the bars, back onto the page to remove them, or in from the page to add new ones like Equalizer, Quick search and Members.

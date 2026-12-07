@@ -32,6 +32,7 @@ use crate::screens::settings::SettingsHeader;
 use crate::shared::ambient::{self, Ambient};
 use crate::shared::confirm::Confirm;
 use crate::shared::menus::CardMenu;
+use crate::shared::password_editor::PasswordEditor;
 use crate::shared::playlist_editor::PlaylistEditor;
 use crate::shared::powerbar::{Powerbar, PowerbarEvent};
 use crate::shared::shelved::routed;
@@ -100,6 +101,7 @@ struct Shells {
 /// shell is up, so one raised from the fullscreen player opens there.
 struct Dialogs {
     playlist_editor: Entity<PlaylistEditor>,
+    password_editor: Entity<PasswordEditor>,
     smart_playlist_editor: Entity<SmartPlaylistEditor>,
     station_editor: Entity<StationEditor>,
     tag_editor: Entity<TagEditor>,
@@ -116,6 +118,7 @@ impl Dialogs {
     fn new(cx: &mut App) -> Self {
         Self {
             playlist_editor: PlaylistEditor::entity(cx),
+            password_editor: PasswordEditor::entity(cx),
             smart_playlist_editor: SmartPlaylistEditor::entity(cx),
             station_editor: StationEditor::entity(cx),
             tag_editor: TagEditor::entity(cx),
@@ -129,9 +132,10 @@ impl Dialogs {
         }
     }
 
-    fn views(&self) -> [AnyView; 11] {
+    fn views(&self) -> [AnyView; 12] {
         [
             self.playlist_editor.clone().into(),
+            self.password_editor.clone().into(),
             self.smart_playlist_editor.clone().into(),
             self.station_editor.clone().into(),
             self.tag_editor.clone().into(),

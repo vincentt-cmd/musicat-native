@@ -20,6 +20,7 @@ use super::rows::{dashed, drill};
 use super::{Group, SettingsView, Slot};
 use crate::shared::device_code::device_code;
 use crate::shared::local;
+use crate::shared::password_editor::PasswordEditor;
 use crate::shared::popups::{AccountPicker, CookiePrompt, CredentialsPrompt};
 use crate::shared::text;
 
@@ -120,12 +121,47 @@ impl SettingsView {
     /// picker once an account that can be limited to a library is stored, since without one
     /// there is no server to list libraries from.
     pub(super) fn accounts_page_groups(&self, cx: &App) -> Vec<Group> {
-        let scoped = self.session.read(cx).offers_libraries();
-        vec![
+        let session = self.session.read(cx);
+        let scoped = session.offers_libraries();
+        // an account that manages its own sign-in here, as a Musicat account does
+        let own = session.changes_password();
+        let mut groups = vec![
             Group::untitled()
                 .cards(Slot::Accounts)
                 .rows(scoped.then_some(Slot::SubsonicLibrary)),
-        ]
+        ];
+        if own {
+            groups.push(
+                Group::new("settings-group-account")
+                    .rows([Slot::AccountEmail, Slot::AccountPassword]),
+            );
+        }
+        groups
+    }
+
+    /// The email the signed-in account signs in with.
+    pub(super) fn account_email_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let email = self.session.read(cx).account_email().unwrap_or_default();
+        self.row(
+            t!("settings-account-email"),
+            div()
+                .text_color(cx.theme().muted_foreground)
+                .child(email)
+                .into_any_element(),
+        )
+    }
+
+    /// Opens the dialog that changes the signed-in account's password.
+    pub(super) fn account_password_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.row(
+            t!("settings-account-password"),
+            Button::new("change-password")
+                .outline()
+                .small()
+                .label(t!("settings-password-change"))
+                .on_click(|_, window, cx| PasswordEditor::open(window, cx))
+                .into_any_element(),
+        )
     }
 
     /// The row that opens the streaming services page. It ends in the mark of every service:

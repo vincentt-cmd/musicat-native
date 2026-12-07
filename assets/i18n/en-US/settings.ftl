@@ -73,6 +73,7 @@ keybind-reset-font-size = Default text size
 settings-group-library = Library
 settings-group-updates = Updates
 settings-group-project = Project
+settings-group-account = Your account
 settings-group-background = Background
 settings-group-display = Display
 settings-group-sources = Sources
@@ -631,3 +632,17 @@ settings-downloading = Downloading…
 settings-installing = Installing…
 
 settings-space-used = Space used
+
+# Your account, for a service that manages its own sign-in here, such as Musicat
+settings-account-email = Email
+settings-account-password = Password
+settings-account-password-detail = Change the password you sign in with
+settings-password-title = Change password
+settings-password-current = Current password
+settings-password-new = New password
+settings-password-again = New password again
+settings-password-change = Change password
+settings-password-changing = Changing…
+settings-password-wrong = That is not your current password
+settings-password-mismatch = The two new passwords are not the same
+settings-password-failed = The password could not be changed. Check your connection and try again

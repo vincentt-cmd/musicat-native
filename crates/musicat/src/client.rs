@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 use crate::auth::{self, Credentials};
 
 /// The header a Supabase project reads the publishable key from.
-const APIKEY: &str = "apikey";
+pub(crate) const APIKEY: &str = "apikey";
 /// The columns Musicat Desktop lists a track with, which row-level security lets any signed-in
 /// account read for the tracks it may see.
 pub(crate) const COLUMNS: &str = "id,title,artist,album_artist,album,track_no,disc_no,duration,format,\
@@ -54,6 +54,7 @@ struct Shared {
     server: String,
     key: String,
     user_id: String,
+    email: String,
     /// The sign-in as it is kept, tokens included. Held across a refresh so only one runs.
     kept: tokio::sync::Mutex<Credentials>,
     /// The last listing of every track the account may see, and when it was read.
@@ -198,6 +199,7 @@ impl MusicatClient {
             server: credentials.server.clone(),
             key: credentials.key.clone(),
             user_id: credentials.user_id.clone(),
+            email: credentials.email.clone(),
             kept: tokio::sync::Mutex::new(credentials.clone()),
             listing: Mutex::new(None),
             no_item_call: AtomicBool::new(false),
@@ -348,6 +350,36 @@ impl MusicatClient {
     /// The id of the signed-in account.
     pub(crate) fn user_id(&self) -> &str {
         &self.0.user_id
+    }
+
+    /// The email the account signs in with.
+    pub(crate) fn email(&self) -> &str {
+        &self.0.email
+    }
+
+    pub(crate) fn server(&self) -> &str {
+        &self.0.server
+    }
+
+    pub(crate) fn key(&self) -> &str {
+        &self.0.key
+    }
+
+    /// An access token that still works, bought with the refresh token when needed.
+    pub(crate) async fn access_token(&self) -> Result<String> {
+        self.token().await
+    }
+
+    /// Takes the tokens of a fresh sign-in of the same account as the ones to use from now on,
+    /// and keeps them on disk.
+    pub(crate) async fn adopt(&self, fresh: Credentials) {
+        let mut kept = self.0.kept.lock().await;
+        kept.access_token = fresh.access_token;
+        kept.refresh_token = fresh.refresh_token;
+        kept.expires_at = fresh.expires_at;
+        if let Err(error) = auth::store(&self.0.slug, &kept) {
+            log::warn!("musicat: cannot keep the new session: {error:#}");
+        }
     }
 
     /// What the account is called where a name is shown.

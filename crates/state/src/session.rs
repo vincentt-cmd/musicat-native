@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::Error;
 use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
-use music::features::{Downloads, Qualities};
+use music::features::{AccountSecurity, Downloads, Qualities};
 use music::link::Linked;
 use music::{
     Catalog, Declined, Features, Invite, ItemId, Libraries, Library, MusicApi, MusicProvider,
@@ -215,6 +215,27 @@ pub struct Session {
     /// while a read is under way or when none was asked for.
     libraries: Option<Result<Libraries, String>>,
     libraries_task: Option<Task<()>>,
+    /// The service ending the session before the sign-out here, while it is under way.
+    leaving: Option<Task<()>>,
+    /// Where the last password change got to, while it runs or after it failed.
+    password: Option<PasswordChange>,
+    password_task: Option<Task<()>>,
+}
+
+/// How long the service gets to end a session before the sign-out goes ahead without it.
+const LEAVE_WAIT: Duration = Duration::from_secs(4);
+
+/// Where a password change got to: under way, or why it did not go through. One that went
+/// through leaves nothing behind but a toast.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PasswordChange {
+    Changing,
+    /// The current password was wrong.
+    Wrong,
+    /// The service turned the new password down, saying why.
+    Declined(Declined),
+    /// The service could not be reached or failed.
+    Failed,
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -295,6 +316,9 @@ impl Session {
             attempt: 0,
             libraries: None,
             libraries_task: None,
+            leaving: None,
+            password: None,
+            password_task: None,
         };
         session.keep_spares();
         session.restore_local(cx);
@@ -1351,7 +1375,99 @@ impl Session {
         }
     }
 
+    /// Signs out. An account that can end its session on the service does that first, while its
+    /// tokens are still here, so they stop working wherever they were copied. A service out of
+    /// reach does not keep the account signed in here.
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
+        if self.leaving.is_some() {
+            return;
+        }
+        let account = self
+            .active
+            .filter(|_| !self.local_only)
+            .and_then(|_| self.features.get::<dyn AccountSecurity>());
+        let Some(account) = account else {
+            return self.leave(cx);
+        };
+        let request = self.io.spawn(async move {
+            tokio::time::timeout(LEAVE_WAIT, account.revoke())
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("the service took too long")))
+        });
+        self.leaving = Some(cx.spawn(async move |this, cx| {
+            if let Err(error) = join(request).await {
+                log::warn!("session: the service did not end the session: {error:#}");
+            }
+            this.update(cx, |this, cx| {
+                this.leaving = None;
+                this.leave(cx);
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Whether a sign-out is waiting on the service to end the session.
+    pub fn leaving(&self) -> bool {
+        self.leaving.is_some()
+    }
+
+    /// The email the signed-in account signs in with, for an account that shows it.
+    pub fn account_email(&self) -> Option<String> {
+        let account = self.features.get::<dyn AccountSecurity>()?;
+        Some(account.email())
+    }
+
+    /// Whether the signed-in account can change its password from here.
+    pub fn changes_password(&self) -> bool {
+        self.features.has::<dyn AccountSecurity>()
+    }
+
+    pub fn password_change(&self) -> Option<&PasswordChange> {
+        self.password.as_ref()
+    }
+
+    /// Forgets why the last password change failed, as its dialog closes.
+    pub fn settle_password(&mut self, cx: &mut Context<Self>) {
+        if self.password_task.is_none() && self.password.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Changes the signed-in account's password. One that goes through says so on a toast; one
+    /// that does not leaves its reason in [`Self::password_change`].
+    pub fn change_password(&mut self, current: String, new: String, cx: &mut Context<Self>) {
+        if self.password_task.is_some() {
+            return;
+        }
+        let Some(account) = self.features.get::<dyn AccountSecurity>() else {
+            return;
+        };
+        self.password = Some(PasswordChange::Changing);
+        let request = self
+            .io
+            .spawn(async move { account.change_password(&current, &new).await });
+        self.password_task = Some(cx.spawn(async move |this, cx| {
+            let changed = join(request).await;
+            this.update(cx, |this, cx| {
+                this.password_task = None;
+                this.password = match changed {
+                    Ok(()) => {
+                        Toasts::show(Outcome::Done, "toast-password-changed", cx);
+                        None
+                    }
+                    Err(error) => Some(password_failure(&error)),
+                };
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        self.password = None;
+        self.password_task = None;
         if self.local_only {
             self.settings
                 .update(cx, |settings, cx| settings.set_provider("", cx));
@@ -1875,6 +1991,24 @@ impl Session {
 }
 
 /// The failure a session kept offline on purpose reports, which reads as a lost network.
+/// Why a password change did not go through, from what the account's service answered.
+fn password_failure(error: &Error) -> PasswordChange {
+    if let Some(declined) = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<Declined>())
+    {
+        return PasswordChange::Declined(declined.clone());
+    }
+    if error
+        .chain()
+        .any(|cause| cause.downcast_ref::<SignInFailure>().is_some())
+    {
+        return PasswordChange::Wrong;
+    }
+    log::warn!("session: cannot change the password: {error:#}");
+    PasswordChange::Failed
+}
+
 fn offline_mode() -> Failure {
     Failure {
         problem: Some(SignInProblem::Network),
