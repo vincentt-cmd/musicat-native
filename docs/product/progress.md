@@ -3,6 +3,26 @@
 The newest entry is first. Each entry says what was done, how it was checked, and what is still
 owed. Append; do not rewrite old entries.
 
+## December 7, 2026: radio open as #18; CI on #15, #16 and #17
+
+### Done
+
+- #18, Musicat radio (base #9), opened as a draft by the architecture/benchmark session. It adds
+  `crates/musicat/src/radio.rs`, registers the feature in `lib.rs` and makes `every` in
+  `collection.rs` pub(crate). It touches nothing in Home, state or views. That session reports
+  `cargo test -p musicat` 21/21, clean fmt and clippy, and a pass against the local stack as owner
+  and listener with every outside address blocked.
+- #17 and #18 both add a `mod` line to `crates/musicat/src/lib.rs`. Whichever merges second keeps
+  both lines and the radio registration line.
+- GitHub Actions reran on #15 (`5636031e`), #16 (`f03d552e`) and #17 (`30f4fd33`) once the
+  repository went public. Fmt, clippy and tests passed on all three; macOS jobs were skipped as
+  usual.
+
+### Owed after the search benchmark finishes
+
+- Unchanged: local clippy and tests on #11, #12, #15, #16 and #17, and the test-profile passes
+  listed in each PR.
+
 ## December 7, 2026: review follow-ups on #15 and #16; Home started
 
 ### Done
