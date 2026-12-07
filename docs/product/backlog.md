@@ -77,6 +77,17 @@ Where every session starts and what keeps the music going.
 | 31 | Quiet the playlist relationship probe that warns on every launch | Incomplete | S | `collection.rs:170-194`. |
 | 32 | Surface a restore failure instead of signing out silently | Broken | S | `crates/musicat/src/lib.rs:106-109`. |
 
+## Proposed: not yet ranked
+
+Added December 7, 2026 at the owner's request, from the investigation in
+[`docs/research/musicat-audio-cache.md`](https://github.com/vincentt-cmd/musicat-native/blob/docs/architecture-synthesis/docs/research/musicat-audio-cache.md)
+(PR #13). Two separate items. Neither is scheduled.
+
+| # | Item | Status | Size | Notes |
+|---|---|---|---|---|
+| 33 | Musicat audio cache: a played track is kept so the next online play needs no download | Missing | M | Reuse Sonora's vault with `shelf("musicat").within(<account id>)`. The vault's encryption does not separate accounts on one machine, so the scope is required. Every play is authorized by `media` first and only then uses cached bytes, so an unshared upload stops playing. Cached tracks never play offline. Clear the account's entries on sign-out (today the whole cache; a per-scope removal is a small vault addition). Open: whether `media` can return an asset revision for the cache key. |
+| 34 | Explicit offline downloads: tracks the listener chooses play with no network | Missing | M–L | Same shelf and scope, in the downloads place. Plays offline for a lease window after the last successful authorization, and is deleted when an online check is refused. A disconnected device keeps playing until the lease ends, and the app says so. Waits for owner decisions: the lease window, and whether sign-out keeps downloads. Replaces the parked "Downloads and offline play" row. |
+
 ## Parked: waits on an open investigation or a decision
 
 | Item | Waits for |
@@ -87,7 +98,7 @@ Where every session starts and what keeps the music going.
 | Genres in Browse and genre pages | `tracks` has `genre` and `created_at` columns (checked December 7 on the local stack), so a genre list and "new" shelves need only a client read. Not scheduled yet. |
 | Server-side search, artist and playlist search tabs | The search benchmark and decisions 0004 and 0005 |
 | Lyrics fallback to LRCLIB for Musicat tracks with no suitable lyrics | Allowed by the owner, subject to recording verification, privacy requirements and the lyrics research |
-| Downloads and offline play | A decision on keeping signed uploads on the device |
+| Downloads and offline play | Now proposed as item 34, which still waits for the lease-window decision |
 | Owner tools (uploads, songs table, health, backups) in native | After the listener path reaches parity |
 
 ## Not planned
