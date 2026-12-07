@@ -624,3 +624,127 @@ settings-downloading = Downloading…
 settings-installing = Installing…
 
 settings-space-used = Space used
+
+## Studio: the library owner's tools
+
+settings-tab-studio = Studio
+settings-page-manage-library = Manage library
+settings-group-library = Library
+settings-uploads = Uploads
+settings-uploads-detail = Add FLAC files to the Musicat library. New songs start private
+settings-uploads-none = Nothing queued
+uploads-add-files = Add files
+uploads-add-folder = Add folder
+uploads-start =
+    { $count ->
+        [one] Upload { $count } song
+       *[other] Upload { $count } songs
+    }
+uploads-pause = Pause
+uploads-resume = Resume
+uploads-skip-possible = Skip all possible duplicates
+uploads-keep-possible = Keep all possible duplicates
+uploads-clear-finished = Clear finished
+uploads-empty = Pick FLAC files or a folder of them. You can check their tags, covers and duplicates before anything uploads.
+uploads-reading =
+    { $count ->
+        [one] Reading { $count } file…
+       *[other] Reading { $count } files…
+    }
+uploads-picked =
+    { $count ->
+        [0] No new files were added.
+        [one] Added { $count } file.
+       *[other] Added { $count } files.
+    }
+uploads-picked-queued =
+    { $count ->
+        [one] { $count } was already in the queue.
+       *[other] { $count } were already in the queue.
+    }
+uploads-picked-unsupported =
+    { $count ->
+        [one] { $count } audio file was left out: only FLAC uploads here.
+       *[other] { $count } audio files were left out: only FLAC uploads here.
+    }
+uploads-restored = Uploads from last time are waiting
+uploads-restored-detail =
+    { $count ->
+        [one] { $count } upload stopped before it finished. Resume carries on where it stopped, without sending what Musicat already has again.
+       *[other] { $count } uploads stopped before they finished. Resume carries on where they stopped, without sending what Musicat already has again.
+    }
+uploads-halt-offline = Musicat can't be reached
+uploads-halt-offline-detail = Uploads are paused. Resume once you're back online.
+uploads-halt-sign-in = Sign in again to keep uploading
+uploads-halt-sign-in-detail = Your Musicat sign-in ran out. Uploads are paused until you sign in again.
+uploads-halt-library = The library couldn't be checked for duplicates
+uploads-halt-library-detail = Nothing was added. Try adding the files again.
+uploads-halt-owner = This account can't upload
+uploads-halt-owner-detail = Musicat says only the library's owner can add songs.
+uploads-disc = Disc { $number }
+uploads-exact = Exact copy of
+uploads-possible = Possible duplicate of
+uploads-in-library = in your library
+uploads-in-queue = in this queue
+uploads-skip = Skip
+uploads-keep-both = Keep both
+uploads-ready = Ready
+uploads-will-skip = Will be skipped
+uploads-unreadable = Not a readable FLAC
+uploads-waiting = Waiting
+uploads-sending = Uploading { $percent }%
+uploads-saving = Adding to library…
+uploads-done = Uploaded
+uploads-skipped = Skipped
+uploads-skipped-copy = Skipped: already in the library
+uploads-retry = Retry
+uploads-remove = Remove from the queue
+uploads-failed-changed = The file changed after it was added
+uploads-failed-missing = The file can't be found
+uploads-failed-storage = Storage didn't take the file
+uploads-failed-library = The song couldn't be added to the library
+uploads-note-title = no title tag, the file name is used
+uploads-note-artist = no artist tag
+uploads-note-album = no album tag
+uploads-note-track = no track number
+uploads-note-cover = no cover art
+count-uploads-ready =
+    { $count ->
+        [one] { $count } ready
+       *[other] { $count } ready
+    }
+count-uploads-possible =
+    { $count ->
+        [one] { $count } possible duplicate
+       *[other] { $count } possible duplicates
+    }
+count-uploads-exact =
+    { $count ->
+        [one] { $count } exact copy
+       *[other] { $count } exact copies
+    }
+count-uploads-unreadable =
+    { $count ->
+        [one] { $count } unreadable
+       *[other] { $count } unreadable
+    }
+count-uploads-waiting =
+    { $count ->
+        [one] { $count } waiting
+       *[other] { $count } waiting
+    }
+count-uploads-finished =
+    { $count ->
+        [one] { $count } finished
+       *[other] { $count } finished
+    }
+count-uploads-files =
+    { $count ->
+        [one] { $count } file
+       *[other] { $count } files
+    }
+count-uploads-discs =
+    { $count ->
+        [one] { $count } disc
+       *[other] { $count } discs
+    }

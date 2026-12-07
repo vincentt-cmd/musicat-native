@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- On a Musicat owner account, upload FLAC files and folders under Settings → Studio → Manage library → Uploads. The preview groups them by album and disc with their tags and cover, skips exact copies of songs already in the library, asks about possible duplicates, and uploads the original files as private songs. The queue survives a restart and carries on without sending or adding a song twice.
+
 ## [0.52.0] - 2026-12-05
 
 ### Added

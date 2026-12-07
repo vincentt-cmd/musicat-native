@@ -22,6 +22,7 @@ pub mod tls;
 mod track_id;
 pub use track_id::TrackId;
 pub mod trouble;
+pub mod uploads;
 pub mod vault;
 
 use std::collections::{HashMap, HashSet};

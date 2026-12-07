@@ -10,12 +10,16 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
 use jiff::civil::Date;
 
+use crate::uploads::{
+    Committed, LibrarySong, SendFailure, UploadCommit, UploadFile, UploadGrant, UploadPart,
+};
 use crate::{
     Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, PinOutcome, PinTarget,
     PinTargetKind, RadioSeed, RadioStation, SkipSegment, SmartPlaylist, SmartPlaylistUpdate,
@@ -250,6 +254,46 @@ pub trait SkipSegments: Send + Sync {
     async fn skip_segments(&self, track_id: &str) -> Result<Vec<SkipSegment>>;
 }
 
+/// The owner uploads files into the provider's own cloud library. Only an account the provider
+/// lets upload is offered this, and the service checks it again on every request.
+#[async_trait]
+pub trait LibraryUploads: Send + Sync {
+    /// The account and project uploads go to. A saved queue resumes only where this matches.
+    fn destination(&self) -> String;
+
+    /// Reads the file at `path`: its tags, sound and checksum, with its cover copied into
+    /// `covers` to show and upload. Blocks on the disk, so a caller runs it off the main thread.
+    fn read_file(&self, path: &Path, covers: &Path) -> Result<UploadFile>;
+
+    /// Every song already in the library, private ones included, for the duplicate checks.
+    async fn library_songs(&self) -> Result<Vec<LibrarySong>>;
+
+    /// Where to put one file of an upload. `again` is the key an earlier try was given, which
+    /// gets a new link for the same key and says what storage or the library already holds.
+    /// A service that cannot resume answers a new key instead.
+    async fn grant(&self, part: UploadPart, ext: &str, again: Option<&str>) -> Result<UploadGrant>;
+
+    /// Sends the file at `path`, `size` bytes, to a link [`Self::grant`] answered, calling
+    /// `sent` with the bytes sent so far. Blocks until storage answers or `cancelled` is set,
+    /// so a caller runs it off the main thread.
+    fn send(
+        &self,
+        url: &str,
+        path: &Path,
+        size: u64,
+        content_type: &str,
+        sent: Arc<dyn Fn(u64) + Send + Sync>,
+        cancelled: Arc<AtomicBool>,
+    ) -> std::result::Result<(), SendFailure>;
+
+    /// The library row an earlier try already wrote for the file under `audio_key`.
+    async fn committed(&self, audio_key: &str) -> Result<Option<String>>;
+
+    /// Writes the library row once the files are in storage. Safe to repeat: a row already
+    /// written for `audio_key` is answered instead of a second one.
+    async fn commit(&self, commit: UploadCommit<'_>) -> Result<Committed>;
+}
+
 /// Tracks carry a play count worth a column of its own.
 pub struct Playcounts;
 
@@ -299,6 +343,7 @@ impl Feature for dyn TagEditing {}
 impl Feature for dyn FileDeletion {}
 impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
+impl Feature for dyn LibraryUploads {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}

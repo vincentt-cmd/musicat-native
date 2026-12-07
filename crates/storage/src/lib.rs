@@ -117,6 +117,19 @@ const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS radio_station_order (
         station TEXT PRIMARY KEY,
         position INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS uploads (
+        id TEXT PRIMARY KEY,
+        destination TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        item TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS uploads_destination
+        ON uploads (destination, position);
+    CREATE TABLE IF NOT EXISTS upload_orphans (
+        key TEXT PRIMARY KEY,
+        destination TEXT NOT NULL,
+        at INTEGER NOT NULL
     );";
 
 #[derive(Clone)]

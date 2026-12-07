@@ -61,15 +61,20 @@ impl Render for SettingsHeader {
         let calm = self.calm;
         // a narrow column keeps the icons and leaves the names to the tooltips
         let named = layout.room().fits(Room::Roomy);
-        let shown =
-            chosen.and_then(|chosen| SettingsTab::ALL.iter().position(|tab| *tab == chosen));
+        // Studio holds the library owner's tools, so only an account that may use them sees it
+        let studio = super::studio::uploads_open(cx);
+        let tabs: Vec<SettingsTab> = SettingsTab::ALL
+            .into_iter()
+            .filter(|tab| *tab != SettingsTab::Studio || studio)
+            .collect();
+        let shown = chosen.and_then(|chosen| tabs.iter().position(|tab| *tab == chosen));
 
         let tabs = TabBar::new("settings-tabs")
             .name(i18n::lookup("nav-settings", None))
             .max_w_full()
             .blurred()
             .reveal(shown)
-            .items(SettingsTab::ALL.map(|tab| {
+            .items(tabs.into_iter().map(|tab| {
                 Button::new(tab.id())
                     .icon(tab.icon())
                     .map(|button| match named {
