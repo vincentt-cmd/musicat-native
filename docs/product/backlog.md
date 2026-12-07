@@ -23,6 +23,9 @@ Status: **Broken**, **Incomplete**, **Missing** or **Wrong for Musicat**, as in 
 - LRCLIB may become a lyrics fallback when Musicat has no suitable lyrics, subject to recording
   verification, privacy requirements and the lyrics research.
 - Related fixes are grouped into reviewable pull requests rather than one per fix.
+- Prioritize owner cloud uploads in Native before further search-ranking work. Reuse the
+  existing Musicat cloud upload flow. Validate one FLAC album on a local or staging stack, then
+  exercise interruption and resume before the roughly 9,000-file import.
 - After P0: Home, a basic client-side radio over the existing library (no permanent
   recommendation architecture), queue management and saving queues, a Musicat account section,
   then Desktop parity.
@@ -90,7 +93,7 @@ Where every session starts and what keeps the music going.
 | Server-side search, artist and playlist search tabs | The search benchmark and decisions 0004 and 0005 |
 | Lyrics fallback to LRCLIB for Musicat tracks with no suitable lyrics | Allowed by the owner, subject to recording verification, privacy requirements and the lyrics research |
 | Downloads and offline play | A decision on keeping signed uploads on the device |
-| Owner tools (uploads, songs table, health, backups) in native | After the listener path reaches parity |
+| Remaining owner tools (songs table, health, backups) in native | After the listener path reaches parity |
 
 ## Not planned
 
