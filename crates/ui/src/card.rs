@@ -18,7 +18,7 @@ use crate::motion::{PRESS_SCALE, PRESS_SCALE_CARD, glow_fill, glowing, pressing,
 use crate::skeleton::Skeleton;
 use crate::table::STACKED_LEADING;
 use crate::theme::ActiveTheme as _;
-use crate::tooltip::{Perch, Tipped as _};
+use crate::tooltip::{ClippedText, Perch, Tipped as _};
 use crate::{Badge, Sparkle};
 
 const BAR_TITLE: (Pixels, Pixels) = (px(140.), px(11.));
@@ -56,6 +56,8 @@ pub struct Card {
     trailing: Option<AnyElement>,
     cover: Option<String>,
     fallback: Option<SharedString>,
+    /// A glyph laid over the cover under the overlay veil, see [`Card::glyph`].
+    glyph: Option<SharedString>,
     accent: bool,
     art: Option<Pixels>,
     art_radius: Option<Pixels>,
@@ -106,6 +108,7 @@ impl Card {
             trailing: None,
             cover: None,
             fallback: None,
+            glyph: None,
             accent: false,
             art: None,
             art_radius: None,
@@ -228,6 +231,13 @@ impl Card {
 
     pub fn fallback(mut self, icon: impl Into<SharedString>) -> Self {
         self.fallback = Some(icon.into());
+        self
+    }
+
+    /// Lays `icon` over the cover under a veil, for a card whose picture alone would pass for
+    /// something else, as a folder wearing the cover of a playlist inside it does.
+    pub fn glyph(mut self, icon: impl Into<SharedString>) -> Self {
+        self.glyph = Some(icon.into());
         self
     }
 
@@ -398,6 +408,7 @@ impl RenderOnce for Card {
             trailing,
             cover,
             fallback,
+            glyph,
             accent,
             art,
             art_radius,
@@ -470,13 +481,20 @@ impl RenderOnce for Card {
                 .size(art)
                 .when(circle, Skeleton::circle)
                 .into_any_element(),
-            false if circle => Avatar::new(cover).size(art).into_any_element(),
+            false if circle => Avatar::new(cover)
+                .size(art)
+                .when_some(fallback, Avatar::fallback)
+                .into_any_element(),
             false => Artwork::new(cover)
                 .size(art)
                 .when_some(art_radius, Artwork::corner_radius)
                 .when_some(fallback, Artwork::fallback)
                 .when(accent, Artwork::accent)
                 .into_any_element(),
+        };
+        let leading = match glyph.filter(|_| !loading) {
+            None => leading,
+            Some(glyph) => crate::artwork::marked(leading, art, corner, glyph, cx),
         };
         let leading = match play {
             None => leading,
@@ -634,7 +652,10 @@ impl RenderOnce for Card {
             })
             .text_color(tint.unwrap_or(theme.foreground))
             .when_some(size, |this, size| this.text_size(theme.text(size)))
-            .child(title);
+            .map(|this| match hint {
+                true => this.child(title),
+                false => this.child(ClippedText::new("text", title)),
+            });
         let heading = match explicit || recommended || mark.is_some() {
             false => title.into_any_element(),
             true => div()

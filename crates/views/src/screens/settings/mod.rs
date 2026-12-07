@@ -126,6 +126,7 @@ enum Slot {
     Normalisation,
     Gapless,
     SponsorBlock,
+    SkipAiMusic,
     KeepTracks,
     CacheSize,
     CacheUsage,
@@ -165,8 +166,9 @@ enum Slot {
     Keybind(usize),
     KeybindsReset,
     Startup,
+    LaunchAtLogin,
     Provider,
-    Entries,
+    Panels,
     RowSize,
     Language,
     Tray,
@@ -1032,8 +1034,12 @@ impl SettingsView {
         let meta = match slot {
             Slot::Folders | Slot::Stations | Slot::AccountsLink => return None,
             Slot::Startup => (t!("settings-startup"), t!("settings-startup-detail")),
+            Slot::LaunchAtLogin => (
+                t!("settings-launch-at-login"),
+                t!("settings-launch-at-login-detail"),
+            ),
             Slot::Provider => (t!("settings-provider"), t!("settings-provider-detail")),
-            Slot::Entries => (t!("settings-entries"), t!("settings-entries-detail")),
+            Slot::Panels => (t!("panels-customize"), t!("settings-panels-detail")),
             Slot::RowSize => (t!("settings-row-size"), t!("settings-row-size-detail")),
             Slot::Language => (t!("settings-language"), t!("settings-language-detail")),
             Slot::Tray => (
@@ -1194,6 +1200,10 @@ impl SettingsView {
                 t!("settings-sponsorblock"),
                 t!("settings-sponsorblock-detail"),
             ),
+            Slot::SkipAiMusic => (
+                t!("settings-skip-ai-music"),
+                t!("settings-skip-ai-music-detail"),
+            ),
             Slot::KeepTracks => (
                 t!("settings-keep-tracks"),
                 t!("settings-keep-tracks-detail"),
@@ -1320,6 +1330,8 @@ impl SettingsView {
                     "settings-discord-show-paused-detail",
                     "settings-discord-anonymous",
                     "settings-discord-anonymous-detail",
+                    "settings-discord-show-album",
+                    "settings-discord-show-album-detail",
                     "settings-discord-upload-covers",
                     "settings-discord-upload-covers-detail",
                     "settings-artwork-for-local-files",
@@ -1364,8 +1376,9 @@ impl SettingsView {
     fn slot_element(&self, slot: Slot, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         match slot {
             Slot::Startup => self.startup_row(cx),
+            Slot::LaunchAtLogin => self.launch_at_login_row(cx),
             Slot::Provider => self.provider_row(cx),
-            Slot::Entries => self.entries_row(cx),
+            Slot::Panels => self.panels_row(cx),
             Slot::RowSize => self.row_size_row(cx),
             Slot::Language => self.language_row(cx),
             Slot::Tray => self.tray_row(cx),
@@ -1413,6 +1426,7 @@ impl SettingsView {
             Slot::Normalisation => self.playback_row(cx),
             Slot::Gapless => self.gapless_row(cx),
             Slot::SponsorBlock => self.sponsorblock_row(cx),
+            Slot::SkipAiMusic => self.skip_ai_music_row(cx),
             Slot::KeepTracks => self.keep_tracks_row(cx),
             Slot::CacheSize => self.cache_size_row(cx),
             Slot::CacheUsage => self.cache_usage_row(cx),

@@ -2,6 +2,7 @@
 //! file here holding the preview's own state and what draws it, framed by `framed`.
 //! The tab lays it across its column, under the page's title and above its first group.
 
+use music::ItemId;
 use std::cell::{Cell, RefCell};
 use std::hash::{BuildHasher as _, RandomState};
 use std::rc::Rc;
@@ -59,8 +60,11 @@ pub(super) struct Sample {
     pub(super) title: SharedString,
     pub(super) artist: SharedString,
     pub(super) album_artist: SharedString,
+    /// The first credited artist that has an artist page, whose picture the Discord badge can
+    /// show.
+    pub(super) artist_id: Option<ItemId>,
     pub(super) album: SharedString,
-    pub(super) album_id: Option<String>,
+    pub(super) album_id: Option<ItemId>,
     pub(super) cover: Option<String>,
     pub(super) duration: Duration,
 }
@@ -167,9 +171,14 @@ impl Sample {
             title: track.name.clone().into(),
             artist: track.artists.clone().into(),
             album_artist: track.album_artist.clone().into(),
+            artist_id: track
+                .artist_refs
+                .iter()
+                .filter(|artist| !artist.channel)
+                .find_map(|artist| artist.id.clone()),
             album: track.album.clone().into(),
             album_id: track.album_id.clone(),
-            cover: track.cover.clone(),
+            cover: track.cover.as_deref().map(str::to_owned),
             duration: track.duration,
         }
     }
@@ -181,6 +190,7 @@ impl Sample {
             title: t!("settings-preview-title"),
             artist: t!("settings-preview-artist"),
             album_artist: t!("settings-preview-artist"),
+            artist_id: None,
             album: t!("settings-preview-album"),
             album_id: None,
             cover: None,
@@ -191,7 +201,7 @@ impl Sample {
     /// The largest cover the app knows for the track, the one it was listed with otherwise.
     pub(super) fn large_cover(&self, cx: &App) -> Option<String> {
         self.album_id
-            .as_deref()
+            .as_ref()
             .and_then(|album| Sonora::global(cx).cover.read(cx).large_for(album))
             .map(str::to_owned)
             .or_else(|| self.cover.clone())

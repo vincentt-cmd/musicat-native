@@ -136,11 +136,12 @@ async fn main() -> Result<()> {
     let hits = lyrics
         .search(&LyricsQuery {
             title: track.name.clone(),
-            artist: track.artists.clone(),
-            album: Some(track.album.clone()),
+            artist: track.artists.to_string(),
+            album: Some(track.album.to_string()),
             duration: track.duration,
             track: Some(TrackKey {
                 provider: provider.slug(),
+                kind: provider.kind(),
                 id: id.to_string(),
             }),
         })

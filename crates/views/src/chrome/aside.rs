@@ -9,12 +9,12 @@ use gpui::accesskit::{Role, Toggled};
 use gpui::{
     Animation, AnimationExt as _, App, Bounds, Context, Div, DragMoveEvent, Entity, ExternalPaths,
     FontWeight, MouseDownEvent, MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString,
-    Size, SpringConfig, SpringState, StyledText, Task, TextShadow, UniformListScrollHandle, Window,
-    canvas, div, ease_in_out, px, relative, size, svg, uniform_list,
+    Size, SpringConfig, SpringState, Task, TextShadow, UniformListScrollHandle, Window, canvas,
+    div, ease_in_out, px, relative, size, svg, uniform_list,
 };
 use i18n::t;
 use music::features::Radio;
-use music::{Contributor, RadioSeed, Shape, Track, Voice};
+use music::{Contributor, RadioSeed, Shape, Track, TrackId, Voice};
 use router::{Destination, LibraryTab, Link as _};
 use state::{
     AppSettings, ListenMode, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue,
@@ -22,10 +22,10 @@ use state::{
     Shelf, SideTab, Sonora, Whence,
 };
 use ui::{
-    ActiveTheme as _, Avatar, Button, Card, DraggedPin, Edge, Glowing as _, Initials, Motion,
-    Motioned as _, PREFETCH_REACH, Perch, Pin, Pinnable as _, Popup, Scrollbar, Scroller, Spot,
-    Springs, Tails as _, Text, Tipped as _, Vacancy, drop_gap, drop_marker, ease_out_cubic,
-    ease_out_expo, eyebrow, faint, mix, prefetch, snapped, vacant,
+    ActiveTheme as _, Avatar, Button, Card, ClippedText, DraggedPin, Edge, Glowing as _, Initials,
+    Motion, Motioned as _, PREFETCH_REACH, Perch, Pin, Pinnable as _, Popup, Scrollbar, Scroller,
+    Spot, Springs, Tails as _, Text, Vacancy, drop_gap, drop_marker, ease_out_cubic, ease_out_expo,
+    eyebrow, faint, mix, prefetch, snapped, vacant,
 };
 use unicode_bidi::{BidiClass, Direction};
 
@@ -339,7 +339,7 @@ pub(crate) struct Aside {
     nudges: u64,
     pinned: bool,
     nudged: Option<std::time::Instant>,
-    verse_of: Option<String>,
+    verse_of: Option<TrackId>,
     verse_take: u64,
     placing: bool,
     /// The verse the sheet was last put on without a glide, and the offset it was put at. While
@@ -1013,6 +1013,7 @@ impl Aside {
             (None, _) => index.to_string(),
         };
         let added = track
+            .meta
             .added_by
             .as_deref()
             .filter(|added| queued && !added.name.is_empty() && added.name != added.id);
@@ -1034,7 +1035,7 @@ impl Aside {
             SharedString::from(track.name.clone()),
         )
         .aria_description(about)
-        .cover(track.cover.clone())
+        .cover(track.cover.as_deref().map(str::to_owned))
         // A row with nothing under its title, as a radio station's is, keeps it centred
         .when(!track.artists.is_empty() || added.is_some(), |card| {
             card.bare_meta(
@@ -1046,7 +1047,7 @@ impl Aside {
                     .child(
                         crate::shared::cells::artist_links(
                             SharedString::from(format!("queue-track-artist-{key}")),
-                            track.artist_refs.clone(),
+                            &track.artist_refs,
                             track.artists.clone(),
                             theme.muted_foreground,
                         )
@@ -1384,8 +1385,8 @@ impl Aside {
                 });
             }
         }
-        let following = (self.verse_of.as_deref() != lyrics.following())
-            .then(|| lyrics.following().map(str::to_owned));
+        let following =
+            (self.verse_of.as_ref() != lyrics.following()).then(|| lyrics.following().cloned());
         let take = lyrics.revision();
         let (karaoke_lyrics, romanization_scripts) = {
             let settings = self.settings.read(cx);
@@ -2043,7 +2044,7 @@ impl Aside {
             (None, LyricsState::Idle) => vec![empty("lyrics-idle", cx)],
             (None, LyricsState::Loading) => vec![empty("lyrics-loading", cx)],
             (None, LyricsState::Instrumental) => {
-                vec![wordless("lyrics-instrumental", "icons/guitar.svg")]
+                vec![wordless("lyrics-instrumental", "icons/audio-lines.svg")]
             }
             (None, LyricsState::Missing) => {
                 vec![wordless("lyrics-missing", "icons/mic-off.svg")]
@@ -2466,7 +2467,7 @@ impl Aside {
         origin: &state::Origin,
         cx: &App,
     ) -> Option<(SharedString, Destination)> {
-        let id = SharedString::from(origin.id.clone());
+        let id = SharedString::from(origin.id.text());
         let place = match origin.whence {
             Whence::Album => Destination::Album(id),
             Whence::Playlist => Destination::Playlist(id),
@@ -2773,9 +2774,6 @@ fn track_place(sections: &Sections, position: QueuePosition) -> (usize, usize) {
 
 fn source_link(name: SharedString, to: Destination, cx: &App) -> impl IntoElement {
     let theme = *cx.theme();
-    let text = StyledText::new(name.clone());
-    let layout = text.layout().clone();
-
     div()
         .id("queue-source")
         .role(Role::Link)
@@ -2790,8 +2788,7 @@ fn source_link(name: SharedString, to: Destination, cx: &App) -> impl IntoElemen
         .cursor_pointer()
         .hover(|style| style.underline())
         .link(to)
-        .child(text)
-        .tip_clipped(name, layout, Perch::Above)
+        .child(ClippedText::new("name", name).perch(Perch::Above))
         .glowed_text(theme.muted_foreground, theme.foreground)
 }
 
@@ -2966,23 +2963,36 @@ fn karaoke_lane(
     // the letters move by spoken unit, which splits a long syllable written without spaces
     let (units, moments) = spoken_units(plan, &windows);
     let unit_of = |fragment: usize| units.get(fragment).copied().unwrap_or(fragment);
-    let rise_of = |first: usize, last: usize| match (moments.get(first), moments.get(last)) {
-        (Some(&(start, _)), Some(&(_, end))) => rising(start, end, position),
+    // a word on screen is sung from the start of its first unit to the end of its last, and is
+    // held as long as its longest unit
+    let span_of = |first: usize, last: usize| {
+        let (start, end) = (moments.get(first)?.0, moments.get(last)?.1);
+        let held = moments
+            .get(first..=last)?
+            .iter()
+            .map(|&(start, end)| end.saturating_sub(start))
+            .max()
+            .unwrap_or_default();
+        Some((start, end, held))
+    };
+    let rise_of = |first: usize, last: usize| match span_of(first, last) {
+        Some((start, end, _)) => rising(start, end, position),
+        None => 0.,
+    };
+    let glow_of = |first: usize, last: usize| match span_of(first, last) {
+        Some((start, end, held)) if sung.glow => glowing(start, end, held, position),
         _ => 0.,
     };
-    let glow_of = |unit: usize| match moments.get(unit) {
-        Some(&(start, end)) if sung.glow => glowing(start, end, position),
-        _ => 0.,
+    let swells_of = |first: usize, last: usize| {
+        span_of(first, last).is_some_and(|(_, _, held)| held.as_secs_f32() > SWELL_SHORT)
     };
-    let swells_of = |unit: usize| {
-        moments
-            .get(unit)
-            .is_some_and(|&(start, end)| end.saturating_sub(start).as_secs_f32() > SWELL_SHORT)
-    };
-    let swell_of = |unit: usize, letter: usize, letters: usize| match moments.get(unit) {
-        Some(&(start, end)) if sung.swell => swelling(start, end, position, letter, letters),
-        _ => 0.,
-    };
+    let swell_of =
+        |first: usize, last: usize, letter: usize, letters: usize| match span_of(first, last) {
+            Some((start, end, held)) if sung.swell => {
+                swelling(start, end, held, position, letter, letters)
+            }
+            _ => 0.,
+        };
     // a right-to-left line is read from its right edge, so its fill grows from there, and the
     // text inside it hangs from that edge to line up with the text beneath
     let rtl = plan.rtl;
@@ -3082,18 +3092,19 @@ fn karaoke_lane(
     }
 }
 
-/// How the letters of a karaoke row move at the current position, asked per word.
+/// How the letters of a karaoke row move at the current position, asked per word on screen by
+/// its first and last spoken syllable, so a word made of several syllables rises, glows and
+/// swells once over the whole time it is sung.
 struct Letters<'a> {
-    /// How far a word on screen has risen, from 0 on the line to 1, given its first and last
-    /// spoken syllable.
+    /// How far a word has risen, from 0 on the line to 1.
     rise: &'a dyn Fn(usize, usize) -> f32,
     /// The opacity of a word's glow, 0 where it does not glow.
-    glow: &'a dyn Fn(usize) -> f32,
+    glow: &'a dyn Fn(usize, usize) -> f32,
     /// How much larger the `letter`th of a word's `letters` is drawn than its own size, 0 where
     /// it is not swollen.
-    swell: &'a dyn Fn(usize, usize, usize) -> f32,
+    swell: &'a dyn Fn(usize, usize, usize, usize) -> f32,
     /// Whether a word is held long enough to swell at all.
-    swells: &'a dyn Fn(usize) -> bool,
+    swells: &'a dyn Fn(usize, usize) -> bool,
     /// The spoken unit a fragment of the row belongs to, which every other question is asked by.
     unit: &'a dyn Fn(usize) -> usize,
 }
@@ -3197,7 +3208,8 @@ fn risen_row(
             }
             false => 0.,
         };
-        let big = sung.swell && group.iter().any(|&(word, _, _)| (letters.swells)(word));
+        let big = sung.swell && (letters.swells)(first_word, last_word);
+        let glow = (letters.glow)(first_word, last_word);
         // a word that ends its row grows into the free room after it, and any other one only as
         // far as leaves the spaces around it open
         let room = match cells_end >= cells.len() {
@@ -3205,31 +3217,23 @@ fn risen_row(
             false => (SWELL_ROOM * 2. * sung.size.as_f32() / (end - from).as_f32().max(1.) / SWELL)
                 .min(1.),
         };
-        for &(word, syllable_cell, syllable_count) in group {
-            let glow = (letters.glow)(word);
-            for cell in syllable_cell..syllable_cell + syllable_count {
-                let letter = cell - first_cell;
-                marks.push(Mark {
-                    word: at,
-                    start: cells[cell].0 * sung.fit,
-                    end: cells
-                        .get(cell + 1)
-                        .map_or(row_width, |next| next.0 * sung.fit),
-                    anchor,
-                    share,
-                    glow,
-                    grown: match big {
-                        true => {
-                            room * group
-                                .iter()
-                                .map(|&(word, _, _)| (letters.swell)(word, letter, count))
-                                .fold(0., f32::max)
-                        }
-                        false => 0.,
-                    },
-                    big,
-                });
-            }
+        for cell in first_cell..cells_end {
+            let letter = cell - first_cell;
+            marks.push(Mark {
+                word: at,
+                start: cells[cell].0 * sung.fit,
+                end: cells
+                    .get(cell + 1)
+                    .map_or(row_width, |next| next.0 * sung.fit),
+                anchor,
+                share,
+                glow,
+                grown: match big {
+                    true => room * (letters.swell)(first_word, last_word, letter, count),
+                    false => 0.,
+                },
+                big,
+            });
         }
         at += group.len();
     }
@@ -3265,9 +3269,7 @@ fn risen_row(
         match pieces.last_mut() {
             Some((last, joined)) if rtl && last.word == mark.word => {
                 last.end = mark.end;
-                // a joined word glows and swells only as far as all of it does, so a syllable
-                // not yet sung never lights up early
-                last.glow = last.glow.min(mark.glow);
+                // a joined word swells only as far as all of its letters do
                 last.grown = last.grown.min(mark.grown);
                 *joined = SharedString::from(format!("{joined}{text}"));
             }
@@ -3449,53 +3451,56 @@ fn rising(
     1. - (1. - progress) * (1. - progress)
 }
 
-/// The opacity of the glow over a syllable sung from `start` to `end`, at `position`. Only a
-/// syllable held past `GLOW_SHORT` glows, from the moment it starts. The glow holds through the
-/// syllable, keeps brightening through the first half of a hold past `GLOW_LONG`, and fades out
-/// once the syllable ends. Each letter shows only as much of it as the fill has reached, so the
-/// glow spreads across the word with the fill.
+/// The opacity of the glow over a word sung from `start` to `end`, at `position`, whose longest
+/// syllable is `held`. Only a word with a syllable held past `GLOW_SHORT` glows, from the moment
+/// it starts. The glow holds through the word, keeps brightening through its first half when the
+/// hold passes `GLOW_LONG`, and fades out once the word ends. Each letter shows only as much of it
+/// as the fill has reached, so the glow spreads across the word with the fill.
 fn glowing(
     start: std::time::Duration,
     end: std::time::Duration,
+    held: std::time::Duration,
     position: std::time::Duration,
 ) -> f32 {
-    let held = end.saturating_sub(start);
     let secs = held.as_secs_f32();
     let weight = ((secs - GLOW_SHORT) / (GLOW_LONG - GLOW_SHORT)).clamp(0., 1.);
     if weight <= 0. || position < start {
         return 0.;
     }
-    let fade = held
+    let sung = end.saturating_sub(start);
+    let fade = sung
         .div_f32(3.)
         .min(std::time::Duration::from_secs_f32(GLOW_FADE));
     let gone = ease_in_out(progress_between(end, end + fade, position));
     let longer = ease_in_out(((secs - GLOW_LONG) / (GLOW_LONGEST - GLOW_LONG)).clamp(0., 1.));
-    let swell = ease_in_out(progress_between(start, start + held / 2, position));
+    let swell = ease_in_out(progress_between(start, start + sung / 2, position));
     (GLOW * weight + (GLOW_MOST - GLOW) * longer * swell) * (1. - gone)
 }
 
-/// How much larger the `letter`th of the `letters` of a syllable sung from `start` to `end` is
-/// drawn at `position`, 0 at its own size. Only a syllable held past `SWELL_SHORT` swells. The
-/// letters start to grow one after another over the first part of the syllable and are full
-/// grown well before it ends, then settle back one after another once it has.
+/// How much larger the `letter`th of the `letters` of a word sung from `start` to `end`, whose
+/// longest syllable is `held`, is drawn at `position`, 0 at its own size. Only a word with a
+/// syllable held past `SWELL_SHORT` swells. The letters start to grow one after another over the
+/// first part of the word and are full grown well before it ends, then settle back one after
+/// another once it has.
 fn swelling(
     start: std::time::Duration,
     end: std::time::Duration,
+    held: std::time::Duration,
     position: std::time::Duration,
     letter: usize,
     letters: usize,
 ) -> f32 {
-    let held = end.saturating_sub(start);
     let secs = held.as_secs_f32();
     let weight = ease_in_out(((secs - SWELL_SHORT) / (SWELL_LONG - SWELL_SHORT)).clamp(0., 1.));
     if weight <= 0. {
         return 0.;
     }
+    let sung = end.saturating_sub(start);
     let along = letter as f32 / letters.max(1) as f32;
-    let from = start + held.mul_f32(SWELL_SPREAD * along);
+    let from = start + sung.mul_f32(SWELL_SPREAD * along);
     let grow = ease_in_out(progress_between(
         from,
-        from + held.mul_f32(SWELL_GROW),
+        from + sung.mul_f32(SWELL_GROW),
         position,
     ));
     let settle_from = end + std::time::Duration::from_secs_f32(SWELL_WAVE * along);

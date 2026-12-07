@@ -700,10 +700,11 @@ impl Scrobbling {
             self.report(Report::Progress, cx);
         }
         let played = self.time_listened();
+        let threshold = self.settings.read(cx).scrobble_threshold();
         let Some(play) = self.play.as_ref() else {
             return;
         };
-        if !playing || !play.earned(played) {
+        if !playing || !play.earned(played, threshold) {
             return;
         }
 
@@ -721,7 +722,7 @@ impl Scrobbling {
 
         let muted = self.muted(cx);
         for row in &mut self.rows {
-            if muted || row.sent || !row.live() || !row.service.earned(play, played) {
+            if muted || row.sent || !row.live() || !row.service.earned(play, played, threshold) {
                 continue;
             }
             row.sent = true;
@@ -799,7 +800,7 @@ fn played(track: &Track, at: SystemTime) -> Option<Play> {
         .artist_refs
         .first()
         .map(|artist| artist.name.clone())
-        .unwrap_or_else(|| track.artists.clone());
+        .unwrap_or_else(|| track.artists.to_string());
     if artist.is_empty() || track.name.is_empty() {
         return None;
     }
@@ -807,10 +808,10 @@ fn played(track: &Track, at: SystemTime) -> Option<Play> {
     Some(Play {
         artist,
         title: track.name.clone(),
-        album: Some(track.album.clone()).filter(|album| !album.is_empty()),
+        album: (!track.album.is_empty()).then(|| track.album.to_string()),
         duration: track.duration,
         at,
-        isrc: track.isrc.clone().filter(|isrc| !isrc.is_empty()),
+        isrc: track.meta.isrc.clone().filter(|isrc| !isrc.is_empty()),
     })
 }
 

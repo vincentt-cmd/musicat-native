@@ -1,13 +1,12 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    Context, Entity, MouseButton, MouseDownEvent, Pixels, Point, SharedString, StyledText, Window,
-    div,
+    Context, Entity, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div,
 };
 use i18n::t;
 use router::{Destination, Link};
 use state::{Playback, QueuePosition};
-use ui::{ActiveTheme as _, Badge, Perch, Pinnable, Sparkle, Tails as _, Tipped as _};
+use ui::{ActiveTheme as _, Badge, ClippedText, Perch, Pinnable, Sparkle, Tails as _};
 
 use crate::shared::cells;
 use crate::shared::pins::Pinned as _;
@@ -41,8 +40,6 @@ pub(crate) fn track_details<V: 'static>(
     let title = match track {
         Some(track) => {
             let name = SharedString::from(track.name.clone());
-            let text = StyledText::new(name.clone());
-            let layout = text.layout().clone();
             div()
                 .id("now-playing-track")
                 .when_some(track.pin(), Pinnable::pin)
@@ -50,7 +47,7 @@ pub(crate) fn track_details<V: 'static>(
                     Some(album_id) => this
                         .aria_label(name.clone())
                         .hover(|style| style.underline())
-                        .link(Destination::Album(album_id.into())),
+                        .link(Destination::Album(album_id.text().into())),
                     None => this.role(Role::Label).aria_value(name.clone()),
                 })
                 .on_mouse_down(
@@ -60,8 +57,7 @@ pub(crate) fn track_details<V: 'static>(
                         open_menu(this, event.position, window, cx);
                     }),
                 )
-                .child(text)
-                .tip_clipped(name, layout, Perch::Above)
+                .child(ClippedText::new("title", name).perch(Perch::Above))
                 .min_w_0()
                 .truncate()
                 .tails()
@@ -132,7 +128,8 @@ pub(crate) fn track_details<V: 'static>(
         .flex_col()
         .line_height(gpui::relative(ui::STACKED_LEADING))
         .gap_1p5()
-        .when(centered, |this| this.items_center())
+        // Both lines stretch to the block's width and centre their own content, since a line
+        // centred by the block takes its whole text's width and runs past the block.
         .justify_center()
         .flex_1()
         .min_w_0()
@@ -144,7 +141,7 @@ pub(crate) fn track_details<V: 'static>(
                 this.child(
                     cells::artist_links(
                         "now-playing-artist",
-                        track.artist_refs.clone(),
+                        &track.artist_refs,
                         track.artists.clone(),
                         muted,
                     )

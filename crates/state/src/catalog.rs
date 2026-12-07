@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use moka::{future::Cache, sync::Cache as SyncCache};
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, GenreDetail,
-    MusicApi, PlaylistDetail, PlaylistPreview, Track,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Credit,
+    GenreDetail, ItemId, MusicApi, PlaylistDetail, PlaylistPreview, Track,
 };
 use tokio::sync::mpsc;
 
@@ -16,6 +16,10 @@ const ARTIST_PROFILES: usize = 64;
 const ALBUMS: usize = 48;
 const ALBUM_CATALOGUES: usize = 48;
 const SONGS: usize = 64;
+/// The most portraits a song page asks for beyond the lead artist's.
+const PORTRAITS: usize = 16;
+/// How long a song page waits for the provider's full credits before it shows the track's own.
+const CREDITS_DEADLINE: Duration = Duration::from_secs(10);
 
 #[async_trait]
 trait CatalogBackend: Send + Sync {
@@ -37,6 +41,9 @@ trait CatalogBackend: Send + Sync {
     async fn artist_profile(&self, id: &str) -> Result<ArtistProfile>;
     async fn artist_images(&self, ids: Vec<String>) -> Result<HashMap<String, String>>;
     async fn track(&self, id: &str) -> Result<Track>;
+    async fn credits(&self, _id: &str) -> Result<Vec<Credit>> {
+        Ok(Vec::new())
+    }
     async fn album(&self, id: &str) -> Result<AlbumDetail>;
     async fn song_album(&self, _id: &str) -> Result<Option<Album>> {
         Ok(None)
@@ -69,6 +76,8 @@ trait CatalogBackend: Send + Sync {
     ) -> Result<GenreDetail>;
 }
 
+/// The signed-in provider. An album or playlist it hands over is kept in the cache and copied
+/// into every queue it plays from, so its tracks share their repeated text on the way in.
 struct ApiBackend(Arc<dyn MusicApi>);
 
 #[async_trait]
@@ -98,8 +107,13 @@ impl CatalogBackend for ApiBackend {
     async fn track(&self, id: &str) -> Result<Track> {
         self.0.track(id).await
     }
+    async fn credits(&self, id: &str) -> Result<Vec<Credit>> {
+        self.0.credits(id).await
+    }
     async fn album(&self, id: &str) -> Result<AlbumDetail> {
-        self.0.album(id).await
+        let mut album = self.0.album(id).await?;
+        music::share_text(&mut album.tracks);
+        Ok(album)
     }
     async fn song_album(&self, id: &str) -> Result<Option<Album>> {
         self.0.song_album(id).await
@@ -112,14 +126,18 @@ impl CatalogBackend for ApiBackend {
         self.0.album_catalogue(album_id, artist_id).await
     }
     async fn playlist(&self, id: &str) -> Result<PlaylistDetail> {
-        self.0.playlist(id).await
+        let mut playlist = self.0.playlist(id).await?;
+        music::share_text(&mut playlist.tracks);
+        Ok(playlist)
     }
     async fn playlist_with_preview(
         &self,
         id: &str,
         preview: mpsc::Sender<PlaylistPreview>,
     ) -> Result<PlaylistDetail> {
-        self.0.playlist_with_preview(id, preview).await
+        let mut playlist = self.0.playlist_with_preview(id, preview).await?;
+        music::share_text(&mut playlist.tracks);
+        Ok(playlist)
     }
     async fn playlist_continuation(
         &self,
@@ -181,6 +199,8 @@ impl<T: Send + Sync + 'static> CatalogCache<T> {
 
 pub(crate) struct SongPage {
     pub(crate) track: Track,
+    /// Everyone the provider credits on the track, as [`MusicApi::credits`] answered.
+    pub(crate) credits: Vec<Credit>,
     pub(crate) album: Option<Arc<AlbumDetail>>,
     pub(crate) artist: Option<Arc<ArtistProfile>>,
     pub(crate) portraits: HashMap<String, String>,
@@ -361,14 +381,14 @@ impl CatalogSource {
     /// read asks the provider for all three.
     pub(crate) async fn invalidate_song(&self, id: &str) {
         if let Some(page) = self.songs.peek(id) {
-            if let Some(album) = page.track.album_id.as_deref() {
+            if let Some(album) = page.track.album_id.as_ref().map(ItemId::as_str) {
                 self.albums.invalidate(album).await;
             }
             if let Some(artist) = page
                 .track
                 .artist_refs
                 .first()
-                .and_then(|first| first.id.as_deref())
+                .and_then(|first| first.id.as_ref().map(ItemId::as_str))
             {
                 self.artist_profiles.invalidate(artist).await;
             }
@@ -379,38 +399,49 @@ impl CatalogSource {
     pub(crate) async fn song(&self, id: &str) -> Result<Arc<SongPage>> {
         self.songs
             .load(id, async {
-                let mut track = self.backend.track(id).await?;
+                // The credits are extra, so a provider that never answers for them only costs
+                // the page its credits, and the page then credits the track's artists alone.
+                let credits = async {
+                    tokio::time::timeout(CREDITS_DEADLINE, self.backend.credits(id))
+                        .await
+                        .unwrap_or_else(|_| Err(anyhow!("timed out")))
+                        .unwrap_or_else(|error| {
+                            log::warn!("catalog: cannot load the credits of {id}: {error:#}");
+                            Vec::new()
+                        })
+                };
+                let (mut track, credits) =
+                    tokio::try_join!(self.backend.track(id), async { Ok(credits.await) })?;
                 let album_id = track.album_id.clone();
                 let artist_id = track
                     .artist_refs
                     .first()
                     .and_then(|artist| artist.id.clone());
-                let mut credit_ids = track
-                    .credits
+                // The track's artists first, then the performers, so a sheet of dozens of
+                // engineers never asks the provider for dozens of portraits.
+                let mut seen = HashSet::new();
+                let mut credited = credits.iter().collect::<Vec<_>>();
+                credited.sort_by_key(|credit| credit.section());
+                let credit_ids = track
+                    .artist_refs
                     .iter()
-                    .filter_map(|credit| credit.id.clone())
-                    .chain(
-                        track
-                            .artist_refs
-                            .iter()
-                            .filter_map(|artist| artist.id.clone()),
-                    )
-                    .collect::<HashSet<_>>()
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                if let Some(artist_id) = artist_id.as_deref() {
-                    credit_ids.retain(|id| id != artist_id);
-                }
+                    .filter_map(|artist| artist.id.clone())
+                    .chain(credited.into_iter().filter_map(|credit| credit.id.clone()))
+                    .filter(|id| artist_id.as_ref() != Some(id))
+                    .filter(|id| seen.insert(id.clone()))
+                    .take(PORTRAITS)
+                    .map(|id| ItemId::to_string(&id))
+                    .collect::<Vec<String>>();
                 let primary_artist = artist_id.clone();
                 let album = async {
                     match album_id {
-                        Some(album_id) => self.song_album(&album_id).await.ok(),
+                        Some(album_id) => self.song_album(album_id.as_str()).await.ok(),
                         None => None,
                     }
                 };
                 let artist = async {
                     match artist_id {
-                        Some(artist_id) => self.artist_profile(&artist_id).await.ok(),
+                        Some(artist_id) => self.artist_profile(artist_id.as_str()).await.ok(),
                         None => None,
                     }
                 };
@@ -431,7 +462,7 @@ impl CatalogSource {
                         .as_ref()
                         .and_then(|artist| artist.cover_large.clone()),
                 ) {
-                    portraits.insert(id, cover);
+                    portraits.insert(id.to_string(), cover);
                 }
                 let album_track = album.as_ref().and_then(|album| {
                     album
@@ -440,30 +471,33 @@ impl CatalogSource {
                         .find(|album_track| album_track.id == track.id)
                 });
                 let playcount = album_track
-                    .and_then(|track| track.playcount)
-                    .or(track.playcount);
+                    .and_then(|track| track.meta.playcount)
+                    .or(track.meta.playcount);
                 if let Some(album_track) = album_track {
                     if track.genres.is_empty() {
                         track.genres.clone_from(&album_track.genres);
                     }
-                    if track.tags.is_empty() {
-                        track.tags.clone_from(&album_track.tags);
-                    }
-                    if track.moods.is_empty() {
-                        track.moods.clone_from(&album_track.moods);
-                    }
+                    track.meta.edit(|meta| {
+                        if meta.tags.is_empty() {
+                            meta.tags.clone_from(&album_track.meta.tags);
+                        }
+                        if meta.moods.is_empty() {
+                            meta.moods.clone_from(&album_track.meta.moods);
+                        }
+                        meta.bpm = meta.bpm.or(album_track.meta.bpm);
+                    });
                     if track.album_artist.is_empty() {
                         track.album_artist.clone_from(&album_track.album_artist);
                     }
-                    track.bpm = track.bpm.or(album_track.bpm);
                 }
                 if track.album_artist.is_empty()
                     && let Some(album) = &album
                 {
-                    track.album_artist.clone_from(&album.album.artists);
+                    track.album_artist = album.album.artists.as_str().into();
                 }
                 Ok(SongPage {
                     track,
+                    credits,
                     album,
                     artist,
                     portraits,
@@ -496,7 +530,7 @@ mod tests {
     use anyhow::anyhow;
     use async_trait::async_trait;
     use music::{
-        Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, GenreDetail, Playlist,
+        Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, GenreDetail, ItemId, Playlist,
         PlaylistDetail, Track, TrackId,
     };
 
@@ -547,14 +581,14 @@ mod tests {
                 id: Some(TrackId::from(id)),
                 name: format!("{}:{id}", self.label),
                 playable: true,
-                artists: "Artist".to_owned(),
-                artist_refs: vec![ArtistRef {
+                artists: "Artist".into(),
+                artist_refs: Arc::from([ArtistRef {
                     name: "Artist".to_owned(),
-                    id: Some("artist".to_owned()),
+                    id: Some(ItemId::provider("artist")),
                     channel: false,
-                }],
-                album: "Album".to_owned(),
-                album_id: Some("album".to_owned()),
+                }]),
+                album: "Album".into(),
+                album_id: Some(ItemId::provider("album")),
                 track_number: 1,
                 disc_number: 1,
                 ..Default::default()
@@ -564,7 +598,7 @@ mod tests {
         fn album_value(&self, id: &str) -> AlbumDetail {
             AlbumDetail {
                 album: Album {
-                    id: id.to_owned(),
+                    id: ItemId::provider(id),
                     name: format!("{}:{id}", self.label),
                     ..Default::default()
                 },
@@ -576,7 +610,7 @@ mod tests {
         fn playlist_value(&self, id: &str) -> PlaylistDetail {
             PlaylistDetail {
                 playlist: Playlist {
-                    id: id.to_owned(),
+                    id: ItemId::provider(id),
                     name: format!("{}:{id}", self.label),
                     ..Default::default()
                 },

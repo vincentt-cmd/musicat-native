@@ -7,6 +7,7 @@ use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 use gpui::{AnyElement, App, Entity, SharedString, TextAlign};
 use i18n::t;
 use music::Album;
+use music::ItemId;
 use state::{
     Collection, Library, LibraryPart, LibraryState, Network, Origin, Playback, Shelf, Sonora,
 };
@@ -483,12 +484,9 @@ impl TableSource for AlbumSource {
                 theme.foreground,
                 self.marks_local(cx) && Shelf::of(&album.id).local(),
             ),
-            AlbumField::Artists => cells::artists(
-                &cell,
-                album.artist_refs.clone(),
-                album.artists.clone(),
-                muted,
-            ),
+            AlbumField::Artists => {
+                cells::artists(&cell, &album.artist_refs, album.artists.clone(), muted)
+            }
             AlbumField::Year => cells::dim(&cell, year(album), muted),
             AlbumField::TrackCount => cells::dim(&cell, format!("{}", album.track_count), muted),
             AlbumField::AddedAt => cells::dim(&cell, cells::stamp(album.added_at), muted),
@@ -583,7 +581,7 @@ fn year(album: &Album) -> String {
 }
 
 /// Whether an album was downloaded whole, or is on its way.
-fn downloaded(id: &str, cx: &App) -> bool {
+fn downloaded(id: &ItemId, cx: &App) -> bool {
     Sonora::global(cx)
         .downloads
         .read(cx)

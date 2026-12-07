@@ -65,6 +65,8 @@ impl Springs {
     pub const RESIZE: SpringConfig = spring(0.18, 0.);
     /// A swapped icon growing into place.
     pub const SWAP_IN: SpringConfig = spring(0.3, 0.);
+    /// Items in a row or a column stepping aside for one being dragged among them.
+    pub const REORDER: SpringConfig = spring(0.26, 0.);
     /// A belt of icons moving on by one icon.
     pub const BELT: SpringConfig = spring(0.4, 0.);
     /// The icon it replaced shrinking away, a little quicker.
@@ -74,7 +76,7 @@ impl Springs {
     pub const FLIGHT: SpringConfig = spring(0.42, 0.);
     /// A field opening out of the button beside it or folding back into it, springing a little
     /// past its place both ways.
-    pub const UNFOLD: SpringConfig = spring(0.5, 0.2);
+    pub const UNFOLD: SpringConfig = spring(0.33, 0.2);
 
     /// Moves artwork between the player bar and fullscreen without a bounce.
     pub const ARTWORK_FLIGHT: SpringConfig = spring(0.32, 0.);

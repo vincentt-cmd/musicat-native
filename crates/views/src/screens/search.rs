@@ -770,11 +770,11 @@ impl SearchView {
             }
             Hit::Artist(artist) => {
                 if let Some(id) = artist.id {
-                    navigate(Destination::Artist(id.into()), cx);
+                    navigate(Destination::Artist(id.text().into()), cx);
                 }
             }
-            Hit::Album(album) => navigate(Destination::Album(album.id.into()), cx),
-            Hit::Playlist(list) => navigate(Destination::Playlist(list.id.into()), cx),
+            Hit::Album(album) => navigate(Destination::Album(album.id.text().into()), cx),
+            Hit::Playlist(list) => navigate(Destination::Playlist(list.id.text().into()), cx),
             Hit::Station(station) => {
                 let track = station.track();
                 match track.id == self.playback_status.0 {
@@ -984,11 +984,11 @@ impl SearchView {
         let theme = *cx.theme();
         let hit = self.search.read(cx).best()?;
         let (kind, title, artists) = match hit {
-            Hit::Song(track) => (Kind::Song, track.name.clone(), track.artist_refs.clone()),
-            Hit::Artist(artist) => (Kind::Artist, artist.name.clone(), Vec::new()),
-            Hit::Album(album) => (Kind::Album, album.name.clone(), album.artist_refs.clone()),
-            Hit::Playlist(list) => (Kind::Playlist, list.name.clone(), Vec::new()),
-            Hit::Station(station) => (Kind::Station, station.name.clone(), Vec::new()),
+            Hit::Song(track) => (Kind::Song, track.name.clone(), &*track.artist_refs),
+            Hit::Artist(artist) => (Kind::Artist, artist.name.clone(), &[][..]),
+            Hit::Album(album) => (Kind::Album, album.name.clone(), &album.artist_refs[..]),
+            Hit::Playlist(list) => (Kind::Playlist, list.name.clone(), &[][..]),
+            Hit::Station(station) => (Kind::Station, station.name.clone(), &[][..]),
         };
 
         let me = cx.entity().downgrade();
@@ -1413,11 +1413,11 @@ fn pressed(
             }
             Hit::Artist(artist) => {
                 if let Some(id) = &artist.id {
-                    navigate(Destination::Artist(id.clone().into()), cx);
+                    navigate(Destination::Artist(id.text().into()), cx);
                 }
             }
-            Hit::Album(album) => navigate(Destination::Album(album.id.clone().into()), cx),
-            Hit::Playlist(list) => navigate(Destination::Playlist(list.id.clone().into()), cx),
+            Hit::Album(album) => navigate(Destination::Album(album.id.text().into()), cx),
+            Hit::Playlist(list) => navigate(Destination::Playlist(list.id.text().into()), cx),
             Hit::Station(station) => {
                 tune_all(&station.track(), cx);
                 this.leave_field(window, cx);
@@ -1493,7 +1493,7 @@ fn artist_of(hit: &ArtistHit, cx: &App) -> SavedArtist {
 
 fn cover(hit: &Hit) -> Option<String> {
     match hit {
-        Hit::Song(track) => track.cover.clone(),
+        Hit::Song(track) => track.cover.as_deref().map(str::to_owned),
         Hit::Artist(artist) => artist.cover.clone(),
         Hit::Album(album) => album.cover.clone(),
         Hit::Playlist(list) => list.cover.clone(),
@@ -1531,7 +1531,7 @@ pub(crate) fn hit_card(hit: &Hit, place: usize, compact: bool, current: bool, cx
     let meta = subtitle(hit, place, compact, theme);
     let card = match hit {
         Hit::Song(track) => Card::new(("song", place), track.name.clone())
-            .cover(track.cover.clone())
+            .cover(track.cover.as_deref().map(str::to_owned))
             .fallback("icons/music.svg")
             .when(current, |card| card.tint(theme.primary))
             .when(track.explicit, |card| card.explicit())
@@ -1546,7 +1546,7 @@ pub(crate) fn hit_card(hit: &Hit, place: usize, compact: bool, current: bool, cx
             ),
         Hit::Artist(artist) => Card::new(("artist", place), artist.name.clone())
             .cover(artist.cover.clone())
-            .fallback("icons/user.svg")
+            .fallback(ui::PinKind::Artist.icon())
             .circle()
             .underline(),
         Hit::Album(album) => Card::new(("album", place), album.name.clone())
@@ -1575,8 +1575,7 @@ pub(crate) fn hit_card(hit: &Hit, place: usize, compact: bool, current: bool, cx
 /// Whether `hit` carries the local file badge. A local hit does unless the session plays local
 /// files alone, when every hit is local and the badge would tell nothing apart.
 fn marks_local(hit: &Hit, cx: &App) -> bool {
-    !Sonora::global(cx).session.read(cx).local_only()
-        && hit.id().is_some_and(|id| music::is_local_id(&id))
+    !Sonora::global(cx).session.read(cx).local_only() && hit.is_local()
 }
 
 /// The line under a hit's name, where every artist, owner and album links to its page.
@@ -1598,23 +1597,23 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
         Hit::Song(track) => (
             Kind::Song,
             format!("song-artist-{place}"),
-            track.artist_refs.clone(),
-            track.artists.clone(),
+            &*track.artist_refs,
+            SharedString::from(track.artists.clone()),
         ),
         Hit::Album(album) => (
             Kind::Album,
             format!("album-artist-{place}"),
-            album.artist_refs.clone(),
-            album.artists.clone(),
+            &album.artist_refs[..],
+            album.artists.clone().into(),
         ),
         Hit::Playlist(list) if !list.owner.is_empty() => (
             Kind::Playlist,
             format!("playlist-owner-{place}"),
-            Vec::new(),
-            list.owner.clone(),
+            &[][..],
+            list.owner.clone().into(),
         ),
         Hit::Artist(_) | Hit::Playlist(_) | Hit::Station(_) => {
-            return meta(hit, compact).into_any_element();
+            return ui::ClippedText::new("meta", meta(hit, compact)).into_any_element();
         }
     };
 
@@ -1629,7 +1628,7 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
                 format!("song-album-{place}"),
                 [InlineLink::new(
                     track.album.clone(),
-                    track.album_id.clone().map(Into::into),
+                    track.album_id.clone().map(|id| id.text().into()),
                 )],
                 track.album.clone(),
                 muted,

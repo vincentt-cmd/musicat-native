@@ -39,6 +39,7 @@ use ui::{
 
 use self::equalizer::Profile;
 use crate::equalizer::DeviceRule;
+use crate::panels::{Item, Panels, StoredPanels};
 use crate::pins::PinSort;
 use crate::queue::{Resume, gap_target};
 use crate::updates::{Channel, updates_itself};
@@ -75,6 +76,61 @@ impl ConnectName {
             Self::Computer => "settings-spotify-connect-name-computer",
             Self::Custom => "settings-spotify-connect-name-custom",
         }
+    }
+}
+
+/// The small picture on the Discord status's cover. `Provider` is the service the track came
+/// from, `Artist` the track's first artist's picture and `Sonora` the app's icon. Settings saved
+/// before the choice existed read `true` as `Provider` and `false` as `Off`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscordBadge {
+    #[default]
+    Off,
+    Provider,
+    Artist,
+    Sonora,
+}
+
+impl DiscordBadge {
+    pub const ALL: [Self; 4] = [Self::Provider, Self::Artist, Self::Sonora, Self::Off];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Provider => "provider",
+            Self::Artist => "artist",
+            Self::Sonora => "sonora",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Off => "settings-discord-badge-off",
+            Self::Provider => "settings-discord-badge-provider",
+            Self::Artist => "settings-discord-badge-artist",
+            Self::Sonora => "common-sonora",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|badge| badge.id() == id)
+    }
+}
+
+impl<'de> Deserialize<'de> for DiscordBadge {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Toggle(bool),
+            Choice(String),
+        }
+        Ok(match Saved::deserialize(deserializer)? {
+            Saved::Toggle(true) => Self::Provider,
+            Saved::Toggle(false) => Self::Off,
+            Saved::Choice(id) => Self::from_id(&id).unwrap_or_default(),
+        })
     }
 }
 
@@ -398,6 +454,8 @@ struct Values {
     normalisation: bool,
     gapless: bool,
     sponsorblock: bool,
+    /// Whether songs the streaming service marks as made by AI are taken out of the queue.
+    skip_ai_music: bool,
     /// Whether played tracks are kept, sealed, so playing one again downloads nothing.
     keep_tracks: bool,
     /// How many gigabytes the cache of played tracks may take. Downloads do not count.
@@ -444,8 +502,10 @@ struct Values {
     discord_presence: bool,
     discord_name: DiscordName,
     discord_show_paused: bool,
-    discord_badge: bool,
+    discord_badge: DiscordBadge,
     discord_without_details: bool,
+    /// Whether the Discord status names the album on the line under the artist.
+    discord_show_album: bool,
     discord_hide_on_connect: bool,
     discord_sonora_button: bool,
     discord_provider_button: bool,
@@ -521,6 +581,9 @@ struct Values {
     update_channel: String,
     close_to_tray: bool,
     tray_icon: bool,
+    /// Whether Sonora starts by itself when the user logs in. `Autostart` keeps the system's
+    /// entry in step with it.
+    launch_at_login: bool,
     stay_awake: bool,
     /// Whether a file handed in by the OS goes straight to the now playing view.
     now_playing_on_file_open: bool,
@@ -538,6 +601,11 @@ struct Values {
     /// The optional sidebar rows the user added, which stay out of the sidebar otherwise.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     added_nav: Vec<String>,
+    /// What every slot of the title bar, the sidebar and the player bar holds, once the
+    /// listener arranged them. Until then the slots follow the defaults with the sidebar rows and
+    /// the Sessions button an older Sonora hid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    panels: Option<StoredPanels>,
     /// Missing system requirements the user asked never to hear about again.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     silenced_requirements: Vec<String>,
@@ -548,6 +616,12 @@ struct Values {
     /// scrobble to Last.fm on their own, and with both on every listen is counted twice.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     unscrobbled: BTreeSet<String>,
+    /// The percent of a track that has to play before the play is scrobbled, from 50 to 100.
+    /// Settings shows no control for it, so it is edited by hand.
+    scrobble_percent: u8,
+    /// Whether four minutes of listening scrobble a play however long the track is. Edited by
+    /// hand like `scrobble_percent`.
+    scrobble_four_minutes: bool,
     /// The keys the user chose for shortcuts under Settings, Keybinds, by shortcut id. A shortcut
     /// missing here keeps its defaults, and an empty list leaves it without a key.
     #[serde(
@@ -796,6 +870,7 @@ impl Default for Values {
             normalisation: false,
             gapless: true,
             sponsorblock: false,
+            skip_ai_music: false,
             keep_tracks: true,
             offline_mode: false,
             cache_gb: crate::vault::CACHE_GB,
@@ -816,8 +891,9 @@ impl Default for Values {
             discord_presence: false,
             discord_name: DiscordName::Sonora,
             discord_show_paused: false,
-            discord_badge: false,
+            discord_badge: DiscordBadge::Off,
             discord_without_details: false,
+            discord_show_album: true,
             discord_hide_on_connect: false,
             discord_sonora_button: true,
             discord_provider_button: true,
@@ -859,6 +935,7 @@ impl Default for Values {
             update_channel: String::new(),
             close_to_tray: true,
             tray_icon: true,
+            launch_at_login: false,
             stay_awake: true,
             now_playing_on_file_open: true,
             taskbar_progress: true,
@@ -868,9 +945,12 @@ impl Default for Values {
             local_folders: Vec::new(),
             hidden_nav: Vec::new(),
             added_nav: Vec::new(),
+            panels: None,
             silenced_requirements: Vec::new(),
             scrobbling_off: BTreeSet::new(),
             unscrobbled: BTreeSet::new(),
+            scrobble_percent: scrobble::Threshold::default().percent,
+            scrobble_four_minutes: scrobble::Threshold::default().full_play,
             keybinds: BTreeMap::new(),
             appearance: Appearance::default(),
         }
@@ -1286,6 +1366,10 @@ impl AppSettings {
         self.values.sponsorblock
     }
 
+    pub fn skip_ai_music(&self) -> bool {
+        self.values.skip_ai_music
+    }
+
     pub fn keep_tracks(&self) -> bool {
         self.values.keep_tracks
     }
@@ -1316,9 +1400,21 @@ impl AppSettings {
         &self.values.spotify_connect_custom_name
     }
 
-    /// Whether the player bar shows the Sessions button.
+    /// Whether the player bar holds the Sessions button.
     pub fn sessions_button(&self) -> bool {
-        self.values.sessions_button
+        self.panels().holds(Item::Sessions)
+    }
+
+    /// What every slot of the bars holds.
+    pub fn panels(&self) -> Panels {
+        match &self.values.panels {
+            Some(stored) => Panels::read(stored),
+            None => Panels::seeded(
+                &self.values.hidden_nav,
+                &self.values.added_nav,
+                self.values.sessions_button,
+            ),
+        }
     }
 
     /// Whether Sonora Sessions go through the official server.
@@ -1346,8 +1442,8 @@ impl AppSettings {
         self.values.discord_show_paused
     }
 
-    /// Whether the Discord status carries the badge of the provider the track came from.
-    pub fn discord_badge(&self) -> bool {
+    /// Which small picture the Discord status carries on its cover.
+    pub fn discord_badge(&self) -> DiscordBadge {
         self.values.discord_badge
     }
 
@@ -1360,6 +1456,11 @@ impl AppSettings {
     /// Whether the Discord status leaves the track out and only says that music is playing.
     pub fn discord_without_details(&self) -> bool {
         self.values.discord_without_details
+    }
+
+    /// Whether the Discord status names the album on the line under the artist.
+    pub fn discord_show_album(&self) -> bool {
+        self.values.discord_show_album
     }
 
     /// Whether the Discord status carries a button that opens the Sonora project page.
@@ -1533,6 +1634,16 @@ impl AppSettings {
         self.values.tray_icon
     }
 
+    pub fn launch_at_login(&self) -> bool {
+        self.values.launch_at_login
+    }
+
+    /// Whether the values come from a `settings.json` Sonora can save to. It is false while the
+    /// file cannot be read or does not parse, when defaults stand in for what the user chose.
+    pub fn writable(&self) -> bool {
+        self.writable
+    }
+
     /// Whether music keeps the system awake and, in fullscreen, the display.
     pub fn stay_awake(&self) -> bool {
         self.values.stay_awake
@@ -1557,6 +1668,19 @@ impl AppSettings {
     /// Whether listens go to the scrobbling service with this slug once it is linked.
     pub fn scrobbling_on(&self, service: &str) -> bool {
         !self.values.scrobbling_off.contains(service)
+    }
+
+    /// How much of a track has to play before it is scrobbled, with the percent held within
+    /// [`scrobble::PERCENT_RANGE`] whatever a hand-edited settings file says.
+    pub fn scrobble_threshold(&self) -> scrobble::Threshold {
+        let range = scrobble::PERCENT_RANGE;
+        scrobble::Threshold {
+            percent: self
+                .values
+                .scrobble_percent
+                .clamp(*range.start(), *range.end()),
+            full_play: self.values.scrobble_four_minutes,
+        }
     }
 
     pub fn sidebar_width(&self) -> f32 {
@@ -1984,6 +2108,11 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    pub fn set_skip_ai_music(&mut self, skip: bool, cx: &mut Context<Self>) {
+        self.values.skip_ai_music = skip;
+        self.schedule_save(cx);
+    }
+
     pub fn set_keep_tracks(&mut self, keep_tracks: bool, cx: &mut Context<Self>) {
         self.values.keep_tracks = keep_tracks;
         self.schedule_save(cx);
@@ -2018,7 +2147,30 @@ impl AppSettings {
     }
 
     pub fn set_sessions_button(&mut self, shown: bool, cx: &mut Context<Self>) {
-        self.values.sessions_button = shown;
+        let mut panels = self.panels();
+        match shown {
+            true => _ = panels.show(Item::Sessions),
+            false => panels.hide(Item::Sessions),
+        }
+        self.set_panels(panels, cx);
+    }
+
+    pub fn set_panels(&mut self, panels: Panels, cx: &mut Context<Self>) {
+        let stored = Some(panels.stored());
+        if self.values.panels == stored {
+            return;
+        }
+        self.values.panels = stored;
+        self.schedule_save(cx);
+    }
+
+    /// Puts the bars back the way a first run has them, forgetting the sidebar rows, the pinned
+    /// section and the Sessions button an older Sonora hid.
+    pub fn reset_panels(&mut self, cx: &mut Context<Self>) {
+        self.values.panels = None;
+        self.values.added_nav.clear();
+        self.values.hidden_nav.clear();
+        self.values.sessions_button = true;
         self.schedule_save(cx);
     }
 
@@ -2059,8 +2211,8 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    pub fn set_discord_badge(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.values.discord_badge = enabled;
+    pub fn set_discord_badge(&mut self, badge: DiscordBadge, cx: &mut Context<Self>) {
+        self.values.discord_badge = badge;
         self.schedule_save(cx);
     }
 
@@ -2071,6 +2223,11 @@ impl AppSettings {
 
     pub fn set_discord_without_details(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.values.discord_without_details = enabled;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_discord_show_album(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.values.discord_show_album = enabled;
         self.schedule_save(cx);
     }
 
@@ -2248,6 +2405,11 @@ impl AppSettings {
 
     pub fn set_tray_icon(&mut self, tray_icon: bool, cx: &mut Context<Self>) {
         self.values.tray_icon = tray_icon;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_launch_at_login(&mut self, launch_at_login: bool, cx: &mut Context<Self>) {
+        self.values.launch_at_login = launch_at_login;
         self.schedule_save(cx);
     }
 
@@ -2601,37 +2763,6 @@ impl AppSettings {
             self.state.pinned[slot] = held;
         }
         self.schedule_state_save(cx);
-    }
-
-    pub fn nav_shown(&self, entry: &str) -> bool {
-        !self.values.hidden_nav.iter().any(|hidden| hidden == entry)
-    }
-
-    pub fn set_nav_shown(&mut self, entry: &str, shown: bool, cx: &mut Context<Self>) {
-        if self.nav_shown(entry) == shown {
-            return;
-        }
-        match shown {
-            true => self.values.hidden_nav.retain(|hidden| hidden != entry),
-            false => self.values.hidden_nav.push(entry.to_owned()),
-        }
-        self.schedule_save(cx);
-    }
-
-    /// Whether the user added the optional sidebar row `entry`. None is added on a first run.
-    pub fn nav_added(&self, entry: &str) -> bool {
-        self.values.added_nav.iter().any(|added| added == entry)
-    }
-
-    pub fn set_nav_added(&mut self, entry: &str, added: bool, cx: &mut Context<Self>) {
-        if self.nav_added(entry) == added {
-            return;
-        }
-        match added {
-            true => self.values.added_nav.push(entry.to_owned()),
-            false => self.values.added_nav.retain(|known| known != entry),
-        }
-        self.schedule_save(cx);
     }
 
     pub fn requirement_silenced(&self, slug: &str) -> bool {
@@ -3200,6 +3331,7 @@ impl AppSettings {
     /// Reloads changed sources together so a theme and its selection appear at once.
     fn reload_files(&mut self, changed: FileChanges, cx: &mut Context<Self>) -> FileChanges {
         let previous_theme = self.theme_overrides();
+        let was_writable = self.writable;
         let (themes_changed, themes_retry) = if changed.themes {
             let loaded = themes::load(&themes_path(&self.path), &self.themes);
             let different = loaded.themes != self.themes;
@@ -3219,7 +3351,8 @@ impl AppSettings {
         if settings_changed || previous_theme != self.theme_overrides() {
             cx.emit(Reloaded);
         }
-        if themes_changed || settings_changed {
+        // a file that recovers by being emptied or deleted changes no value but unblocks observers
+        if themes_changed || settings_changed || self.writable != was_writable {
             cx.notify();
         }
         FileChanges {

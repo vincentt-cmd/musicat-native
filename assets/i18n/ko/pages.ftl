@@ -45,6 +45,7 @@ login-usage-consent = Sonora 사용자 수를 추정하는 데 도움을 주세�
 login-device-code = { $url }에서 이 코드를 입력하세요.
 login-server-title = Subsonic 서버에 연결
 login-server-detail = Subsonic 또는 OpenSubsonic 서버(Navidrome, Airsonic, Gonic 등)의 주소를 입력한 다음 서버 사용자 이름과 비밀번호로 로그인하세요. 세션은 이 기기에 유지됩니다.
+login-subsonic-hint = Navidrome, Gonic 및 기타 모든 OpenSubsonic 서버용입니다.
 login-server-hint = https://music.example.com
 login-jellyfin-title = Jellyfin에 연결
 login-jellyfin-detail = Jellyfin 계정으로 로그인하세요.
@@ -74,8 +75,8 @@ login-offline-use = 오프라인으로 계속하기
 # artist page
 artist-eyebrow = 아티스트
 artist-monthly-listeners = { $count ->
-    [one] 월별 리스너 { $value }명
-   *[other] 월별 리스너 { $value }명
+    [one] 월간 리스너 { $value }명
+   *[other] 월간 리스너 { $value }명
 }
 artist-followers = { $count ->
     [one] 팔로워 { $value }명
@@ -89,6 +90,24 @@ artist-favorite-songs-count = { $count ->
    *[other] 즐겨찾기에 있는 { $count }곡
 }
 artist-releases = 발매작
+release-countdown-heading = 발매 카운트다운
+release-countdown-left = 발매까지 { $days }일 { $hours }시간 { $minutes }분 { $seconds }초 남음
+release-countdown-days = { $count ->
+        [one] 일
+       *[other] 일
+    }
+release-countdown-hours = { $count ->
+        [one] 시간
+       *[other] 시간
+    }
+release-countdown-minutes = { $count ->
+        [one] 분
+       *[other] 분
+    }
+release-countdown-seconds = { $count ->
+        [one] 초
+       *[other] 초
+    }
 artist-filter-all = 전체
 artist-filter-singles = 싱글
 artist-filter-eps = EP
@@ -98,6 +117,8 @@ album-more-by = { $artist }의 다른 발매작
 album-similar-artists = 비슷한 아티스트
 album-label = ℗ { $label }
 album-disc = 디스크 { $number }
+album-disc-work = 디스크 { $number } · { $work }
+album-other-tracks = 기타 트랙
 
 # user profile page
 user-eyebrow = 프로필

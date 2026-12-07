@@ -386,6 +386,8 @@ pub enum Destination {
     Album(SharedString),
     Song(SharedString),
     Playlist(SharedString),
+    /// A folder of playlists, by the id its provider's library gives it.
+    Folder(SharedString),
     Artist(SharedString),
     User(SharedString),
     Genre(SharedString),
@@ -396,6 +398,9 @@ pub enum Destination {
     /// The equalizer's own settings page, opened from Sound.
     Equalizer,
     Fullscreen,
+    /// The page that arranges the title bar, the sidebar and the player bar. The bars stand
+    /// ready to take and give up items for as long as it shows.
+    Customize,
 }
 
 impl From<&ui::Pin> for Destination {
@@ -405,6 +410,7 @@ impl From<&ui::Pin> for Destination {
             ui::PinKind::Album => Destination::Album(id),
             ui::PinKind::Artist => Destination::Artist(id),
             ui::PinKind::Playlist => Destination::Playlist(id),
+            ui::PinKind::Folder => Destination::Folder(id),
             ui::PinKind::Song => Destination::Song(id),
             ui::PinKind::Liked => Destination::Library(LibraryTab::Songs),
             ui::PinKind::Station => Destination::Radio,
@@ -451,6 +457,7 @@ impl Destination {
                 | Destination::Settings(_)
                 | Destination::Equalizer
                 | Destination::Fullscreen
+                | Destination::Customize
         )
     }
 }

@@ -148,12 +148,12 @@ fn main() -> ExitCode {
             Arc::new(youtube::YouTubeProvider::new()),
             spotify.clone(),
             Arc::new(apple::AppleProvider::new()),
-            Arc::new(subsonic::SubsonicProvider::new()),
+            Arc::new(tidal::TidalProvider::new()),
+            Arc::new(deezer::DeezerProvider::new()),
             Arc::new(jellyfin::JellyfinProvider::new()),
             Arc::new(musicat::MusicatProvider::new()),
             Arc::new(plex::PlexProvider::new()),
-            Arc::new(deezer::DeezerProvider::new()),
-            Arc::new(tidal::TidalProvider::new()),
+            Arc::new(subsonic::SubsonicProvider::new()),
         ];
         let local_provider: Arc<dyn music::MusicProvider> = Arc::new(local::LocalProvider::new(
             dirs::cache_dir()

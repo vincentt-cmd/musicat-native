@@ -75,8 +75,8 @@ fastrand = "2.5"
 futures = "0.3"
 gethostname = "1.1"
 fluent-bundle = "0.16"
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "7975424ce706366d51f3c93e9212fdcb243f9a61" }
-gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "7975424ce706366d51f3c93e9212fdcb243f9a61", features = [
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "42d375615d19da5fcd752c7c6f34bd754d4e582b" }
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "42d375615d19da5fcd752c7c6f34bd754d4e582b", features = [
     "font-kit",
     "wayland",
     "x11",
@@ -130,7 +130,7 @@ ksni = { version = "0.3", default-features = false, features = [
 # until those releases carry a newer proxy.
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 libc = "0.2"
-lofty = "0.25"
+lofty = "0.26"
 log = "0.4"
 md-5 = "0.11"
 mdns-sd = "0.22"
@@ -179,6 +179,7 @@ objc2-io-kit = { version = "0.3", default-features = false, features = [
 ] }
 ashpd = { version = "0.13", default-features = false, features = [
     "async-io",
+    "background",
     "inhibit",
     "settings",
 ] }

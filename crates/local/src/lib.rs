@@ -75,7 +75,7 @@ impl LocalProvider {
                 .album_move_paths
                 .get(from)
                 .is_some_and(|paths| !paths.is_empty() && paths.iter().all(&active))
-                && scanned.albums.iter().any(|album| album.id == *to)
+                && scanned.albums.iter().any(|album| album.id.as_str() == to)
         });
         let store = store::Store::new(self.database.clone());
         store.reconcile(&scanned.report, &scanned.tracks)?;
@@ -134,7 +134,7 @@ impl MusicProvider for LocalProvider {
     fn track_from_path(&self, path: &Path) -> Option<Track> {
         let mut track = wire::track_from_file(path, None, None, &self.cache_dir)?.track;
         if track.cover.is_none() {
-            track.cover = wire::art_beside(path);
+            track.cover = wire::art_beside(path).map(Into::into);
         }
         Some(track)
     }
