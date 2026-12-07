@@ -566,12 +566,16 @@ impl Row {
             .and_then(|year| ReleaseDate::from_parts(year as i32, 0, 0))
     }
 
-    /// Whether any of the names the row carries holds `needle`, which is already lowercase.
+    /// Whether every word of `needle`, which is already lowercase, is in one of the names the
+    /// row carries, as Musicat Desktop matches: `coffee beabadoobee` finds the song by its title
+    /// and its artist together.
     fn mentions(&self, needle: &str) -> bool {
-        [&self.title, &self.artist, &self.album, &self.album_artist]
+        let names: Vec<String> = [&self.title, &self.artist, &self.album, &self.album_artist]
             .into_iter()
             .flatten()
-            .any(|text| text.to_lowercase().contains(needle))
+            .map(|text| text.to_lowercase())
+            .collect();
+        every_word(needle, &names)
     }
 }
 
@@ -794,12 +798,17 @@ impl MusicApi for MusicatClient {
             .albums_of(&rows)
             .into_iter()
             .filter(|album| {
-                !needle.is_empty()
-                    && (album.name.to_lowercase().contains(&needle)
-                        || album.artists.to_lowercase().contains(&needle))
+                let names = [album.name.to_lowercase(), album.artists.to_lowercase()];
+                every_word(&needle, &names)
             })
             .collect())
     }
+}
+
+/// Whether `needle` has a word and each of its words is in one of `names`. Both are lowercase.
+fn every_word(needle: &str, names: &[String]) -> bool {
+    let mut words = needle.split_whitespace().peekable();
+    words.peek().is_some() && words.all(|word| names.iter().any(|name| name.contains(word)))
 }
 
 /// Unix seconds now.
@@ -888,4 +897,28 @@ impl std::error::Error for Refused {}
 /// A request that never got an answer, without the address it went to.
 pub(crate) fn lost(error: reqwest::Error) -> anyhow::Error {
     anyhow::Error::new(error.without_url()).context("could not reach musicat")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(title: &str, artist: &str, album: &str) -> Row {
+        Row {
+            title: Some(title.to_owned()),
+            artist: Some(artist.to_owned()),
+            album: Some(album.to_owned()),
+            ..Row::default()
+        }
+    }
+
+    #[test]
+    fn every_word_may_come_from_a_different_name() {
+        let coffee = row("Coffee (Live in London)", "beabadoobee", "Live in London");
+        assert!(coffee.mentions("coffee beabadoobee"));
+        assert!(coffee.mentions("beabadoobee london coffee"));
+        assert!(coffee.mentions("coffee (live"));
+        assert!(!coffee.mentions("coffee george"));
+        assert!(!coffee.mentions("   "));
+    }
 }
