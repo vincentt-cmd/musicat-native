@@ -37,6 +37,13 @@ pub struct Lyrics {
     revision: u64,
     following: Option<String>,
     following_query: Option<LyricsQuery>,
+    /// The followed track while its lyrics wait to be asked for. A track with a sole source is
+    /// only asked about once its lyrics are on screen, since the service behind that source may
+    /// act on being asked.
+    waiting: Option<Track>,
+    /// The track with a sole source whose lyrics the listener has had on screen, and so the one
+    /// such track that is looked up while it stays the followed one.
+    wanted: Option<String>,
     /// The answers looked at most recently, newest first.
     recent: VecDeque<(String, Found)>,
     store: Sheets,
@@ -168,6 +175,8 @@ impl Lyrics {
             revision: 0,
             following: None,
             following_query: None,
+            waiting: None,
+            wanted: None,
             recent: VecDeque::new(),
             store,
             unsaved: Vec::new(),
@@ -339,16 +348,54 @@ impl Lyrics {
         self.revision = self.revision.wrapping_add(1);
 
         let query = self.query(&track, &id, cx);
+        self.waiting = None;
+        if self.wanted.as_deref() != Some(id.as_str()) {
+            self.wanted = None;
+            if sole(&self.providers, query.track.as_ref()).is_some() {
+                self.task = None;
+                self.hits.clear();
+                self.state = LyricsState::Idle;
+                self.waiting = Some(track);
+                cx.notify();
+                return;
+            }
+        }
+        self.start(id, track, &query, cx);
+    }
+
+    /// Whether the followed track's lyrics wait for [`Self::ask`], which whatever draws the
+    /// lyrics calls as it draws them.
+    pub fn waits(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    /// Looks up the followed track's lyrics once they are on screen, for a track that waited
+    /// for that. The track stays asked for until another one is followed.
+    pub fn ask(&mut self, cx: &mut Context<Self>) {
+        let Some(track) = self.waiting.take() else {
+            return;
+        };
+        let Some(id) = self.following.clone() else {
+            return;
+        };
+        self.wanted = Some(id.clone());
+        let query = self.query(&track, &id, cx);
+        self.start(id, track, &query, cx);
+    }
+
+    /// Shows what is held for the followed track when that covers every source, and looks it
+    /// up otherwise.
+    fn start(&mut self, id: String, track: Track, query: &LyricsQuery, cx: &mut Context<Self>) {
         // A file's own lyrics are never cached, so an edit to its tags shows on the next play.
         if !self.reads_file(&id, cx)
             && let Some(found) = self.recall(&id)
-            && found.usable(&query, &self.enabled_under(query.track.as_ref()))
+            && found.usable(query, &self.enabled_under(query.track.as_ref()))
             && self
                 .asked(&id, cx)
                 .iter()
                 .all(|provider| found.covers(provider))
         {
-            self.show(&id, &found, &query, cx);
+            self.show(&id, &found, query, cx);
             return;
         }
         self.load(id, track, cx);
@@ -698,6 +745,8 @@ impl Lyrics {
         self.task = None;
         self.following = None;
         self.following_query = None;
+        self.waiting = None;
+        self.wanted = None;
         self.hits.clear();
         self.chosen = 0;
         self.picked = false;
@@ -737,6 +786,10 @@ impl Lyrics {
             return;
         };
         if self.ahead_of.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        // a track with a sole source is asked about only once its own lyrics are on screen
+        if sole(&self.providers, self.track_key(&id, cx).as_ref()).is_some() {
             return;
         }
         if self.recalls(&id) {
