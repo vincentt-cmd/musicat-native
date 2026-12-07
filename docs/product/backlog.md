@@ -14,8 +14,10 @@ Status: **Broken**, **Incomplete**, **Missing** or **Wrong for Musicat**, as in 
 - YouTube Music search stays on by default, with a clear disclosure that queries leave Musicat
   and a toggle that persists.
 - Private library metadata is never sent to an outside service without the listener's permission.
-- Sonora's Discord links go. Listener-facing Sonora branding becomes Musicat. Upstream
-  attribution and license notices stay.
+- Musicat is the sole product name across the native app and its distribution. Replace inherited
+  Sonora branding in the interface, operating-system surfaces, installers and packages, release and
+  support materials, and Discord presence. Keep upstream attribution and license notices in About,
+  credits, and legal materials.
 - Album, artist and shared-playlist hearts are hidden until they work.
 - Actionable failure toasts stay until dismissed, resolved or no longer relevant.
 - LRCLIB may become a lyrics fallback when Musicat has no suitable lyrics, subject to recording
@@ -51,7 +53,7 @@ Where every session starts and what keeps the music going.
 | 10 | Save the queue as a playlist | Missing | S | Queue header in `chrome/aside.rs:1202-1262`. Uses `create_playlist` and `add_track_to_playlist`. |
 | 11 | A Musicat account section: who is signed in, invite a friend, sign out (revoking the session), change password. Musicat's own card and sign-in on Accounts | Incomplete | M | `screens/settings/accounts.rs`, `crates/musicat/src/lib.rs:55-61,136-139`. |
 | 12 | Hide settings that never apply to a Musicat-only listener: Sessions, the Discord "Get Sonora" row, update rows, outside lyrics sources, offline and downloads, music folders, radio stations | Wrong for Musicat | M | Gate on the active provider rather than delete, so Sonora's own code stays mergeable. |
-| 13 | Rename the remaining Sonora strings, About page and links | Wrong for Musicat | M | 81 occurrences in `assets/i18n/en-US/*.ftl`, `screens/settings/about.rs`. |
+| 13 | Complete the Musicat rebrand across the native app and distribution | Wrong for Musicat | M | Audit all locales, About and help links, OS integration, Discord presence, installer and package display names, and release and support materials. Verify a packaged build presents Musicat as the product name on every surface. Audit inherited bundle IDs, protocol handlers and profile paths for migration impact before changing them. Preserve upstream credits and license notices. |
 | 14 | A Musicat theme in charcoal and lavender, used by default | Missing | M | `assets/themes`, default at `state/src/settings.rs:1177`. |
 | 15 | Search polish: version label and album on the best match | Incomplete | S | `screens/search.rs:1150-1158`. |
 | 16 | Artist links go to the track's own artist; artists who only feature appear in Artists | Broken | M | `client.rs:472-476,731`. Grouping in the client listing; it does not touch recording identity. |
