@@ -78,11 +78,20 @@ branch:
   final outcome, `media/index.ts` lines 869 and 942 on that branch) check `lease_owner` only. A
   run whose lease expired, and whose job nobody else claimed, still records its outcome.
 - **Not in the fix:** the attempts cap.
-- **Agreed follow-up, open:** both gaps stay out of `music-app` PR #3, which is limited to the lock
-  race. The other session lists them in #3's description as one follow-up: a
-  `lyrics_worker_finish(p_track, p_worker, p_next jsonb)` with the same lease check, returning
-  whether it applied, plus the attempts cap. Until that lands, cases 3, 6 and 7 are expected to
-  fail on the job-row writes and the attempts bound.
+- **Follow-up written, December 7:** this session wrote it at the other session's request, on
+  `music-app` branch `lyrics-worker-finish`, draft PR #4 (base `lyrics-lock-guard`, tip `620ee46`).
+  It is stacked on #3 and kept separate so #3 stays limited to the lock race.
+  - Both job-row writes go through `lyrics_worker_finish(p_track, p_worker, p_next jsonb)`, which
+    writes only under `lease_owner = p_worker and leased_until > now()` and returns whether it did.
+    `p_next` accepts only the fields a run decides; any other key is refused.
+  - The retry bound counts stalls, not attempts, because `attempts` counts every claim, including
+    normal requeues for misses, errors and timing upgrades, and the v2 answer and
+    `prioritize_lyrics` both read it. A new `stalls` column counts claims of a job whose lease ran
+    out, and a finished run resets it. After three runs in a row that didn't finish, the job is
+    parked in `review` with the reason, so the check constraint doesn't change.
+  - Migration `20261207150000` (one column, default 0; two functions) is not applied anywhere.
+    Nine SQL cases and unit tests are written but not run.
+  - With #4, cases 3, 6 and 7 are expected to pass. They are checked end to end after the benchmark.
 - Its own tests (not yet run, waiting for the benchmark): nine deterministic SQL cases, a
   two-transaction concurrency test and unit tests. They cover the owner override and stale fencing
   at the RPC level, so part 2 here does not repeat them. Part 2 keeps the end-to-end cases (1, 2,

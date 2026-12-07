@@ -4,6 +4,15 @@ The newest entry is first. Each entry says what was done, what was verified and 
 is open, so that work can resume from this file without the conversation that produced it.
 Append a new entry; do not rewrite an old one.
 
+## December 7, 2026: lyrics job-row fencing and retry bound written
+
+- `music-app` draft PR #4 (`lyrics-worker-finish`, stacked on #3): a run whose lease ran out can't
+  write its job row, and a job stops after three runs that didn't finish. It is written with the
+  lyrics worker session, which asked for it. Not run and not applied: the SQL and unit tests wait
+  for the benchmark. Details in [lyrics-queue-validation.md](research/lyrics-queue-validation.md#status-of-the-fix-december-7).
+- #8's commit `19c17f7e` (security findings, freeze amendment 10, the Typesense result) merged into
+  #13. Both PROGRESS entries kept.
+
 ## December 7, 2026: member removal corrected; per-account vault approved; scope closed
 
 - Listen Together: removing a member must take effect at once (membership revoked, connection
