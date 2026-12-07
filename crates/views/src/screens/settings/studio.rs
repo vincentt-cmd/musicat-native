@@ -109,6 +109,7 @@ impl SettingsView {
                     t!("uploads-halt-library-detail"),
                 ),
                 Halt::NotOwner => (t!("uploads-halt-owner"), t!("uploads-halt-owner-detail")),
+                Halt::CannotResume => (t!("uploads-halt-resume"), t!("uploads-halt-resume-detail")),
             };
             notes.push(
                 ui::Notice::new(title, message)

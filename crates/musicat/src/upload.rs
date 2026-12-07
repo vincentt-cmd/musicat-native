@@ -150,7 +150,7 @@ impl LibraryUploads for MusicatClient {
             .url
             .context("musicat answered the upload without a link")?;
         // a media function older than resuming ignores the key and hands out a new one, whose
-        // storage it did not look at
+        // storage it did not look at. The queue sees the other key and stops there
         let stored = granted
             .stored
             .filter(|_| again == Some(granted.key.as_str()));

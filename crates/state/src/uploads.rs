@@ -139,6 +139,8 @@ pub enum Halt {
     Library,
     /// The service says this account may not upload.
     NotOwner,
+    /// The service handed out a new key for one this queue kept, so it cannot resume an upload.
+    CannotResume,
 }
 
 /// What the last pick added.
@@ -1052,10 +1054,12 @@ async fn store(
             UploadGrant::Send { key, url, stored } => (key, url, stored),
         };
         if kept.as_deref() != Some(key.as_str()) {
-            // a service that cannot resume gave a new key: the old one's file, if any, is left over
+            // a service older than resuming ignores the kept key and hands out a new one. Sending
+            // there would leave what storage holds under the kept key behind, so the upload keeps
+            // its key and the queue waits for a service that can resume it
             if let Some(old) = kept {
-                this.update(cx, |this, _| this.orphan(old))
-                    .map_err(|_| Stop::Gone)?;
+                log::warn!("uploads: musicat cannot resume {old}, it answered another key");
+                return Err(Stop::Halt(Halt::CannotResume));
             }
             match part.part {
                 UploadPart::Audio => item.audio_key = Some(key.clone()),
