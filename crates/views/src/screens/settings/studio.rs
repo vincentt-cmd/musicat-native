@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Div, PathPromptOptions, Pixels, SharedString, div, px};
@@ -13,11 +16,33 @@ use super::{Group, SettingsView, Slot};
 const BAR: Pixels = px(3.);
 /// The width of the track number column, in list rows.
 const NUMBER: f32 = 0.6;
+/// How much a line saying what a file matched adds to its row, in list rows, for the height an
+/// album off screen is given before it is first built.
+const FOUND_LINES: f32 = 0.8;
+/// How tall a disc's heading stands, in list rows, for the same estimate.
+const DISC_HEADING: f32 = 0.5;
 
 /// One album of the queue: the files sharing an album artist and album, in disc order.
 struct Album<'a> {
     key: String,
     items: Vec<&'a UploadItem>,
+}
+
+/// Where an album's files sit in the queue, so its block can build it again from the queue as
+/// it stands when the block comes on screen.
+struct Placed {
+    key: String,
+    block: SharedString,
+    places: Vec<usize>,
+}
+
+/// The queue's albums as last worked out, each with the height its block holds until it is
+/// built. Kept until files join or leave the queue or rows change size, so a frame of a long
+/// queue does not group every file again.
+pub(super) struct UploadAlbums {
+    shape: u64,
+    row: Pixels,
+    albums: Rc<[(Placed, Pixels)]>,
 }
 
 impl SettingsView {
@@ -56,6 +81,7 @@ impl SettingsView {
     /// The uploads page: what is queued, grouped by album and disc, with the choices and the
     /// progress of each file, under the buttons that add files and start or pause the queue.
     pub(super) fn uploads(&self, cx: &mut Context<Self>) -> AnyElement {
+        let view = cx.entity();
         let cx: &App = cx;
         let theme = *cx.theme();
         let entity = Sonora::global(cx).uploads.clone();
@@ -269,12 +295,35 @@ impl SettingsView {
                 )
             });
 
-        let albums = albums(items);
+        // only the albums on screen are built: the others hold their height, so a queue of
+        // thousands of files lays out, scrolls and redraws as a short one does
+        let albums = self.upload_albums(uploads.shape(), items, cx);
         let count = albums.len();
         let list = albums
-            .into_iter()
+            .iter()
             .enumerate()
-            .map(|(index, album)| self.album(album, (index, count), cx))
+            .map(|(index, (placed, estimate))| {
+                let albums = albums.clone();
+                let view = view.clone();
+                ui::Lazy::new(placed.block.clone(), move |_, cx| {
+                    let placed = &albums[index].0;
+                    let items = Sonora::global(cx).uploads.read(cx).items();
+                    let album = Album {
+                        key: placed.key.clone(),
+                        items: placed
+                            .places
+                            .iter()
+                            .filter_map(|place| items.get(*place))
+                            .collect(),
+                    };
+                    if album.items.is_empty() {
+                        return div().into_any_element();
+                    }
+                    view.read(cx).album(album, (index, count), cx)
+                })
+                .estimated(*estimate)
+                .into_any_element()
+            })
             .collect::<Vec<_>>();
         let empty = items.is_empty().then(|| {
             ui::spoken("uploads-empty", t!("uploads-empty"))
@@ -303,6 +352,32 @@ impl SettingsView {
                     .children(list),
             )
             .into_any_element()
+    }
+
+    /// The queue's albums and their blocks' heights, worked out again only when files joined
+    /// or left the queue or rows changed size since the last time.
+    fn upload_albums(&self, shape: u64, items: &[UploadItem], cx: &App) -> Rc<[(Placed, Pixels)]> {
+        let row = cx.theme().metrics.list_row;
+        let mut held = self.upload_albums.borrow_mut();
+        if let Some(held) = held
+            .as_ref()
+            .filter(|held| held.shape == shape && held.row == row)
+        {
+            return held.albums.clone();
+        }
+        let albums: Rc<[(Placed, Pixels)]> = albums(items)
+            .into_iter()
+            .map(|placed| {
+                let estimate = album_estimate(&placed, items, cx);
+                (placed, estimate)
+            })
+            .collect();
+        *held = Some(UploadAlbums {
+            shape,
+            row,
+            albums: albums.clone(),
+        });
+        albums
     }
 
     /// One album: its cover, name, artist and counts, then its files by disc.
@@ -671,28 +746,54 @@ fn choose(folders: bool, cx: &mut App) {
     .detach();
 }
 
-/// The queue's files grouped by album artist and album, in the order the albums first appear.
-fn albums(items: &[UploadItem]) -> Vec<Album<'_>> {
-    let mut albums: Vec<Album<'_>> = Vec::new();
-    for item in items {
+/// The queue's files grouped by album artist and album, in the order the albums first appear,
+/// each in disc and track order.
+fn albums(items: &[UploadItem]) -> Vec<Placed> {
+    let mut albums: Vec<Placed> = Vec::new();
+    let mut found: HashMap<String, usize> = HashMap::new();
+    for (place, item) in items.iter().enumerate() {
         let key = album_key(item);
-        match albums.iter_mut().find(|album| album.key == key) {
-            Some(album) => album.items.push(item),
-            None => albums.push(Album {
-                key,
-                items: vec![item],
-            }),
+        match found.get(&key) {
+            Some(at) => albums[*at].places.push(place),
+            None => {
+                found.insert(key.clone(), albums.len());
+                albums.push(Placed {
+                    block: SharedString::from(format!("uploads-album-block-{key}")),
+                    key,
+                    places: vec![place],
+                });
+            }
         }
     }
     for album in &mut albums {
-        album.items.sort_by_key(|item| {
-            (
-                item.file.disc_no.unwrap_or(1),
-                item.file.track_no.unwrap_or(u32::MAX),
-            )
+        album.places.sort_by_key(|place| {
+            let file = &items[*place].file;
+            (file.disc_no.unwrap_or(1), file.track_no.unwrap_or(u32::MAX))
         });
     }
     albums
+}
+
+/// About how tall an album stands, for the block holding its place until it is first built:
+/// its heading, a row for each file with a line more where a match is told, and a heading for
+/// each disc when there are several.
+fn album_estimate(album: &Placed, items: &[UploadItem], cx: &App) -> Pixels {
+    let metrics = cx.theme().metrics;
+    let files = album.places.iter().filter_map(|place| items.get(*place));
+    let found = files
+        .clone()
+        .filter(|item| matches!(item.verdict, Verdict::ExactCopy(_) | Verdict::Possible(_)))
+        .count();
+    let mut discs: Vec<u32> = files.map(|item| item.file.disc_no.unwrap_or(1)).collect();
+    discs.dedup();
+    let headings = match discs.len() {
+        0 | 1 => 0,
+        several => several,
+    };
+    metrics.thumb.max(metrics.list_row)
+        + metrics.list_row * album.places.len() as f32
+        + metrics.list_row * (FOUND_LINES * found as f32)
+        + metrics.list_row * (DISC_HEADING * headings as f32)
 }
 
 /// An id for an album that stays the same across frames and keeps apart albums whose names

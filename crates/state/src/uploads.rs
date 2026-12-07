@@ -187,6 +187,9 @@ pub struct Uploads {
     run_task: Option<Task<()>>,
     load_task: Option<Task<()>>,
     tick_task: Option<Task<()>>,
+    /// Counts the times files joined or left the queue, so a view can keep what it works out
+    /// from the queue's order until that changes.
+    shape: u64,
     /// Songs that reached the library since it was last read again, and when that was.
     added: usize,
     refreshed_at: Instant,
@@ -223,6 +226,7 @@ impl Uploads {
             run_task: None,
             load_task: None,
             tick_task: None,
+            shape: 0,
             added: 0,
             refreshed_at: Instant::now(),
         };
@@ -237,6 +241,11 @@ impl Uploads {
 
     pub fn items(&self) -> &[UploadItem] {
         &self.items
+    }
+
+    /// Changes whenever files join or leave the queue or it is read again, and only then.
+    pub fn shape(&self) -> u64 {
+        self.shape
     }
 
     pub fn paused(&self) -> bool {
@@ -466,6 +475,7 @@ impl Uploads {
                     return;
                 }
                 let item = self.items.remove(index);
+                self.shape += 1;
                 self.forget(&item, cx);
                 self.pick(vec![item.path], cx);
                 cx.notify();
@@ -498,6 +508,7 @@ impl Uploads {
             return;
         };
         let item = self.items.remove(index);
+        self.shape += 1;
         self.forget(&item, cx);
         cx.notify();
     }
@@ -508,6 +519,7 @@ impl Uploads {
             .into_iter()
             .partition(|item| matches!(item.step, Step::Done { .. } | Step::Skipped { .. }));
         self.items = kept;
+        self.shape += 1;
         for item in &finished {
             self.forget(item, cx);
         }
@@ -558,6 +570,7 @@ impl Uploads {
                         item
                     })
                     .collect();
+                this.shape += 1;
                 this.restored = this.items.iter().any(|item| item.step == Step::Waiting);
                 this.paused = this.restored;
                 if this.restored {
@@ -577,6 +590,7 @@ impl Uploads {
         }
         self.destination = None;
         self.items.clear();
+        self.shape += 1;
         self.running = None;
         self.run_task = None;
         self.pick_task = None;
@@ -674,6 +688,7 @@ impl Uploads {
         let count = added.len();
         let start = self.items.len();
         self.items.extend(added);
+        self.shape += 1;
         let fresh: Vec<UploadItem> = self.items[start..].to_vec();
         if let Some(destination) = self.destination.clone() {
             let database = self.database.clone();

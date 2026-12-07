@@ -376,6 +376,8 @@ pub struct SettingsView {
     contributors: Entity<Contributors>,
     /// Turns the icon of the button that checks for updates while the check runs.
     update_spin: RefCell<Spin>,
+    /// The upload queue's albums as last worked out, for its page.
+    upload_albums: RefCell<Option<studio::UploadAlbums>>,
 }
 
 impl SettingsView {
@@ -525,6 +527,7 @@ impl SettingsView {
             updates,
             contributors,
             update_spin: RefCell::default(),
+            upload_albums: RefCell::default(),
             storage: None,
             playback,
             drm,
