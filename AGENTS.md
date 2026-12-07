@@ -145,6 +145,12 @@ sonora → views → state → logic → lyrics → music → sound
   `if …has::<dyn X>()`. A new capability adds a trait and the registrations of the providers that
   have it, and touches neither `ProviderSession`, `MusicApi` nor any other provider. A provider
   that cannot do something leaves the feature out rather than stubbing it with `bail!`.
+- **Capabilities needed before sign-in are typed `MusicProvider` methods.** `Features` exists
+  only once a session does, so whatever is asked before one, such as making an account from an
+  invite or playing files without a library, is a `MusicProvider` method returning
+  `Option<Arc<dyn X>>` with a default of `None`, where `X` is a trait in `music`
+  (`playback_factory`, `invites`). A provider that has it overrides the method. Anything asked of
+  a signed-in session still belongs in `Features`.
 - **One reason to change.** A provider crate changes when its service does, `state` when app
   behaviour does, `views` when drawing does, and `logic` holds the rules both apps share. A type
   answers questions about itself (`Origin::shelf`, `Subject::is_song`, `MusicProvider::kind`)
