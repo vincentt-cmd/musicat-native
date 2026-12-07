@@ -439,3 +439,20 @@ whose lease has expired must not publish a result.
 
 **Backlog.** The parked Listen Together entry now names the Musicat-controlled Sonora Sessions
 direction (PR #14).
+
+### 8.12 Owner decisions, December 7 (fourth round)
+
+- **Listen Together, corrected:** removing a member immediately revokes their room membership,
+  closes their room connection and rejects further commands, including a rejoin with the code.
+  Token expiry and periodic account checks are only a backstop for account-level loss of access.
+  Today's server falls short of this (it keeps the socket open and allows an immediate rejoin);
+  see [the review, section 13](listen-together/sonora-sessions-review.md#13-owner-decisions-december-7-and-what-they-require).
+- **Per-account vault approved**, one vault and one keychain entry per Musicat account, subject to
+  runtime validation ([musicat-audio-cache.md, section 8](musicat-audio-cache.md#8-investigation-independent-per-account-keys)).
+- **Lyrics queue:** the guarded job finish and the attempts cap are coordinated with the lyrics
+  worker session.
+- **No further research scope.** After the benchmark, only the planned experiments run: lyrics
+  queue fault tests, PowerSync Windows compatibility, the local Sonora Sessions prototype, and
+  wired and Bluetooth latency measurements.
+- **Before the session server is distributed or hosted:** each dependency's LICENSE file checked
+  and a security-advisory check (`cargo deny check`) passed. The local prototype is neither.

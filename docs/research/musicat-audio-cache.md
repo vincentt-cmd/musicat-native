@@ -128,3 +128,9 @@ Recommendation for the prototype: **B**, since it gives independent keys without
 Sonora's vault code, and it makes sign-out removal a key deletion plus a folder removal. Open: how
 the settings pages account for a second vault, and whether `PlaybackConfig` lets a provider supply
 its own.
+
+**Approved by the owner, December 7, subject to runtime validation:** option B, one vault per
+Musicat account with its own keychain entry. Validation must show, in a test profile and never
+with production credentials: two accounts on one machine cannot find or open each other's entries;
+sign-out with confirmation removes the account's folder and keychain entry; a refused
+authorization removes the entry; the storage settings report and limit both vaults.

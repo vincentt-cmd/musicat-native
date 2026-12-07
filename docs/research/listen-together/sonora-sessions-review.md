@@ -103,9 +103,9 @@ Feasible without touching the protocol's shape:
 3. The member's id becomes the account's user id, and the display name comes from the token or
    profile, not from the client.
 4. The token expires (about an hour by default). The client sends its refreshed token before
-   then. The server disconnects a member whose token lapses. That bounds revocation: removing an
-   account ends its session access within one token lifetime, or at once if the server also
-   checks a revocation list, which is an open choice.
+   then. The server disconnects a member whose token lapses. Token expiry and account re-checks
+   are a backstop for an account that loses access to Musicat. They are **not** how a member is
+   removed from a room: removal takes effect at once (section 13, corrected).
 5. Who may join: an authenticated Musicat account holding the code, which is an invitation, not
    authentication (owner decision, section 13). A removed account stays barred for the session's
    life.
@@ -261,6 +261,6 @@ Required before any release, each with the change that answers it:
 | Revisioned state | A room revision number that the server increments on every accepted change and sends with every state. Clients apply only newer revisions. A request carries the revision it was based on |
 | Concurrent queue edits | Queue changes as operations (`queue_add`, and host or shared-control `queue_move`/`queue_remove`) applied in order by the server, instead of whole-snapshot last-writer-wins |
 | Missed messages | A client that sees a revision gap asks for a snapshot, and the server sends the full state periodically while a room is active |
-| Membership revocation | Token expiry ends access within one token lifetime. A removed account is refused on rejoin. The server re-checks the account on each token refresh |
+| Membership revocation | **Corrected by the owner, December 7:** removing a member immediately (1) revokes their membership in the server's room state, (2) closes their room connection after sending `kicked`, and (3) rejects any further command from that connection or that account for the room, including a rejoin with the code, for the room's life. Today's server does only part of this: `kick` removes the seat and sends `kicked` but leaves the socket open, ignores later `state` requests silently, and lets the member rejoin at once with the code (read from code, `hub.rs` `kick`, `share`; `socket.rs`). Token expiry and account re-checks on refresh remain, as a separate backstop for an account that loses access to Musicat, never as the removal mechanism |
 
 Messages in this table are proposals for the prototype, not a frozen protocol.

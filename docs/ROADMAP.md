@@ -81,14 +81,17 @@ decided. **Experiment** = bounded test that produces evidence and changes nothin
 | Search | Musicat first, outside sources in sections (0005 update) | Engine per placement (0004); fan-out mechanism (0005) | The frozen benchmark, unchanged; then the federated benchmark | Gates A and D |
 | Audio delivery and engine | R2 and signed URLs (0002); owner decision: keep Sonora's Symphonia and CPAL engine (gapless, ranged seek). Position = samples drawn by the output, no latency correction. | An output-latency correction if measurement shows one is needed; a Musicat shelf in the kept-track vault, scoped per account | Measure the incumbent against the report's provisional targets, including position against the speaker by loopback. libmpv only if it misses one. | A machine not running the benchmark. The Musicat cache waits for the downloads decision. |
 | Recommendations | Owner decision: basic client-side radio, no permanent architecture | A play event contract before any learned model | Implement Sonora's `Radio` for Musicat (backlog item 9) | A server-side play event for anything beyond radio |
-| Listen Together | Desktop's rooms on private Supabase Realtime, kept during the transition. Owner: no Desktop and native shared rooms; host-controlled playback by default, optional shared controls, members may add to the queue, host-only moderation; authenticated Musicat accounts only | Leading candidate: Sonora's session client with an adapted `sonorahq/sonora-sessions` (AGPL-3.0, licence review done) | After the benchmark: a local prototype only, never publicly hosted. Release requirements in the review's section 13 | The review; a measured device latency. Hosting a server needs the owner's approval. |
+| Listen Together | Desktop's rooms on private Supabase Realtime, kept during the transition. Owner: no Desktop and native shared rooms; host-controlled playback by default, optional shared controls, members may add to the queue, host-only moderation; authenticated Musicat accounts only | Leading candidate: Sonora's session client with an adapted `sonorahq/sonora-sessions` (AGPL-3.0, licence review done) | After the benchmark: a local prototype only, never publicly hosted. Release requirements in the review's section 13, including immediate removal of a member. Licence files and a security-advisory check before any distribution or hosting | The review; a measured device latency. Hosting a server needs the owner's approval. |
 | Production hardening | The `backup` function as today | Restore drills covering database and objects; observability; budgets | None scheduled | Friends release decision |
 
 Owner decisions of December 7 behind this table: Sonora's implementation takes precedence over
 the research's assumptions; YouTube Music search stays on by default with a disclosure and a
 persistent switch; Desktop's silent YouTube stand-in is replaced by a choice the listener makes.
 Details and findings are in [section 8 of the reconciliation](research/architecture-reconciliation.md#8-owner-decisions-and-follow-up-findings-december-7).
-Research is not repeated without a specific unresolved question.
+Research is not repeated without a specific unresolved question, and its scope is not expanded
+further (owner, December 7). After the benchmark only the four planned experiments run: lyrics
+queue fault tests, PowerSync Windows compatibility, the local Sonora Sessions prototype, and
+wired and Bluetooth latency measurements.
 
 ### Investigations approved December 7
 
@@ -97,7 +100,7 @@ branches.
 
 | Investigation | Question | Status |
 |---|---|---|
-| Kept tracks per account | Are Musicat's cached and downloaded tracks isolated by account? | Answered from code: Musicat keeps nothing today, and encryption does not isolate accounts. Owner rules recorded (30-day download authorization, sign-out removal with confirmation, configurable limits). Per-account keys: one vault per account recommended ([musicat-audio-cache](research/musicat-audio-cache.md)). |
+| Kept tracks per account | Are Musicat's cached and downloaded tracks isolated by account? | Answered from code: Musicat keeps nothing today, and encryption does not isolate accounts. Owner rules recorded (30-day download authorization, sign-out removal with confirmation, configurable limits). Per-account keys: one vault and keychain entry per account, approved subject to runtime validation ([musicat-audio-cache](research/musicat-audio-cache.md)). |
 | Position semantics | What does the reported position represent, and does it include output latency? | Answered from code: the consumed position (samples handed to the output), not the presented one. Wired and Bluetooth measurement planned after the benchmark ([reconciliation 8.6](research/architecture-reconciliation.md#86-plan-output-latency-measurement-after-the-search-benchmark)). No fixed correction. |
 | Session client review | Can Sonora's session client run on Musicat-controlled infrastructure? | Done ([review](research/listen-together/sonora-sessions-review.md)), licence review included. Owner decisions on roles and authentication recorded (section 13). Next: a local prototype after the benchmark. Nothing hosted. |
 | Lyrics queue faults | Does `lyrics_jobs` recover from crashes, honour leases and stay idempotent? | Code reading done ([validation](research/lyrics-queue-validation.md)). Owner rule: an expired-lease worker publishes nothing, and attempts are bounded. Runtime cases run against the lock-fix branch after the benchmark. |

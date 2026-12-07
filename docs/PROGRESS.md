@@ -4,6 +4,17 @@ The newest entry is first. Each entry says what was done, what was verified and 
 is open, so that work can resume from this file without the conversation that produced it.
 Append a new entry; do not rewrite an old one.
 
+## December 7, 2026: member removal corrected; per-account vault approved; scope closed
+
+- Listen Together: removing a member must take effect at once (membership revoked, connection
+  closed, further commands and rejoin refused), not through token expiry. Read from code: today's
+  server leaves the socket open and allows an immediate rejoin. Recorded in the review's section 13
+  and [reconciliation 8.12](research/architecture-reconciliation.md#812-owner-decisions-december-7-fourth-round).
+- Per-account vault with its own keychain entry approved, subject to runtime validation.
+- Lyrics: the guarded job finish and the attempts cap are with the lyrics worker session.
+- Research scope closed. After the benchmark: the four planned experiments only. Licence files and
+  a security-advisory check before the session server is distributed or hosted.
+
 ## December 7, 2026: owner decisions on Listen Together, caching, PowerSync and the lyrics queue
 
 Recorded in [reconciliation 8.11](research/architecture-reconciliation.md#811-owner-decisions-december-7-third-round)
