@@ -1108,6 +1108,20 @@ impl std::fmt::Display for Throttled {
 
 impl std::error::Error for Throttled {}
 
+/// A lyrics source that is still looking for a track's lyrics and expects to have an answer
+/// later. Whoever asked finds this in the error's chain, and must not take it for a source that
+/// found nothing: asking again later may find lyrics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LyricsPending;
+
+impl std::fmt::Display for LyricsPending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the lyrics source is still looking")
+    }
+}
+
+impl std::error::Error for LyricsPending {}
+
 /// A provider refusing to stream full tracks because the account's plan does not include them.
 /// Every other track fails the same way, so the engine reports it once and playback stops.
 /// `upgrade` is the provider's page for a plan that does.

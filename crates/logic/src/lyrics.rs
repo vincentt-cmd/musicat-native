@@ -97,23 +97,39 @@ pub fn allowed<T>(
     }
 }
 
+/// What the providers asked in one lookup said, beyond their hits: the ones that replied, and
+/// the ones still looking for the track's lyrics. A provider in neither failed, and its silence
+/// is not a reply.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Gathered {
+    pub answered: Vec<&'static str>,
+    pub pending: Vec<&'static str>,
+}
+
 /// Asks every provider at once and sends each one's name and hits for the queried track as
-/// they arrive. A provider that fails sends its name with no hits, so the receiver knows it is
-/// done. Returns the providers that replied, leaving out any that failed.
+/// they arrive. A provider that fails or is still looking sends its name with no hits, so the
+/// receiver knows it is done.
 pub async fn gather(
     providers: Vec<Arc<dyn LyricsProvider>>,
     query: LyricsQuery,
     sender: tokio::sync::mpsc::UnboundedSender<Reply>,
-) -> anyhow::Result<Vec<&'static str>> {
+) -> anyhow::Result<Gathered> {
     let mut tasks = JoinSet::new();
     for provider in providers {
         let query = query.clone();
         tasks.spawn(async move {
             let name = provider.name();
+            let mut pending = false;
             let found = provider
                 .search(&query)
                 .await
-                .inspect_err(|error| log::warn!("lyrics: {name} did not answer: {error:#}"))
+                .inspect_err(|error| {
+                    pending = error.downcast_ref::<music::LyricsPending>().is_some();
+                    match pending {
+                        true => log::debug!("lyrics: {name} is still looking"),
+                        false => log::warn!("lyrics: {name} did not answer: {error:#}"),
+                    }
+                })
                 .ok()
                 .map(|mut found| {
                     // Hits for another track are dropped here, before the lookup holds and
@@ -126,26 +142,28 @@ pub async fn gather(
                     );
                     found
                 });
-            (name, found)
+            (name, found, pending)
         });
     }
-    let mut answered = Vec::new();
+    let mut gathered = Gathered::default();
     while !tasks.is_empty() {
         tokio::select! {
             // Dropping the foreground lookup (including on a provider change) must also
             // stop its network requests. Dropping this JoinSet aborts the remaining tasks.
             _ = sender.closed() => break,
             found = tasks.join_next() => {
-                if let Some(Ok((name, found))) = found {
-                    if found.is_some() {
-                        answered.push(name);
+                if let Some(Ok((name, found, pending))) = found {
+                    match (&found, pending) {
+                        (Some(_), _) => gathered.answered.push(name),
+                        (None, true) => gathered.pending.push(name),
+                        (None, false) => {}
                     }
                     sender.send((Some(name), found.unwrap_or_default())).ok();
                 }
             }
         }
     }
-    Ok(answered)
+    Ok(gathered)
 }
 
 #[cfg(test)]
@@ -163,6 +181,7 @@ mod tests {
         Sheet,
         Nothing,
         Error,
+        Pending,
     }
 
     /// A source that counts how often it is asked. One made with `owning` says it alone answers
@@ -219,6 +238,10 @@ mod tests {
                 }]),
                 Answer::Nothing => Ok(Vec::new()),
                 Answer::Error => anyhow::bail!("the source is down"),
+                Answer::Pending => {
+                    Err(anyhow::Error::new(music::LyricsPending)
+                        .context("musicat is still looking"))
+                }
             }
         }
 
@@ -317,5 +340,35 @@ mod tests {
             allowed(enabled.clone(), only.as_deref(), |name| name.as_str()),
             enabled
         );
+    }
+
+    #[test]
+    fn a_source_still_looking_is_told_apart_from_one_that_failed_or_found_nothing() {
+        let looking = Counted::owning("Musicat", "musicat", Answer::Pending);
+        let down = Counted::owning("Down", "musicat", Answer::Error);
+        let empty = Counted::owning("Empty", "musicat", Answer::Nothing);
+        let found = Counted::owning("Found", "musicat", Answer::Sheet);
+        let asked: Vec<Arc<dyn LyricsProvider>> = vec![looking, down, empty, found];
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        let (gathered, sent) = runtime.block_on(async {
+            let (sender, mut incoming) = tokio::sync::mpsc::unbounded_channel();
+            let gathered = gather(asked, query("musicat"), sender)
+                .await
+                .expect("the lookup");
+            let mut sent = Vec::new();
+            while let Ok((from, hits)) = incoming.try_recv() {
+                sent.push((from, hits.len()));
+            }
+            (gathered, sent)
+        });
+        assert_eq!(gathered.pending, ["Musicat"]);
+        let mut answered = gathered.answered.clone();
+        answered.sort();
+        assert_eq!(answered, ["Empty", "Found"]);
+        // every source still reports that it is done, the ones without hits with none
+        assert_eq!(sent.len(), 4);
+        assert!(sent.contains(&(Some("Musicat"), 0)) && sent.contains(&(Some("Down"), 0)));
     }
 }

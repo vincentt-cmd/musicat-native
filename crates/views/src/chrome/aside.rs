@@ -1344,6 +1344,7 @@ impl Aside {
 
     fn verses(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // lyrics that wait to be on screen before they are asked for are on screen now
+        self.lyrics.read(cx).seen();
         if self.lyrics.read(cx).waits() {
             let lyrics = self.lyrics.clone();
             cx.defer(move |cx| lyrics.update(cx, |lyrics, cx| lyrics.ask(cx)));

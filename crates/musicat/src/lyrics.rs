@@ -1,3 +1,7 @@
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use lyrics::{lrc, ttml};
@@ -12,24 +16,53 @@ use crate::{NAME, SLUG};
 /// for exactly this upload.
 const TRUST: u32 = 100;
 
+/// How long a track Musicat said it was still looking for is asked about as a recheck. Past it,
+/// the next ask is a fresh one again.
+const RECHECK_WINDOW: Duration = Duration::from_secs(30 * 60);
+
 /// Asks Musicat for the lyrics it keeps for one of its tracks, in the `v: 2` shape Musicat
 /// Desktop reads. Any other track, or no kept sign-in, gets no answer.
 #[derive(Default)]
-pub struct MusicatLyrics;
+pub struct MusicatLyrics {
+    /// The tracks Musicat last said it was still looking for, and when. Asking about one of
+    /// them again is a recheck, which reads what Musicat has without starting a lookup again.
+    waiting: Mutex<HashMap<String, Instant>>,
+}
 
-/// The media function's answer. `lyrics` is `null` both while nothing has been found yet and
-/// when nothing ever will be, since the answer carries no status.
+/// The media function's answer. `status` says what a missing text means: `pending` while
+/// Musicat is still looking, `none` once nothing is coming. An older function sends no status,
+/// and its `null` is read as nothing found, which is all it can say.
 #[derive(Deserialize)]
 struct Answer {
+    #[serde(default)]
+    status: Option<String>,
     #[serde(default)]
     lyrics: Option<Text>,
     #[serde(default)]
     source: Option<Source>,
 }
 
+/// What one answer comes to for the panel.
+#[derive(Debug, PartialEq)]
+enum Outcome {
+    Found(Text),
+    Pending,
+    Missing,
+}
+
+impl Answer {
+    fn outcome(self) -> Outcome {
+        match (self.lyrics, self.status.as_deref()) {
+            (Some(text), _) => Outcome::Found(text),
+            (None, Some("pending")) => Outcome::Pending,
+            (None, _) => Outcome::Missing,
+        }
+    }
+}
+
 /// The text as its source sent it, with the timing inside the text: `[mm:ss.xx]` lines,
 /// `<mm:ss.xx>` words, or TTML `begin` and `end`.
-#[derive(Deserialize)]
+#[derive(Debug, PartialEq, Deserialize)]
 struct Text {
     #[serde(default)]
     format: String,
@@ -49,7 +82,20 @@ struct Source {
 
 impl MusicatLyrics {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<String, Instant>> {
+        self.waiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether asking about `id` now is a recheck of a lookup Musicat is still running.
+    fn rechecks(&self, id: &str) -> bool {
+        let mut waiting = self.waiting();
+        waiting.retain(|_, since| since.elapsed() < RECHECK_WINDOW);
+        waiting.contains_key(id)
     }
 }
 
@@ -97,9 +143,16 @@ impl LyricsProvider for MusicatLyrics {
         let Some(client) = MusicatClient::kept(track.provider) else {
             return Ok(Vec::new());
         };
-        let body = serde_json::json!({ "action": "lyrics", "trackId": track.id, "v": 2 });
+        let recheck = self.rechecks(&track.id);
+        let body = serde_json::json!({
+            "action": "lyrics",
+            "trackId": track.id,
+            "v": 2,
+            "recheck": recheck,
+        });
         let response = client.media(body).await?;
         if response.status() == StatusCode::NOT_FOUND {
+            self.waiting().remove(&track.id);
             return Ok(Vec::new());
         }
         let answer: Answer = checked(response, "lyrics")
@@ -107,19 +160,37 @@ impl LyricsProvider for MusicatLyrics {
             .json()
             .await
             .context("cannot read the musicat lyrics")?;
-        let Some(text) = answer.lyrics else {
-            log::debug!("lyrics: musicat has none for {} yet", track.id);
-            return Ok(Vec::new());
+        let source = answer
+            .source
+            .as_ref()
+            .map(|source| format!("from {} credited to {}", source.provider, source.credit));
+        let text = match answer.outcome() {
+            Outcome::Found(text) => text,
+            Outcome::Pending => {
+                log::debug!(
+                    "lyrics: musicat is still looking for {} (recheck {recheck})",
+                    track.id
+                );
+                self.waiting().insert(track.id.clone(), Instant::now());
+                return Err(music::LyricsPending.into());
+            }
+            Outcome::Missing => {
+                log::debug!(
+                    "lyrics: musicat has none for {} (recheck {recheck})",
+                    track.id
+                );
+                self.waiting().remove(&track.id);
+                return Ok(Vec::new());
+            }
         };
+        self.waiting().remove(&track.id);
         let (lyrics, writers) = read(&text)?;
-        if let Some(source) = &answer.source {
+        if let Some(source) = source {
             log::debug!(
-                "lyrics: musicat answered {} as {} timed by {}, from {} credited to {}",
+                "lyrics: musicat answered {} as {} timed by {}, {source} (recheck {recheck})",
                 track.id,
                 text.format,
                 text.timing,
-                source.provider,
-                source.credit
             );
         }
         if lyrics.is_empty() {
@@ -168,6 +239,43 @@ mod tests {
         let body = "[00:01.00]<00:01.00>one <00:01.50>two <00:02.00>";
         let (lyrics, _) = read(&text("elrc", body)).unwrap();
         assert!(lyrics.worded());
+    }
+
+    fn answer(json: &str) -> Outcome {
+        serde_json::from_str::<Answer>(json).unwrap().outcome()
+    }
+
+    #[test]
+    fn a_missing_text_is_pending_only_when_musicat_says_so() {
+        assert_eq!(
+            answer(r#"{"v":2,"status":"pending","lyrics":null,"source":null}"#),
+            Outcome::Pending
+        );
+        assert_eq!(
+            answer(r#"{"v":2,"status":"none","lyrics":null,"source":null}"#),
+            Outcome::Missing
+        );
+        // an older function sends no status, and its null is all it can say
+        assert_eq!(
+            answer(r#"{"v":2,"lyrics":null,"source":null}"#),
+            Outcome::Missing
+        );
+        let found = answer(
+            r#"{"v":2,"status":"ready","lyrics":{"format":"lrc","text":"[00:01.00]one","timing":"line"},"source":null}"#,
+        );
+        assert!(matches!(found, Outcome::Found(text) if text.format == "lrc"));
+    }
+
+    #[test]
+    fn a_track_musicat_still_looks_for_is_asked_about_as_a_recheck() {
+        let source = MusicatLyrics::new();
+        assert!(!source.rechecks("a"));
+        source.waiting().insert("a".to_owned(), Instant::now());
+        assert!(source.rechecks("a") && !source.rechecks("b"));
+        source
+            .waiting()
+            .insert("b".to_owned(), Instant::now() - RECHECK_WINDOW);
+        assert!(!source.rechecks("b"), "an old wait is asked about afresh");
     }
 
     #[test]
