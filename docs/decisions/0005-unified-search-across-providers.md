@@ -44,8 +44,10 @@ From [backend-architecture.md](../research/backend-architecture.md),
   Musicat tracks (`streamResolver.ts:184-200`). It does not for SoundCloud: a failed
   SoundCloud stream silently falls back to a YouTube stand-in (`streamResolver.ts:117-130`).
   Desktop also drops a SoundCloud result that matches a YouTube result within 10 s of
-  duration, which can hide a distinct version. Both conflict with the rules above. They are
-  recorded here, not changed.
+  duration, which can hide a distinct version. Both conflict with the rules above. The owner
+  decided on December 7 (recorded in PR #13) to remove the silent stand-in and offer the
+  listener a choice instead. That is a Desktop change, not started. The dedupe is recorded
+  here, not changed.
 
 **Where the fan-out runs stays open.** The research weighs a server aggregator against client
 fan-out. Read from code: native's Session holds one streaming client; `musicat-welcome` has no

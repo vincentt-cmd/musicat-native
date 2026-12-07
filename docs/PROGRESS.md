@@ -17,12 +17,14 @@ Append a new entry; do not rewrite an old one.
   oracle (S11), after a PowerSync packaging and licence check (S0).
 - Gate C now uses the five-term vocabulary (recording, audio version, provider listing,
   playable asset, timeline compatibility), two-level labels and two merge rates.
-- **Found, not fixed (owner decisions):** the `track_lyrics` lock race in music-app's media
-  function; `track_removals` readable by all; the destructive `keepOnly` duplicate merge;
-  Desktop's silent SoundCloud-to-YouTube stand-in; My Wave and radio still on Liner's API;
-  native Listen Together defaulting to Sonora's server.
-- The unpushed `docs/architecture-synthesis` branch carries the same research commit (here as
-  a cherry-pick) and needs a rebase before it is pushed.
+- **Found, not fixed (owner decisions still open):** the `track_lyrics` lock race in
+  music-app's media function; `track_removals` readable by all; the destructive `keepOnly`
+  duplicate merge; My Wave and radio still on Liner's API.
+- Already decided by the owner and recorded in draft PR #13: remove Desktop's silent YouTube
+  stand-in; native Listen Together starts from Sonora's session client on Musicat-controlled
+  infrastructure; keep the engine. `research-vs-code.md` defers to PR #13 where they differ.
+- PR #13 (`docs/architecture-synthesis`, stacked on this branch) carries the same research
+  commit, here as a byte-identical cherry-pick; a rebase onto this branch drops it cleanly.
 - The frozen default runs continue at T3. No winner is selected.
 
 ## December 7, 2026: four decision gates; blind review tool ready
