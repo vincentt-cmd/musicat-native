@@ -293,12 +293,23 @@ Read from code, December 7:
 - By construction it is neither the decoder's position nor the download's. It stops advancing
   when the output draws nothing. Not tested: whether it stops during an underrun on every
   platform.
-- **Open question, specific:** how far ahead of the speaker the position runs on the owner's
-  Windows devices (wired and Bluetooth), measured by loopback. That number decides whether lyrics
-  and Listen Together need a latency correction. cpal reports callback and playback instants
-  that might supply one. Whether each platform backend fills them meaningfully is not checked.
+- **Two positions, kept apart.** The *consumed* position is what the engine reports now: samples
+  handed to the output. The *presented* position is what the listener hears: consumed minus the
+  output path's latency. Lyrics, Listen Together and play events want the presented one. Code and
+  docs name which one they mean. No fixed correction is assumed. The default buffer's 43 ms is one
+  part of the gap, not the gap, and changes with the buffer setting and the device.
+- **Open question, specific:** how far the consumed position runs ahead of the speaker on the
+  owner's Windows devices (wired and Bluetooth). Plan in 8.6. cpal reports callback and playback
+  instants that might supply a per-device estimate. Whether each platform backend fills them
+  meaningfully is not checked.
 
 ### 8.4 Review plan: Sonora's session client on Musicat infrastructure
+
+**Done December 7:** [listen-together/sonora-sessions-review.md](listen-together/sonora-sessions-review.md).
+The owner named self-hosting or adapting this server the leading candidate. The review finds
+adaptation feasible and small. As is, it has no authentication, any member controls playback,
+and private-upload titles reach other members. Exact-upload playback and per-listener media
+authorization already hold. The plan below is kept as written.
 
 Known now: the client is `crates/state/src/listening/` (about 1,500 lines: link, wire, server
 address, session logic). The server is published as `sonorahq/sonora-sessions`, a Rust service
@@ -321,10 +332,57 @@ Hosting the server is new infrastructure. The review proposes. It deploys nothin
 
 ### 8.5 Test plan: the lyrics queue
 
+**Part 1 (code reading) done December 7:** [lyrics-queue-validation.md](lyrics-queue-validation.md).
+Claims are atomic and the job row is fenced by lease. Effects on `track_lyrics` are not fenced,
+the owner lock can be undone by a running job (a fix is under way on a separate `music-app`
+branch), and attempts are uncapped. Part 2, the runtime tests, waits until the benchmark is idle.
+
 Read from code before testing: `lyrics_jobs` in `music-app`. Run on the local real stack only,
 never production. Must-have cases: a worker killed mid-job and the job picked up after its lease
 expires; two workers on one job; a late write from a worker whose lease expired; a lost
 acknowledgement and a retry that must not duplicate effects; an owner correction made while a
 job runs. The question it answers: whether the existing queue meets the research's durability
 rules, which decides whether record 0007's host question needs reopening at all.
+
+### 8.6 Plan: output-latency measurement (after the search benchmark)
+
+The question: on the owner's devices, how far ahead of the speaker does the consumed position run,
+and how much does that differ between devices?
+
+- When: only after the search benchmark has finished, since it needs a build and timed runs.
+- Devices: one wired output (onboard or USB) and one Bluetooth headset, each at the default buffer
+  and at 512 frames.
+- Method: a probe build plays a track with a short click at a known sample, and logs the time the
+  engine's consumed position reaches it on the monotonic clock. A loopback cable for the wired
+  output, or a microphone at the earpiece for Bluetooth, records the click with timestamps on the
+  same clock. The difference is the output path's latency. At least 20 repetitions per setting,
+  reporting the median and spread. Also record what cpal's playback instant says, to see whether
+  it could supply the correction live.
+- What follows: a correction only if the measured gap or the difference between devices matters
+  for lyrics or for the 250 ms Listen Together tolerance. It would be measured or queried per
+  device, never a constant.
+
+### 8.7 Findings: PowerSync feasibility
+
+[powersync-feasibility.md](powersync-feasibility.md). A Rust SDK exists (`powersync` 0.2.1,
+"beta" in its docs, tested only on Linux). With default features it depends on `rusqlite 0.39`,
+which cannot share a build with Sonora's `rusqlite 0.43` under Cargo's `links` rule. PowerSync
+stays a gate B candidate until a throwaway build with default features off shows whether it can
+use Sonora's connections. That build waits for the benchmark.
+
+### 8.8 Findings: audio cache and offline downloads
+
+[musicat-audio-cache.md](musicat-audio-cache.md). Encryption does not isolate accounts: every
+account under one OS user shares the vault's master key, and the account scope changes only file
+names. Sign-out leaves files in place. Sonora's providers serve a kept track before asking their
+server, which for Musicat would skip the `media` function's authorization. Proposed constraints:
+scope by account, authorize every online play before using cached bytes, never play cache-only
+entries offline, and give downloads an owner-chosen offline lease. These become two separate
+proposed backlog items.
+
+### 8.9 Priorities
+
+Native development comes first. The Desktop change (no silent YouTube stand-in) is recorded, small
+and correctness-related, and scheduled after native P0 unless the owner pulls it forward. Desktop
+gets no other substantial work unless it fixes an immediate correctness or security problem.
 

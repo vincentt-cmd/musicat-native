@@ -1,0 +1,49 @@
+# Lyrics queue validation
+
+December 7, 2026. Part 1 is done: a reading of the code. Part 2, the runtime tests, waits until
+the search benchmark is idle, because the local real stack competes with timed runs for CPU.
+Production is never used. Source: `music-app` branch `lyrics-candidates` (`cc618b8`),
+`supabase/schema.sql` and `supabase/functions/media/index.ts`.
+
+The question: does `lyrics_jobs` meet the research's durability rules (crash recovery, leases,
+idempotent effects), so that record 0007's worker-host question needs reopening, or not?
+
+## Part 1: what the code does
+
+| Area | Read from code | Assessment |
+|---|---|---|
+| Claim | `claim_lyrics_jobs` is one `UPDATE … WHERE track_id IN (SELECT … FOR UPDATE SKIP LOCKED)`. It takes due `queued` jobs whose lease is empty or expired, sets a 300 s lease and the worker's name, and adds one to `attempts` | Atomic. Two runs never take the same live job |
+| Worker name | `function-` plus 8 random hex characters, new for each run | Each run is distinguishable |
+| Completion | The job row's final update filters on `lease_owner = worker` | A run whose lease was taken over cannot overwrite the job row. It does not notice that either: the update matching no row is not checked |
+| Effects | Candidates: an upsert on `(track_id, provider, raw_hash)` that ignores duplicates. Lookups within a day are reused rather than asked again | Idempotent |
+| Effects, unfenced | The `track_lyrics` upsert and the `tracks.lyrics` update do **not** check the lease | A run whose lease expired can still write the choice after another run took the job |
+| Owner lock | The run reads `track_lyrics.locked` at the start. Its select path then upserts `locked: false` without checking the lock again. The review path does check (`.eq("locked", false)`) | **Suspected race:** an owner who locks a choice while a run is under way can have the lock undone. To be confirmed in part 2, case 5 |
+| Lease length | 300 s for a batch of 5 jobs handled one after another, each with outside requests | If a batch outlasts 300 s, its later jobs' leases expire mid-run and another run may take them |
+| Retries | Misses, errors and timing upgrades are each capped at 3, with backoff from an hour to 90 days | Bounded for jobs that finish |
+| Poison jobs | `attempts` grows on every claim and is never capped | A job that crashes its run every time is claimed again forever |
+| Crash recovery | A crashed run leaves its jobs leased. They become claimable when the lease expires | Recovers, after up to 300 s |
+
+## Part 2: runtime tests (local real stack only)
+
+Run when the benchmark is idle, against a database copy with fixture tracks and outside lyrics
+providers stubbed (`/egress/block`, as in the lyrics fixture). Each case states what passes.
+
+| # | Case | Passes when |
+|---|---|---|
+| 1 | Kill the worker mid-job, then run again after the lease expires | The job is taken again and finishes once. No duplicate candidates |
+| 2 | Two runs at once on the same due jobs | Each job is taken by exactly one run |
+| 3 | A run stalls past its lease while another takes the job; then the first writes | The job row keeps the second run's outcome. Whether `track_lyrics` takes the stale write is **recorded**: expected yes, from part 1 |
+| 4 | A lost acknowledgement: the run's final update fails after its effects | A retry produces no duplicate candidates and the same choice |
+| 5 | The owner locks a choice while a run is between its read and its upsert | The lock survives. Expected to fail, from part 1 |
+| 6 | A job that always crashes its run | Recorded: attempts grow without a cap, as part 1 expects |
+| 7 | A batch longer than 300 s | Recorded: whether a second run takes jobs still being worked |
+
+## What follows from it
+
+- Cases 1, 2 and 4 passing would show the queue's core is sound and no new queue technology is
+  needed (record 0007 stays deferred).
+- Cases 3, 5, 6 and 7 are expected to show fixable gaps in `music-app`: fence effects by lease,
+  re-check the lock in the upsert, cap attempts, and size the lease to the batch. Each fix is a
+  reviewed change in `music-app`, not a new worker host. None is made here.
+- The owner-lock race (case 5) is being fixed by another session on its own `music-app` branch,
+  with regression tests. That fix is reviewed there. This document does not track it.

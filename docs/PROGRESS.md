@@ -4,6 +4,46 @@ The newest entry is first. Each entry says what was done, what was verified and 
 is open, so that work can resume from this file without the conversation that produced it.
 Append a new entry; do not rewrite an old one.
 
+## December 7, 2026: Sessions review, vault, PowerSync and lyrics queue investigations
+
+Docs only, on #13. Nothing built, run or deployed. The search benchmark was in a timed run
+(`a0 default t3`) throughout, so every check was code or documentation reading.
+
+### Done
+
+- [Sonora Sessions review](research/listen-together/sonora-sessions-review.md): server
+  `sonorahq/sonora-sessions` at `771522ca` and the client read in full. Adapting it is feasible
+  and small; it has no authentication and lets any member control playback. Exact-upload playback
+  and per-listener media authorization already hold.
+- [Musicat audio cache](research/musicat-audio-cache.md): encryption does not isolate accounts;
+  sign-out leaves files; kept tracks are served before the provider is asked. Constraints proposed
+  for two separate backlog items.
+- [PowerSync feasibility](research/powersync-feasibility.md): Rust SDK 0.2.1, tested on Linux
+  only; its default `rusqlite 0.39` conflicts with Sonora's `0.43`.
+- [Lyrics queue validation](research/lyrics-queue-validation.md), part 1: atomic claims and a
+  lease-fenced job row; unfenced `track_lyrics` writes, an owner-lock race (being fixed on a
+  separate `music-app` branch) and no attempts cap.
+- Reconciliation sections 8.3 to 8.9: consumed and presented positions kept apart, a wired and
+  Bluetooth latency measurement plan, native first.
+
+### Verified, and how
+
+| Finding | How |
+|---|---|
+| The server has no authentication; the six-digit code is the only credential | `src/hub.rs`, `src/socket.rs` |
+| 76 of 94 server dependencies are permissive; 18 unchecked | `Cargo.lock` against local crate manifests |
+| Musicat covers never leave the client; titles and artists do | `outgoing()` in `crates/state/src/listening/mod.rs`, `MusicProvider::public_art` default |
+| The vault's account scope changes file names only, not keys | `crates/music/src/vault.rs` name derivation |
+| Jellyfin serves a kept track before contacting its server | `crates/jellyfin/src/playback.rs` `load` |
+| `powersync` 0.2.1 depends on `rusqlite 0.39` | Its `Cargo.toml` on docs.rs |
+| The `track_lyrics` upsert writes `locked: false` from a lock read at the start of the run | `supabase/functions/media/index.ts` `lyricsWork` |
+
+### Open
+
+- After the benchmark: lyrics queue runtime cases, the PowerSync throwaway build, the output-latency
+  measurement, `cargo deny` on the sessions server.
+- Owner decisions: room control policy, offline lease window, whether sign-out keeps downloads.
+
 ## December 7, 2026: owner decisions on the reconciliation; two questions answered from code
 
 The owner approved the reconciliation's approach: Sonora's implementation takes precedence over

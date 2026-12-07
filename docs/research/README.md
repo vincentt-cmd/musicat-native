@@ -29,6 +29,10 @@ Read the relevant documents before planning or implementation. These are dated r
 | [Recommendations](recommendations.md) | Catalogue-aware hybrid recommender; ListenBrainz, Implicit, LightFM, audio model rights |
 | [Listen Together](listen-together.md) | Server-authoritative timeline, clock math, Realtime authorization; Syncplay, Snapcast, Jellyfin |
 | [Audio playback](audio-playback.md) | Engine, range delivery, cache, gapless, position semantics; Symphonia, CPAL, libmpv |
+| [Sonora Sessions review](listen-together/sonora-sessions-review.md) | Client and server read for Musicat Listen Together: AGPL, protocol, auth, Supabase, identity, authorization, clock, queue, reconnection, deployment |
+| [Musicat audio cache](musicat-audio-cache.md) | Sonora's vault for a Musicat cache and offline downloads: keys, account scope, sign-out, eviction, revocation |
+| [PowerSync feasibility](powersync-feasibility.md) | Whether PowerSync's Rust SDK can live inside the native client (gate B) |
+| [Lyrics queue validation](lyrics-queue-validation.md) | `lyrics_jobs` crash recovery, leases and idempotency: code reading done, runtime cases planned |
 
 Current state is in [ARCHITECTURE.md](../ARCHITECTURE.md), the order of work in [ROADMAP.md](../ROADMAP.md), what has been done in [PROGRESS.md](../PROGRESS.md) and technology choices in [decisions/](../decisions/README.md).
 
