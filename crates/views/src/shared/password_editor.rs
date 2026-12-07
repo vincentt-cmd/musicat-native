@@ -121,9 +121,11 @@ impl Render for PasswordEditor {
         if !self.shown {
             return div().into_any_element();
         }
-        let outcome = self.session.read(cx).password_change().cloned();
-        // a change that went through leaves nothing behind, and its toast says so
-        if self.sent && outcome.is_none() {
+        let session = self.session.read(cx);
+        let outcome = session.password_change().cloned();
+        // a change that went through leaves nothing behind, and its toast says so; an account
+        // that signed out meanwhile takes the dialog with it
+        if (self.sent && outcome.is_none()) || !session.changes_password() {
             cx.defer_in(window, |this, window, cx| this.close(window, cx));
         }
         let changing = outcome == Some(PasswordChange::Changing);

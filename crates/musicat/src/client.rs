@@ -277,10 +277,10 @@ impl MusicatClient {
             .json()
             .await
             .context("the musicat token refresh answered something other than a session")?;
+        let replaced = std::mem::replace(&mut kept.refresh_token, granted.refresh_token);
         kept.expires_at = now() + granted.expires_in;
         kept.access_token = granted.access_token;
-        kept.refresh_token = granted.refresh_token;
-        if let Err(error) = auth::store(&self.0.slug, &kept) {
+        if let Err(error) = auth::store_after(&self.0.slug, &replaced, &kept) {
             log::warn!("musicat: cannot keep the refreshed session: {error:#}");
         }
         Ok(kept.access_token.clone())
@@ -371,13 +371,13 @@ impl MusicatClient {
     }
 
     /// Takes the tokens of a fresh sign-in of the same account as the ones to use from now on,
-    /// and keeps them on disk.
+    /// and keeps them on disk while this session is still the one kept there.
     pub(crate) async fn adopt(&self, fresh: Credentials) {
         let mut kept = self.0.kept.lock().await;
+        let replaced = std::mem::replace(&mut kept.refresh_token, fresh.refresh_token);
         kept.access_token = fresh.access_token;
-        kept.refresh_token = fresh.refresh_token;
         kept.expires_at = fresh.expires_at;
-        if let Err(error) = auth::store(&self.0.slug, &kept) {
+        if let Err(error) = auth::store_after(&self.0.slug, &replaced, &kept) {
             log::warn!("musicat: cannot keep the new session: {error:#}");
         }
     }
@@ -641,7 +641,7 @@ impl MusicApi for MusicatClient {
         let named = rows.into_iter().next().and_then(|row| row.display_name);
         if named.is_some() && named != kept.name {
             kept.name = named;
-            if let Err(error) = auth::store(&self.0.slug, &kept) {
+            if let Err(error) = auth::store_after(&self.0.slug, &kept.refresh_token, &kept) {
                 log::warn!("musicat: cannot keep the account's name: {error:#}");
             }
         }

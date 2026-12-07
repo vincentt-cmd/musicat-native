@@ -135,8 +135,8 @@ impl MusicProvider for MusicatProvider {
         Ok(session(client, profile))
     }
 
-    /// Forgets the sign-in on this computer. Ending the session on the project comes first,
-    /// through [`AccountSecurity::revoke`], while its tokens are still here.
+    /// Forgets the sign-in on this computer. The session is ended on the project afterwards,
+    /// through [`AccountSecurity::revoke`], from the tokens the open client still holds.
     fn sign_out(&self) {
         MusicatClient::close(SLUG);
         auth::forget(SLUG);

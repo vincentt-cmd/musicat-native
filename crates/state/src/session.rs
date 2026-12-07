@@ -215,15 +215,14 @@ pub struct Session {
     /// while a read is under way or when none was asked for.
     libraries: Option<Result<Libraries, String>>,
     libraries_task: Option<Task<()>>,
-    /// The service ending the session before the sign-out here, while it is under way.
-    leaving: Option<Task<()>>,
     /// Where the last password change got to, while it runs or after it failed.
     password: Option<PasswordChange>,
     password_task: Option<Task<()>>,
 }
 
-/// How long the service gets to end a session before the sign-out goes ahead without it.
-const LEAVE_WAIT: Duration = Duration::from_secs(4);
+/// How long the service gets to end a session after the sign-out here, before it is left to run
+/// out on its own.
+const REVOKE_WAIT: Duration = Duration::from_secs(10);
 
 /// Where a password change got to: under way, or why it did not go through. One that went
 /// through leaves nothing behind but a toast.
@@ -316,7 +315,6 @@ impl Session {
             attempt: 0,
             libraries: None,
             libraries_task: None,
-            leaving: None,
             password: None,
             password_task: None,
         };
@@ -1375,41 +1373,29 @@ impl Session {
         }
     }
 
-    /// Signs out. An account that can end its session on the service does that first, while its
-    /// tokens are still here, so they stop working wherever they were copied. A service out of
-    /// reach does not keep the account signed in here.
+    /// Signs out here at once, then has an account that can end its session on the service do
+    /// that too, from the tokens it still holds, so its refresh token stops working wherever it
+    /// was copied. A service out of reach changes nothing here: the sign-out is already done, and
+    /// the session runs out on the service by itself.
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
-        if self.leaving.is_some() {
-            return;
-        }
         let account = self
             .active
             .filter(|_| !self.local_only)
             .and_then(|_| self.features.get::<dyn AccountSecurity>());
+        self.leave(cx);
         let Some(account) = account else {
-            return self.leave(cx);
+            return;
         };
-        let request = self.io.spawn(async move {
-            tokio::time::timeout(LEAVE_WAIT, account.revoke())
-                .await
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("the service took too long")))
-        });
-        self.leaving = Some(cx.spawn(async move |this, cx| {
-            if let Err(error) = join(request).await {
-                log::warn!("session: the service did not end the session: {error:#}");
+        // left to run on its own, so a sign-in that follows at once does not cancel it
+        drop(self.io.spawn(async move {
+            match tokio::time::timeout(REVOKE_WAIT, account.revoke()).await {
+                Ok(Ok(())) => log::info!("session: the service ended the session"),
+                Ok(Err(error)) => {
+                    log::warn!("session: the service did not end the session: {error:#}");
+                }
+                Err(_) => log::warn!("session: the service took too long to end the session"),
             }
-            this.update(cx, |this, cx| {
-                this.leaving = None;
-                this.leave(cx);
-            })
-            .ok();
         }));
-        cx.notify();
-    }
-
-    /// Whether a sign-out is waiting on the service to end the session.
-    pub fn leaving(&self) -> bool {
-        self.leaving.is_some()
     }
 
     /// The email the signed-in account signs in with, for an account that shows it.
