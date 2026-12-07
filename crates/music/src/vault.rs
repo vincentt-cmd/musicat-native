@@ -1413,7 +1413,7 @@ fn footprint(path: &Path) -> u64 {
 fn pinned_root() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("sonora")
+        .join("musicat-prototype")
         .join("downloads")
 }
 

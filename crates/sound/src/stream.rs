@@ -795,7 +795,7 @@ fn announced(total: Option<u64>, ceiling: usize) -> Option<usize> {
 fn spool_file() -> io::Result<File> {
     let folder = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("sonora");
+        .join("musicat-prototype");
     std::fs::create_dir_all(&folder)?;
     tempfile::tempfile_in(folder)
 }

@@ -157,7 +157,7 @@ fn main() -> ExitCode {
         let local_provider: Arc<dyn music::MusicProvider> = Arc::new(local::LocalProvider::new(
             dirs::cache_dir()
                 .unwrap_or_else(std::env::temp_dir)
-                .join("sonora"),
+                .join("musicat-prototype"),
             database.clone(),
             storage::Cache::standard(),
         ));
