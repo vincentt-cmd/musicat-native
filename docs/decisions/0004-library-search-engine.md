@@ -38,14 +38,15 @@ By the benchmark in
 with its decision rule fixed before the first run. This record is then replaced by an accepted
 one that cites the results.
 
-Added December 7, 2026, at the owner's request: the frozen results alone do not decide this
-record. The decision also waits for the
-[supplementary validation](../research/search/validation-plan.md): a label audit, a
-human-reviewed query set and a recording-identity evaluation. It also waits for the
-[sync lifecycle and pagination evaluation](../research/search/sync-lifecycle-plan.md),
-because an embedded engine's cost includes install, caching, incremental sync and revocation,
-not only query latency. All of it is read with the [limitations](../research/search/limitations.md).
-The frozen decision rule itself is unchanged.
+Added December 7, 2026, at the owner's request. This record is **gate A** of four separate
+decision gates ([roadmap](../ROADMAP.md#decision-gates)). Besides the frozen results, it needs
+the [label audit and human-reviewed final set](../research/search/validation-plan.md) (sections
+1–2), read with the [limitations](../research/search/limitations.md). It is decided per
+placement: the best choice if the catalogue is searched on the client, and the best if on the
+server. Which placement applies is gate B ([0008](0008-catalogue-sync-and-local-cache.md)).
+Gate A does not wait for gate B, recording identity ([0009](0009-recording-identity.md)) or
+federated search ([0005](0005-unified-search-across-providers.md)). The frozen decision rule is
+unchanged.
 
 ## Constraints on any outcome
 

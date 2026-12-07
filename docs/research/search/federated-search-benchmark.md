@@ -1,6 +1,6 @@
 # Federated provider search: benchmark design
 
-Status: **design draft**, December 7, 2026. Not frozen and not run. It is frozen in its own
+Status: **design draft**, December 7, 2026. Gate D. Not frozen and not run. It is frozen in its own
 commit before its first run, the same way as the library benchmark.
 
 ## Why it is separate
@@ -66,8 +66,25 @@ named. It does not test a rebuild.
   measured alternative, not a proposal to change the rule).
 - Client-side vs backend-side aggregation (option A has both).
 
+## Scope: what runs first
+
+This is gate D ([0005](../../decisions/0005-unified-search-across-providers.md)), decided
+separately from the library engine. The first iteration covers what could change the mechanism:
+
+- cancellation;
+- timeouts;
+- failure isolation;
+- progressive results (time to first result and layout stability);
+
+with mock providers against Sonora's search code, treating the Musicat section as a black box at
+its measured latency. It does not wait for gates A or B. Ranking and dedupe come in the second
+iteration, once gate C's identity rules exist. Real-provider latency sampling, merge-strategy
+variants and backend-side aggregation run only if the first iteration leaves the choice open.
+
 ## Dependencies
 
-1. The recording-identity groups and matcher results (validation plan section 3), for dedupe.
-2. The library-search decision (ADR 0004), because the Musicat section's latency is an input.
-3. The owner's approval of which real providers may be sampled for latency.
+1. Second iteration only: the recording-identity rules (gate C), for dedupe.
+2. None on the library-search decision: the Musicat section's latency comes from the frozen
+   benchmark's measured range (best and worst finalist), so gate D does not wait for gate A.
+3. Only if real latency sampling is needed: the owner's approval of which providers may be
+   sampled.

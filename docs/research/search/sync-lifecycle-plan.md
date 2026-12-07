@@ -93,7 +93,27 @@ phase, these let the choice rest on the whole user experience, not query latency
 frozen client-sync gate (25 MB compressed, 2 s build at T2) stays as frozen. The lifecycle
 numbers are reported beside it, not instead of it.
 
-## 6. Limits
+## 6. Scope: what runs first
+
+This plan serves gate B ([0008](../../decisions/0008-catalogue-sync-and-local-cache.md)) and
+does not wait for gate A's engine choice. The embedded index builders are taken from the frozen
+benchmark as they are.
+
+**Must-have** (could change the decision):
+
+- pagination P1, P2 and P5 at T2 and T3, with 1 client;
+- S1, S3, S4 (0 and 1,000 changes), S7 and S8, for D-now, D-snap and D-server, at T2 on the
+  measured and mobile profiles.
+
+**Only if a must-have result is close to a threshold or to another design**:
+
+- S2, S9 and S10;
+- P3, P4 and P6;
+- the home Wi-Fi profile;
+- T1, and T3 for lifecycle scenarios;
+- 10 concurrent clients.
+
+## 7. Limits
 
 - Synthetic churn. Real upload, edit and share patterns are unknown at this scale.
 - One server machine. A managed Supabase instance and edge network behave differently.

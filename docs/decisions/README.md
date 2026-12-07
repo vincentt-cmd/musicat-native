@@ -21,6 +21,11 @@ new record that names the one it supersedes.
 | [0005](0005-unified-search-across-providers.md) | One progressive search across Musicat and external providers | Proposed |
 | [0006](0006-backend-runtime.md) | Backend runtime: Supabase Edge Functions or a Fastify service | Deferred |
 | [0007](0007-background-workers.md) | Background workers backed by PostgreSQL | Deferred |
+| [0008](0008-catalogue-sync-and-local-cache.md) | What clients hold locally, and how it stays in sync | Proposed |
+| [0009](0009-recording-identity.md) | What makes two rows the same recording | Proposed |
+
+Records 0004, 0008, 0009 and 0005 are the four search and data decision gates (A–D). Each is
+decided on its own evidence; see [the roadmap](../ROADMAP.md#decision-gates).
 
 Each record separates what was **measured**, what was **read from code** and what is **assumed**.
 A number without a date and a source is an assumption.

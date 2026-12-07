@@ -129,3 +129,11 @@ Each amendment says when it was made relative to the runs, and whether it can ch
 8. **Smoke tests.** Before the default runs, every engine ran once on T0 in both configurations
    to check that it works. Build and latency figures of those runs were seen. Relevance was seen
    for PostgreSQL only. Smoke results are not reported.
+9. **Additional reporting, not additional criteria** (December 7, during the default runs, at
+   the owner's request). Every run is also reported per category, with paired 95% bootstrap
+   intervals against the best run in its tier (`stats.py`, seed 20261209, 10,000 resamples), and
+   with its worst-case failures. The decision rule, metrics, thresholds and margins above are
+   unchanged. The intervals say how firmly a margin is supported; they do not replace it. The
+   held-out half stays the frozen benchmark's evaluation set. The human-reviewed queries
+   ([validation plan](validation-plan.md)) are a separate final set, and neither is ever used
+   for tuning.

@@ -10,7 +10,7 @@ happened is in [PROGRESS.md](PROGRESS.md). The December 6 draft is kept in
 |---|---|---|---|
 | 1 | Merge Sonora `main` at `6961ec50` (#5) | Open, checks green | Review. `main` has 11 docs commits the branch lacks, and both changed `AGENTS.md`. |
 | 2 | Welcome screen with sign-in and invite sign-up (#6) | Open, checks green, stacked on #5 | Step 1 |
-| 3 | Unified search | Paused for the architecture review | Decisions 0004 and 0005 |
+| 3 | Unified search | Paused for the architecture review | Gates A and D below (0004, 0005) |
 | 4 | Feature gap against Desktop: requests, inbox, owner tools, Listen Together | Not started | A list of what friends need first |
 
 ## Architecture review (in progress)
@@ -18,11 +18,42 @@ happened is in [PROGRESS.md](PROGRESS.md). The December 6 draft is kept in
 | Phase | What | Status |
 |---|---|---|
 | 1 | Assess repositories, preserve research, write architecture, roadmap, progress and decision records | Done December 7, 2026 |
-| 2 | Library search benchmark: in-client, PostgreSQL, Meilisearch, Typesense | Designed, not started. See [the methodology](research/search/benchmark-methodology.md). |
-| 3 | Accept or reject each proposal in [decisions/](decisions/README.md) from the evidence | After phase 2 |
+| 2 | Search and data evidence, organised as four decision gates (below) | In progress. Frozen library benchmark running since December 7 |
+| 3 | Accept or reject each proposal in [decisions/](decisions/README.md) from the evidence | Gate by gate, as each gate's evidence is complete |
 
-Phase 2 needs four things from the owner before it starts. They are listed under Blockers in
-[PROGRESS.md](PROGRESS.md).
+### Decision gates
+
+Four separate architectural questions. Each gate is decided on its own evidence. A gate does not
+wait for another gate unless the table says so. Where one gate's answer depends on another's,
+the first is decided **conditionally**: "if the catalogue is searched on the server, X; if on the
+client, Y". The other gate then picks the branch. Progress in one area is not held up by an
+unfinished investigation in another.
+
+| Gate | Question | Record | Evidence it needs (must-have) | Does not wait for |
+|---|---|---|---|---|
+| A. Internal search | How Musicat's own library is matched and ranked, and with which engine, for each possible placement (client or server) | [0004](decisions/0004-library-search-engine.md) | Frozen benchmark, default and tuned; sensitivity re-scoring; human-reviewed final set | B (placement is B's answer; A gives one choice per placement), C, D |
+| B. Local-first sync | Whether clients hold the catalogue (all of it, or a per-user subset such as likes, playlists and offline tracks) and how it stays fresh, deleted and revoked | [0008](decisions/0008-catalogue-sync-and-local-cache.md) | OFFSET vs keyset vs snapshot listing at T2/T3; install, warm start, incremental sync, revocation and daily bytes at T2 on two network profiles | A's ranking choice, C, D |
+| C. Recording identity | What makes two rows the same recording, and how cuts (studio, live, acoustic, remaster, clean, explicit, edit) are kept apart | [0009](decisions/0009-recording-identity.md) | Identity matching with title and artist, then + duration, + ISRC, + release, on about 500 MusicBrainz groups plus T0; human check of a sample | A, B, D |
+| D. Federated search | How provider searches run, merge and fail alongside Musicat's results | [0005](decisions/0005-unified-search-across-providers.md) | Mock-provider tests of cancellation, timeouts, failure isolation and progressive results against Sonora's search code | A and B. The Musicat section is a black box with a measured latency. Dedupe waits for C |
+
+### What is deliberately not done unless results are close
+
+Each item below can only refine a decision. None can reverse one unless the must-have evidence
+comes out near a threshold:
+
+- a second human reviewer;
+- lifecycle scenarios S2 (crash safety), S9 (long offline) and S10 (concurrent installs);
+- pagination variants P3, P4 and P6;
+- the home Wi-Fi network profile and T1 lifecycle runs;
+- identity groups beyond about 500;
+- a low-end client device run;
+- repeat runs on other days.
+
+Each is taken up only if a must-have result lands within the measurement noise of a threshold or
+of another candidate.
+
+Superseded note: phase 2 once listed four owner blockers. They were resolved on December 7 (see
+[PROGRESS.md](PROGRESS.md)).
 
 ## Comparisons still owed
 

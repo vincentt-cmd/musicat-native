@@ -58,6 +58,21 @@ Read with these cautions:
 - Cold-open rows (after a restart and a dropped page cache) have the same relevance and are in
   the raw records. At T1, server start-to-healthy time was not yet recorded. It is from T2.
 
+## How results are reported
+
+Each tier gets four views (freeze amendment 9):
+
+- the main table;
+- NDCG@10 and top-1 per category;
+- paired bootstrap intervals against the best run in the tier;
+- worst-case failure counts by kind.
+
+The failure lists themselves name real tracks and stay local. Only patterns are described here.
+
+This is gate A's evidence ([decision gates](../../ROADMAP.md#decision-gates)). Placement (client
+or server) is gate B's question, so results are read per placement: embedded candidates against
+the local targets, servers against the remote target.
+
 ## Default configurations, all tiers
 
 Pending.

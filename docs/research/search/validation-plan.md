@@ -76,9 +76,20 @@ A separate set, never used to tune anything, kept beside the frozen set.
   what.
 - **Grades.** 3 is exactly what I meant, 2 is the right song in another cut I would accept, 1 is
   related (same artist or album), 0 is wrong. Reviewers may also mark "I can't tell".
-- **Tool.** A local, offline HTML review page in `musicat-search-bench` (not committed with data;
-  not published). It shows the query and the shuffled pooled rows (title, artist, album,
-  duration, year) and exports a JSON file of grades.
+- **Tool (built December 7).** `musicat-search-bench/scripts/review/`, local and offline, with no
+  network requests:
+  - `enter-queries.html`: the owner writes queries and seals them into a file with a SHA-256,
+    recorded here before any engine runs;
+  - `pool.py`: pools and blinds the results, and writes the page and a separate key;
+  - the generated `review.html`: keyboard grading (`3 2 1 0 ?`, auto-advance, `Shift+0` grades
+    the rest 0), identical rows grouped so they need one grade, autosave, export and resume;
+  - `score.py`: scores the grades.
+
+  Tested end to end with fake queries and grades. Query files, pages, keys and grades contain
+  library metadata and are git-ignored.
+- **Final evaluation set.** The human queries are never used for tuning. About 30%, chosen by a
+  hash of the query text, are **sealed**: graded with the rest but not scored until the final
+  decision. If anything is changed after the first scoring, one untouched check remains.
 - **Agreement.** Where two people grade, report Cohen's weighted kappa on a 40-query overlap.
   Where only the owner grades, say so.
 - **Automatic vs human.** On the 20 calibration queries, report how often the automatic grade
@@ -86,10 +97,21 @@ A separate set, never used to tune anything, kept beside the frozen set.
 
 ### 2.3 Reporting
 
-NDCG@10, top-1 and MRR on the human set per candidate at T2. The headline is whether the
-candidate ordering and the +0.05 margins agree with the frozen benchmark. Because about 160
-queries is small, report a paired bootstrap 95% interval for each NDCG@10 difference that the
-decision rule uses (10,000 resamples, fixed seed).
+Aggregate NDCG alone is not enough. Both the frozen results and the human set are reported with
+these, from the shared `stats.py`:
+
+- **Per category** (frozen set) or **per source** (human set: owner's queries, calibration,
+  disagreement): NDCG@10, top-1, acceptable-1 (human: rank 1 graded 3 or 2), MRR, zero-result
+  rate and wrong-cut-first.
+- **Paired 95% bootstrap intervals** (10,000 resamples, fixed seed) for NDCG@10 differences
+  against the best candidate in the tier, and for every difference the decision rule uses.
+- **Worst-case failures**: per candidate, the queries it fails (nothing found, wrong cut first,
+  no correct row in the top 10, or rank 1 judged wrong) that other candidates get right, ordered
+  by how many others got them right. These name real tracks, so the lists stay local. The docs
+  report their counts and patterns and quote only public MusicBrainz rows.
+
+The headline question is whether the candidate ordering and the +0.05 margins agree with the
+frozen benchmark.
 
 ## 3. Recording-identity evaluation
 
@@ -152,12 +174,28 @@ candidate's ranking confuses them. It cannot show how hand-tagged uploads behave
 lack ISRCs and carry inconsistent titles. The T0 group is the only real-upload evidence, and it
 is small.
 
-## 4. Order of work
+## 4. Order of work and scope
 
-1. The frozen default and tuned runs finish, and their results are written up without a winner.
-2. Sensitivity re-scoring (1.2). It is automatic and needs no new data.
-3. The review tool, then the owner writes queries and grades. This needs the owner's time and
-   is scheduled with them.
-4. The MusicBrainz full dump, identity groups, human check, then identity tasks.
-5. A combined report: the frozen results, sensitivity, the human set and identity, each with its
-   limitations ([limitations](limitations.md)). A winner is proposed only after this.
+Sections 1–2 serve gate A (internal search, [0004](../../decisions/0004-library-search-engine.md)).
+Section 3 serves gate C (recording identity, [0009](../../decisions/0009-recording-identity.md)).
+The gates are decided separately ([roadmap](../../ROADMAP.md#decision-gates)), so neither waits
+for the other.
+
+Gate A:
+
+1. The frozen default and tuned runs finish, and are written up without a winner.
+2. Sensitivity re-scoring (1.2): automatic, cheap, and aimed at the couplings that could reverse
+   the ordering.
+3. The owner writes and seals queries (any time; independent of 1–2). Then candidates run on
+   them, and the owner grades the review page.
+4. Gate A's proposal: the frozen results, sensitivity and the human set, with limitations.
+
+Gate C, in parallel:
+
+1. The MusicBrainz full dump, about 500 identity groups, and the human check of 100.
+2. Matchers A–D (section 3.2, task 1). Then version-aware search (task 2) on gate A's finalists
+   only, not on every candidate.
+
+Not done unless a must-have result is close to a threshold: a second reviewer, the L-strict
+variant beyond T2, identity groups beyond about 500, and the playback-invariant task (task 3).
+Task 3 is already guaranteed by stable ids in the data model.

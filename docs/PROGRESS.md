@@ -4,6 +4,21 @@ The newest entry is first. Each entry says what was done, what was verified and 
 is open, so that work can resume from this file without the conversation that produced it.
 Append a new entry; do not rewrite an old one.
 
+## December 7, 2026: four decision gates; blind review tool ready
+
+- The owner asked for internal search, local-first sync, recording identity and federated search
+  to be separate decision gates that do not block each other. They are now gates A–D in
+  [ROADMAP](ROADMAP.md#decision-gates), with records 0004, 0008 (new), 0009 (new) and 0005. Each
+  gate lists its must-have evidence. Lower-value experiments run only if a must-have result is
+  close to a threshold.
+- The blind review tool is built and self-tested (`musicat-search-bench/scripts/review/`).
+  **Waiting on the owner:** open `enter-queries.html`, write and seal about 60–100 queries
+  before seeing any results, and hand over the file.
+- Reporting now includes per-category tables, paired bootstrap intervals and worst-case failures
+  (freeze amendment 9; the criteria are unchanged). The human queries are a final set, never
+  tuned on, with about 30% sealed until the final decision.
+- The frozen default runs continue. No winner is selected.
+
 ## December 7, 2026: phase 2, frozen benchmark running; validation phase planned
 
 Production untouched. Every run is local in WSL (`Ubuntu-24.04`, user `bench`, `~/msb`). The
