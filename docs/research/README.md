@@ -25,6 +25,7 @@ Read the relevant documents before planning or implementation. These are dated r
 | [Local-first sync](local-first-sync.md), [Recording identity](recording-identity.md), [Backend](backend-architecture.md) | December 7 research feeding ADRs 0008, 0009, 0005 and 0007 |
 | [Audio playback](audio-playback.md), [Recommendations](recommendations.md), [Listen Together](listen-together.md) | December 7 research kept for later milestones |
 | [Research checked against code](research-vs-code.md) | Conflicts and defects found, plus first milestones for audio, recommendations and Listen Together |
+| [Security findings](security-findings.md) | Prioritised security and data-integrity findings, with where each fix stands |
 
 Current state is in [ARCHITECTURE.md](../ARCHITECTURE.md), the order of work in [ROADMAP.md](../ROADMAP.md), what has been done in [PROGRESS.md](../PROGRESS.md) and technology choices in [decisions/](../decisions/README.md).
 

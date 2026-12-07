@@ -87,7 +87,20 @@ Pending.
 
 ## Change visibility, concurrency, permissions (T2)
 
-Pending.
+Partial, default configurations. Measured December 7, 2026. 30 s per run, harness client pinned
+apart from the server (freeze amendment 6).
+
+| Engine | Clients | Result | Queries/s | p50 | p95 | p99 |
+|---|---|---|---|---|---|---|
+| Meilisearch | 8 | completed | 4,258 | 1.68 ms | 3.36 ms | 4.44 ms |
+| Typesense | 1 | completed | 356 | 1.43 ms | 8.51 ms | 28.2 ms |
+| Typesense | **8** | **failed: `408 Request Timeout` from the server, about 48 s into the leak and concurrency step; run stopped at the first error** | none | none | none | none |
+| Typesense | 32 | completed | 2,490 | 8.96 ms | 33.1 ms | 79.6 ms |
+
+The Typesense failure at 8 clients is a result, recorded as first seen (freeze amendment 10). Its
+32-client run, made just after, completed. A rerun with error counting follows the default runs
+and will appear as its own row, labelled "rerun", without replacing this one. The other rows are
+completed in full when the default runs finish.
 
 ## Client-sync payload
 

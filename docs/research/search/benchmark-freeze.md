@@ -137,3 +137,12 @@ Each amendment says when it was made relative to the runs, and whether it can ch
    held-out half stays the frozen benchmark's evaluation set. The human-reviewed queries
    ([validation plan](validation-plan.md)) are a separate final set, and neither is ever used
    for tuning.
+10. **A concurrency run that fails is a result, and a rerun is reported beside it** (December 7,
+    during the default runs, at the owner's instruction). Typesense's default configuration at
+    T2 with 8 concurrent clients failed: the server answered `408 Request Timeout` and the harness
+    stopped that run at the first error, as built. That failure is recorded in
+    [benchmark-results.md](benchmark-results.md) as it happened and is never replaced. After the
+    default runs finish, the harness's concurrency mode is changed to count errors and keep going,
+    and that one run is repeated once, reported in its own row and labelled as a rerun. Other
+    concurrency runs are not repeated. The error count becomes part of every concurrency result
+    from then on; runs made before the change report it as "stopped at first error, none seen".

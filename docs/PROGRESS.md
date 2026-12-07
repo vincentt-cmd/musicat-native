@@ -4,6 +4,30 @@ The newest entry is first. Each entry says what was done, what was verified and 
 is open, so that work can resume from this file without the conversation that produced it.
 Append a new entry; do not rewrite an old one.
 
+## December 7, 2026: owner-approved fixes prepared; security findings recorded
+
+The owner approved seven items. All are on unmerged branches, and nothing is deployed:
+
+- **Lyrics lock race** (live in media v17): music-app draft PR #3, `lyrics-lock-guard`. Lease-
+  and lock-checked RPCs for every publish. Deno unit tests pass; SQL and concurrent Postgres
+  tests are written and wait for the benchmark to end. The job-row lease check and the attempts
+  cap are a follow-up the PR #13 session is writing, stacked on #3.
+- **`track_removals` leak**: music-app branch `track-removals-privacy` (local). Listeners read
+  only removals of songs that were shared when they left. Migration `20261207130000`, not
+  applied.
+- **Duplicates**: music-app branch `duplicates-non-destructive` (local) hides copies instead
+  of merging, revokes `merge_track_history`, and allows deletion only of unreferenced hidden
+  copies. Desktop local branch `musicat-duplicates-no-merge` removes "Keep the best copy".
+- **Musicat radio** (Liner-independent): native branch `musicat-radio` from #9, Sonora's
+  `Radio` trait, deterministic, no machine learning. Backlog item 9, coordinated with the
+  product session.
+- **Security findings**, prioritised: [security-findings.md](research/security-findings.md).
+  Listen Together's unrestricted broadcasting and delayed revocation are P1.
+- **PR #8 / #13**: #8 was merged into #13 by an ordinary merge (f1cad6a8), with no force-push.
+  Verified: #13 contains #8's head, and the seven research files are byte-identical.
+- **Benchmark**: the Typesense 8-client timeout at T2 is recorded as a result, and the rerun
+  will be reported separately (freeze amendment 10). The default runs continue at T3.
+
 ## December 7, 2026: research reports reconciled with ADRs; two of my own errors corrected
 
 - The seven December 7 research files are preserved under `docs/research/`, byte-identical to
