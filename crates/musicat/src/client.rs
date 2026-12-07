@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -9,8 +10,8 @@ use music::{
     PlaylistDetail, ReleaseDate, SavedArtist, SignInFailure, SignInProblem, Track, TrackId,
     UserProfile,
 };
-use reqwest::StatusCode;
 use reqwest::header::AUTHORIZATION;
+use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -20,7 +21,7 @@ use crate::auth::{self, Credentials};
 const APIKEY: &str = "apikey";
 /// The columns Musicat Desktop lists a track with, which row-level security lets any signed-in
 /// account read for the tracks it may see.
-const COLUMNS: &str = "id,title,artist,album_artist,album,track_no,disc_no,duration,format,\
+pub(crate) const COLUMNS: &str = "id,title,artist,album_artist,album,track_no,disc_no,duration,format,\
                        lossless,sample_rate,bit_depth,bitrate,explicit,year";
 /// How many rows one listing request asks for, the page Musicat Desktop reads by.
 const PAGE: usize = 1000;
@@ -57,6 +58,12 @@ struct Shared {
     kept: tokio::sync::Mutex<Credentials>,
     /// The last listing of every track the account may see, and when it was read.
     listing: Mutex<Option<(Instant, Arc<Vec<Row>>)>>,
+    /// Set once the project has answered that it has no `add_playlist_item` function, so the
+    /// adds after it go straight to the table.
+    no_item_call: AtomicBool,
+    /// Set once the project has answered that it keeps no songs of other services in
+    /// playlists, so they are not asked for again.
+    no_externals: AtomicBool,
 }
 
 /// One row of `tracks`. Duration is in seconds and bitrate in kilobits a second.
@@ -193,6 +200,8 @@ impl MusicatClient {
             user_id: credentials.user_id.clone(),
             kept: tokio::sync::Mutex::new(credentials.clone()),
             listing: Mutex::new(None),
+            no_item_call: AtomicBool::new(false),
+            no_externals: AtomicBool::new(false),
         }));
         open.retain(|(held, _)| held != slug);
         open.push((slug.to_owned(), client.clone()));
@@ -277,27 +286,73 @@ impl MusicatClient {
 
     /// Reads rows of `table` through PostgREST, which answers only what row-level security
     /// lets this account see.
-    async fn rows<T: DeserializeOwned>(
+    pub(crate) async fn rows<T: DeserializeOwned>(
         &self,
         table: &str,
         query: &[(&str, String)],
     ) -> Result<Vec<T>> {
-        let token = self.token().await?;
-        let response = self
-            .0
-            .http
-            .get(format!("{}/rest/v1/{table}", self.0.server))
-            .query(query)
-            .header(APIKEY, &self.0.key)
-            .header(AUTHORIZATION, format!("Bearer {token}"))
-            .send()
-            .await
-            .map_err(lost)?;
-        checked(response, table)
+        self.send(Method::GET, table, query, None, None)
             .await?
             .json()
             .await
             .with_context(|| format!("cannot read what musicat answered for {table}"))
+    }
+
+    /// Sends one PostgREST request as this account: `path` under `/rest/v1`, with an optional
+    /// json body and `Prefer` header. A refusal comes back as a [`Refused`] in the error.
+    pub(crate) async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<serde_json::Value>,
+        prefer: Option<&str>,
+    ) -> Result<reqwest::Response> {
+        let token = self.token().await?;
+        let mut request = self
+            .0
+            .http
+            .request(method, format!("{}/rest/v1/{path}", self.0.server))
+            .query(query)
+            .header(APIKEY, &self.0.key)
+            .header(AUTHORIZATION, format!("Bearer {token}"));
+        if let Some(prefer) = prefer {
+            request = request.header("Prefer", prefer);
+        }
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        checked(request.send().await.map_err(lost)?, path).await
+    }
+
+    /// Whether the project may have the `add_playlist_item` function.
+    pub(crate) fn has_item_call(&self) -> bool {
+        !self.0.no_item_call.load(Ordering::Relaxed)
+    }
+
+    /// Where it is noted that the project has no `add_playlist_item` function.
+    pub(crate) fn item_call_missing(&self) -> &AtomicBool {
+        &self.0.no_item_call
+    }
+
+    /// Whether the project may keep songs of other services in playlists.
+    pub(crate) fn has_externals(&self) -> bool {
+        !self.0.no_externals.load(Ordering::Relaxed)
+    }
+
+    /// Where it is noted that the project keeps no songs of other services in playlists.
+    pub(crate) fn externals_missing(&self) -> &AtomicBool {
+        &self.0.no_externals
+    }
+
+    /// The id of the signed-in account.
+    pub(crate) fn user_id(&self) -> &str {
+        &self.0.user_id
+    }
+
+    /// What the account is called where a name is shown.
+    pub(crate) async fn label(&self) -> String {
+        self.0.kept.lock().await.label()
     }
 
     /// Calls the `media` function with `body`, the one endpoint Musicat's clients ask for
@@ -407,7 +462,7 @@ impl MusicatClient {
         format!("{}/functions/v1/cover?id={id}", self.0.server)
     }
 
-    fn track_of(&self, row: &Row) -> Track {
+    pub(crate) fn track_of(&self, row: &Row) -> Track {
         let artist = row.artist.clone().unwrap_or_default();
         let album_artist = row.album_artist();
         Track {
@@ -592,9 +647,8 @@ impl MusicApi for MusicatClient {
         Ok(HashMap::new())
     }
 
-    /// Musicat's likes are not read yet, so nothing is starred.
     async fn saved_tracks(&self) -> Result<Vec<Track>> {
-        Ok(Vec::new())
+        self.liked().await
     }
 
     async fn all_tracks(&self) -> Result<Vec<Track>> {
@@ -602,8 +656,8 @@ impl MusicApi for MusicatClient {
         Ok(rows.iter().map(|row| self.track_of(row)).collect())
     }
 
-    async fn set_track_saved(&self, _track_id: &str, _saved: bool) -> Result<()> {
-        anyhow::bail!("the musicat prototype does not change likes")
+    async fn set_track_saved(&self, track_id: &str, saved: bool) -> Result<()> {
+        self.set_liked(track_id, saved).await
     }
 
     async fn track(&self, track_id: &str) -> Result<Track> {
@@ -611,35 +665,36 @@ impl MusicApi for MusicatClient {
     }
 
     async fn playlists(&self) -> Result<Vec<Playlist>> {
-        Ok(Vec::new())
+        self.listed_playlists().await
     }
 
-    async fn create_playlist(&self, _name: &str) -> Result<String> {
-        anyhow::bail!("the musicat prototype has no playlists")
+    async fn create_playlist(&self, name: &str) -> Result<String> {
+        self.new_playlist(name).await
     }
 
-    async fn rename_playlist(&self, _playlist_id: &str, _name: &str) -> Result<()> {
-        anyhow::bail!("the musicat prototype has no playlists")
+    async fn rename_playlist(&self, playlist_id: &str, name: &str) -> Result<()> {
+        self.name_playlist(playlist_id, name).await
     }
 
-    async fn delete_playlist(&self, _playlist_id: &str) -> Result<()> {
-        anyhow::bail!("the musicat prototype has no playlists")
+    async fn delete_playlist(&self, playlist_id: &str) -> Result<()> {
+        self.drop_playlist(playlist_id).await
     }
 
+    /// Every playlist the account may open is listed, so none can be taken out of the list.
     async fn remove_playlist_from_library(&self, _playlist_id: &str) -> Result<()> {
-        anyhow::bail!("the musicat prototype has no playlists")
+        anyhow::bail!("musicat lists every playlist shared with the account")
     }
 
     async fn add_playlist_to_library(&self, _playlist_id: &str) -> Result<()> {
-        anyhow::bail!("the musicat prototype has no playlists")
+        anyhow::bail!("musicat lists every playlist shared with the account")
     }
 
-    async fn add_track_to_playlist(&self, _playlist_id: &str, _track_id: &str) -> Result<()> {
-        anyhow::bail!("the musicat prototype has no playlists")
+    async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
+        self.add_to_playlist(playlist_id, track_id).await
     }
 
-    async fn remove_track_from_playlist(&self, _playlist_id: &str, _track_id: &str) -> Result<()> {
-        anyhow::bail!("the musicat prototype has no playlists")
+    async fn remove_track_from_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
+        self.take_from_playlist(playlist_id, track_id).await
     }
 
     async fn saved_albums(&self) -> Result<Vec<Album>> {
@@ -702,15 +757,16 @@ impl MusicApi for MusicatClient {
     }
 
     async fn playlist(&self, playlist_id: &str) -> Result<PlaylistDetail> {
-        anyhow::bail!("musicat has no playlist {playlist_id}")
+        self.opened_playlist(playlist_id).await
     }
 
-    async fn playlist_tracks(&self, _playlist_id: &str) -> Result<Vec<Track>> {
-        Ok(Vec::new())
+    async fn playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>> {
+        Ok(self.opened_playlist(playlist_id).await?.tracks)
     }
 
-    async fn playlist_covers(&self, _playlist_id: &str, _wanted: usize) -> Result<Vec<String>> {
-        Ok(Vec::new())
+    async fn playlist_covers(&self, playlist_id: &str, wanted: usize) -> Result<Vec<String>> {
+        let tracks = self.opened_playlist(playlist_id).await?.tracks;
+        Ok(music::distinct_covers(&tracks, wanted))
     }
 
     /// Searches the listing itself, as Musicat Desktop does, since the project has no search
@@ -761,19 +817,67 @@ pub(crate) async fn checked(response: reqwest::Response, what: &str) -> Result<r
                 .context("musicat asked to sign in again"),
         );
     }
-    let said = response
-        .json::<serde_json::Value>()
-        .await
-        .ok()
-        .and_then(|body| {
-            let text = body.get("error").or_else(|| body.get("message"))?;
-            text.as_str().map(str::to_owned)
-        });
-    match said {
-        Some(said) => Err(anyhow::anyhow!("musicat answered {status}: {said}")),
-        None => Err(anyhow::anyhow!("musicat answered {status}")),
+    let body = response.json::<serde_json::Value>().await.ok();
+    let text = |key: &str| {
+        let value = body.as_ref()?.get(key)?;
+        value.as_str().map(str::to_owned)
+    };
+    Err(Refused {
+        status,
+        code: text("code"),
+        said: text("error").or_else(|| text("message")),
+    }
+    .into())
+}
+
+/// What the project refused a request with: the status, the code PostgREST or Postgres names
+/// the reason by, and what it said.
+#[derive(Debug)]
+pub(crate) struct Refused {
+    status: StatusCode,
+    code: Option<String>,
+    said: Option<String>,
+}
+
+impl Refused {
+    /// The refusal behind `error`, when the project answered and refused.
+    pub(crate) fn of(error: &anyhow::Error) -> Option<&Self> {
+        error.chain().find_map(|cause| cause.downcast_ref())
+    }
+
+    fn coded(&self, codes: &[&str]) -> bool {
+        self.code
+            .as_deref()
+            .is_some_and(|code| codes.contains(&code))
+    }
+
+    /// The table, relation or function asked for is not on this project, as before one of
+    /// Musicat's database updates is applied.
+    pub(crate) fn missing(&self) -> bool {
+        self.coded(&["PGRST200", "PGRST202", "PGRST205", "42P01", "42883"])
+    }
+
+    /// The row is already there.
+    pub(crate) fn duplicate(&self) -> bool {
+        self.coded(&["23505"]) || self.status == StatusCode::CONFLICT
+    }
+
+    /// Row-level security or the function itself says this account may not.
+    pub(crate) fn forbidden(&self) -> bool {
+        self.coded(&["42501", "P0002"]) || self.status == StatusCode::FORBIDDEN
     }
 }
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.said {
+            Some(said) => write!(f, "musicat answered {}: {said}", self.status),
+            None => write!(f, "musicat answered {}", self.status),
+        }
+    }
+}
+
+impl std::error::Error for Refused {}
 
 /// A request that never got an answer, without the address it went to.
 pub(crate) fn lost(error: reqwest::Error) -> anyhow::Error {
