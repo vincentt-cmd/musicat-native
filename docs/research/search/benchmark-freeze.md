@@ -91,4 +91,41 @@ best on the tuning half by NDCG@10 at T2.
 
 ## Amendments
 
-None yet.
+Each amendment says when it was made relative to the runs, and whether it can change a result.
+
+1. **Freeze time.** The freeze commit (`323857b2`) is timestamped 03:06:35 Pacific, not "about
+   03:20" as written above. The order is unchanged: no candidate had been built or run.
+2. **Rust normaliser brought into line with `textnorm.py`** (before the default runs). The
+   harness's first parity check over the whole corpus found that the Rust mirror (`normalise.rs`)
+   folded differently from the Python that wrote the corpus and labels, in 1,113 of 4,001,200
+   fields and 190 version flags. Causes: Rust dropped every combining mark, where Python drops
+   only marks with a non-zero combining class (Myanmar and Thai spacing marks); Rust lowercased
+   character by character, missing the final-sigma rule; Rust counted marks and enclosed letter
+   symbols as word characters; and Rust cut a title at the first " - " even inside a bracket.
+   Only the Rust side changed. The corpus, queries, labels and `textnorm.py` are unchanged and
+   keep the hashes above. One field still differs: a row of random symbols, probably a Unicode
+   version difference. Effect: A1 and the tuned configurations fold queries as the labels assume.
+3. **How relevance is aggregated** (written before any T1–T3 result was seen; one T0 smoke
+   summary of PostgreSQL had been seen). The methodology names the metrics but not how query
+   groups combine. Headline relevance is the mean over answerable non-keystroke queries on the
+   held-out half. Keystroke prefixes are reported separately as instant search, because 930
+   prefixes would otherwise outweigh the 834 other queries. `nomatch` queries are scored by the
+   share that return anything. `degenerate` queries only have to return without error. A query
+   counts in a tier only if a grade-3 row exists inside that tier. Recall@10 divides by
+   min(10, grade-3 rows in the tier).
+4. **Tuning procedure** (fixed before any tuned run at T1–T3). The 10 variants per engine were
+   committed in `musicat-search-bench` (`scripts/tuning-grid.json`, commit `9d0dfe6`) before
+   any tuned or T2 result existed. Each runs once on the tuning half at T2. The best by NDCG@10
+   there is the tuned configuration reported, and it then runs in full on every tier.
+5. **No tuned runs for A0, A0f, A0d or A1.** They have no knobs. Their "tuned" row would repeat
+   the default.
+6. **Core pinning.** The process holding the candidate (a server, or the harness with an
+   embedded engine) runs on CPUs 0–7: four physical cores and their SMT siblings. A server's
+   client runs on CPUs 8–15.
+7. **Client-sync payload approximation.** The corpus has no format, lossless, sample rate, bit
+   depth, bitrate, explicit, track or disc values for MusicBrainz rows. The payload measurement
+   fills them deterministically from the id, in the T0 library's proportions, so that each row
+   has the listing's 15 columns. The real listing's bytes can differ slightly.
+8. **Smoke tests.** Before the default runs, every engine ran once on T0 in both configurations
+   to check that it works. Build and latency figures of those runs were seen. Relevance was seen
+   for PostgreSQL only. Smoke results are not reported.
