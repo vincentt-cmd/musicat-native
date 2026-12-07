@@ -4206,6 +4206,7 @@ name = "logic"
 version = "0.52.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "fastrand",
  "futures",
  "log",
@@ -4565,6 +4566,27 @@ dependencies = [
  "tempfile",
  "tokio",
  "widevine",
+]
+
+[[package]]
+name = "musicat"
+version = "0.52.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "engine",
+ "env_logger",
+ "log",
+ "logic",
+ "lyrics",
+ "music",
+ "reqwest 0.13.5",
+ "rodio",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sound",
+ "tokio",
 ]
 
 [[package]]
@@ -7323,6 +7345,7 @@ dependencies = [
  "log",
  "lyric-sources",
  "music",
+ "musicat",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",

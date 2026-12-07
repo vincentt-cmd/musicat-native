@@ -544,6 +544,14 @@ pub trait MusicApi: Send + Sync {
 pub trait LyricsProvider: Send + Sync {
     fn name(&self) -> &'static str;
     async fn search(&self, query: &LyricsQuery) -> Result<Vec<LyricsHit>>;
+
+    /// Whether this source alone may be asked about `track`, because the track belongs to a
+    /// service that decides itself where its title and artist may go. While any source says
+    /// so, no other source is asked about the track and no other source's stored sheet is shown
+    /// for it, whatever this one answers, even nothing or an error.
+    fn sole(&self, _track: &TrackKey) -> bool {
+        false
+    }
 }
 
 /// What an engine is started with. `equalizer` is shared rather than copied: the engine keeps

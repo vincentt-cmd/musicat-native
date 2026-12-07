@@ -1,0 +1,148 @@
+//! Musicat as a music source: the uploads an account may see, played from the upload itself,
+//! with the lyrics Musicat keeps for each. It talks to Musicat's existing Supabase project the
+//! way Musicat Desktop does and changes nothing there.
+
+pub(crate) mod auth;
+mod client;
+mod lyrics;
+mod playback;
+
+use std::sync::Arc;
+
+use anyhow::Result;
+use async_trait::async_trait;
+use music::{
+    Catalog, Features, MusicApi as _, MusicProvider, PromptSink, ProviderSession, Shape, SignIn,
+    SignInFailure, SignInProblem,
+};
+
+pub use client::MusicatClient;
+pub use lyrics::MusicatLyrics;
+
+/// The name the provider and its lyrics source go by. It is saved in settings and in the lyrics
+/// cache, so it must not change.
+pub(crate) const NAME: &str = "Musicat";
+/// The slug of the provider and of its one account.
+pub(crate) const SLUG: &str = "musicat";
+
+/// What a link to one track starts with, ahead of the track's id.
+pub(crate) const TRACK_LINK: &str = "musicat://track/";
+
+/// The Musicat account. There is one project, so the provider keeps one account.
+#[derive(Default)]
+pub struct MusicatProvider;
+
+impl MusicatProvider {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+#[async_trait]
+impl MusicProvider for MusicatProvider {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn slug(&self) -> &'static str {
+        SLUG
+    }
+
+    /// The server field of the dialog names the project, and the username field takes the
+    /// account's email.
+    fn sign_in_options(&self) -> Vec<SignIn> {
+        vec![SignIn::Credentials {
+            server: String::new(),
+            username: String::new(),
+            password: String::new(),
+        }]
+    }
+
+    fn stored(&self) -> bool {
+        auth::load(SLUG).is_some()
+    }
+
+    fn account_name(&self) -> Option<String> {
+        auth::load(SLUG).map(|credentials| credentials.label())
+    }
+
+    /// The project's host.
+    fn reach(&self) -> Option<String> {
+        let server = auth::load(SLUG)?.server;
+        let host = server
+            .split_once("://")
+            .map_or(server.as_str(), |(_, rest)| rest);
+        let host = host.split(['/', ':', '?']).next()?;
+        (!host.is_empty()).then(|| host.to_owned())
+    }
+
+    fn link(&self, link: &str) -> Option<music::link::Linked> {
+        let id = link.trim().strip_prefix(TRACK_LINK)?;
+        (!id.is_empty()).then(|| music::link::Linked::Track(id.to_owned()))
+    }
+
+    /// Opens the kept sign-in. A project that is only out of reach keeps the account, and one
+    /// that refuses the session asks for the sign-in again.
+    async fn restore(&self) -> Result<Option<ProviderSession>> {
+        let Some(credentials) = auth::load(SLUG) else {
+            return Ok(None);
+        };
+        let client = MusicatClient::open(SLUG, &credentials);
+        match client.profile().await {
+            Ok(profile) => Ok(Some(session(client, profile))),
+            Err(error) if music::trouble::offline(&format!("{error:#}")) => Err(error),
+            Err(error) if error.downcast_ref::<SignInFailure>().is_some() => {
+                log::warn!("musicat: the project refused the stored session");
+                Err(SignInFailure(SignInProblem::Credentials).into())
+            }
+            Err(error) => {
+                log::warn!("musicat: the stored session is no longer usable: {error:#}");
+                Ok(None)
+            }
+        }
+    }
+
+    /// Signs in with the account's email and password, the way Musicat Desktop does.
+    async fn sign_in(
+        &self,
+        method: SignIn,
+        _prompt: PromptSink,
+        _input: music::InputSource,
+    ) -> Result<ProviderSession> {
+        let SignIn::Credentials {
+            server,
+            username,
+            password,
+        } = method
+        else {
+            anyhow::bail!("musicat signs in with an email and password")
+        };
+        let (server, key) = auth::project(&server)?;
+        let credentials = client::authenticate(&server, &key, username.trim(), &password).await?;
+        auth::store(SLUG, &credentials)?;
+        MusicatClient::close(SLUG);
+        let client = MusicatClient::open(SLUG, &credentials);
+        let profile = client.profile().await?;
+        Ok(session(client, profile))
+    }
+
+    /// Forgets the sign-in on this computer. The session is left alone on the project, so it
+    /// runs out there by itself.
+    fn sign_out(&self) {
+        MusicatClient::close(SLUG);
+        auth::forget(SLUG);
+    }
+}
+
+/// A signed-in session. The library is everything the account may see, which only the owner
+/// changes, and only by uploading.
+fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSession {
+    ProviderSession {
+        profile,
+        features: Features::default(),
+        api: Arc::new(client.clone()),
+        playback: playback::factory(client),
+        shape: Shape::Catalog(Catalog::Fixed),
+        authenticated: true,
+    }
+}

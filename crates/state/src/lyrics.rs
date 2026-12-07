@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
-use logic::lyrics::{awaits_better, gather, ordered_with_romanizer};
+use logic::lyrics::{allowed, awaits_better, gather, ordered_with_romanizer, sole};
 use lyrics::LOCAL;
 use lyrics::romanize::{Romanizer, Scripts};
 use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId, TrackKey, WritingSystem};
@@ -342,7 +342,7 @@ impl Lyrics {
         // A file's own lyrics are never cached, so an edit to its tags shows on the next play.
         if !self.reads_file(&id, cx)
             && let Some(found) = self.recall(&id)
-            && found.usable(&query, &self.enabled_providers)
+            && found.usable(&query, &self.enabled_under(query.track.as_ref()))
             && self
                 .asked(&id, cx)
                 .iter()
@@ -476,8 +476,8 @@ impl Lyrics {
     /// follows, which its settings observer keeps current.
     fn ranking(&self, query: LyricsQuery) -> Ranking {
         Ranking {
+            enabled: self.enabled_under(query.track.as_ref()),
             query,
-            enabled: self.enabled_providers.clone(),
             priority: self.priority.clone(),
             worded_first: self.worded_first,
             scripts: self.scripts,
@@ -487,7 +487,7 @@ impl Lyrics {
     /// Whether `ranking` is what [`Self::ranking`] makes now for `track` under `id`, compared
     /// field by field instead of built.
     fn ranks_now(&self, ranking: &Ranking, track: &Track, id: &str, cx: &App) -> bool {
-        ranking.enabled == self.enabled_providers
+        ranking.enabled == self.enabled_under(ranking.query.track.as_ref())
             && ranking.priority == self.priority
             && ranking.worded_first == self.worded_first
             && ranking.scripts == self.scripts
@@ -615,7 +615,8 @@ impl Lyrics {
         let online = self.online(id, cx);
         let reads_file = self.reads_file(id, cx);
         let settings = self.settings.read(cx);
-        self.providers
+        let asked = self
+            .providers
             .iter()
             .filter(|provider| settings.lyrics_provider_enabled(provider.name()))
             .filter(|provider| match provider.name() == LOCAL {
@@ -623,7 +624,27 @@ impl Lyrics {
                 false => online,
             })
             .cloned()
-            .collect()
+            .collect();
+        let only = sole(&self.providers, self.track_key(id, cx).as_ref());
+        allowed(asked, only.as_deref(), |provider| provider.name())
+    }
+
+    /// The track `id` and the account it belongs to, when a signed-in provider keeps it.
+    fn track_key(&self, id: &str, cx: &App) -> Option<TrackKey> {
+        let provider = self.session.read(cx).slug_for(id)?;
+        Some(TrackKey {
+            provider,
+            id: id.to_owned(),
+        })
+    }
+
+    /// The enabled sources whose sheets may be shown for `track`: all of them, or only the
+    /// sources that alone answer for it.
+    fn enabled_under(&self, track: Option<&TrackKey>) -> Vec<String> {
+        let only = sole(&self.providers, track);
+        allowed(self.enabled_providers.clone(), only.as_deref(), |name| {
+            name.as_str()
+        })
     }
 
     /// Sources whose cached sheets may be shown and sources this lookup may contact.
@@ -635,6 +656,8 @@ impl Lyrics {
             .map(|provider| provider.name())
             .filter(|name| settings.lyrics_provider_enabled(name))
             .collect();
+        let only = sole(&self.providers, self.track_key(id, cx).as_ref());
+        let enabled = allowed(enabled, only.as_deref(), |name| *name);
         let mut asked = self.asked(id, cx);
         if crate::Network::offline(cx) {
             asked.retain(|provider| provider.name() == LOCAL);
@@ -643,11 +666,7 @@ impl Lyrics {
     }
 
     fn query(&self, track: &Track, id: &str, cx: &App) -> LyricsQuery {
-        let key = self.session.read(cx).slug_for(id).map(|provider| TrackKey {
-            provider,
-            id: id.to_owned(),
-        });
-        query_for(track, key)
+        query_for(track, self.track_key(id, cx))
     }
 
     /// Whether the services may be asked about this track, which a local file only allows when
