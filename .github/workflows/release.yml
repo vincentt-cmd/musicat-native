@@ -32,6 +32,7 @@ env:
 
 jobs:
   build:
+    if: vars.MUSICAT_RELEASES == 'true'
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -172,6 +173,7 @@ jobs:
   # signed after. This runs apart from the build because every request under the SignPath
   # Foundation certificate waits for a manual approval.
   windows:
+    if: vars.MUSICAT_RELEASES == 'true'
     name: "windows installer (${{ matrix.target }})"
     needs: build
     runs-on: ${{ matrix.os }}
@@ -282,6 +284,7 @@ jobs:
           if-no-files-found: error
 
   bundle:
+    if: vars.MUSICAT_RELEASES == 'true'
     name: macos app bundle
     needs: build
     runs-on: macos-15
@@ -554,6 +557,7 @@ jobs:
           if-no-files-found: error
 
   appimage:
+    if: vars.MUSICAT_RELEASES == 'true'
     name: "AppImage (${{ matrix.variant.arch }})"
     needs: build
     strategy:
@@ -760,7 +764,7 @@ jobs:
   # A nightly skips the Flatpak, since the one repository it publishes to is the stable channel.
   flatpak:
     name: "Flatpak (${{ matrix.variant.arch }})"
-    if: ${{ !inputs.nightly }}
+    if: vars.MUSICAT_RELEASES == 'true' && (!inputs.nightly)
     strategy:
       fail-fast: false
       matrix:
@@ -815,7 +819,7 @@ jobs:
 
   flatpak-repo:
     needs: flatpak
-    if: startsWith(github.ref, 'refs/tags/')
+    if: vars.MUSICAT_RELEASES == 'true' && (startsWith(github.ref, 'refs/tags/'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -907,7 +911,7 @@ jobs:
 
   release:
     needs: [build, windows, bundle, appimage, flatpak, flatpak-repo]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: vars.MUSICAT_RELEASES == 'true' && (startsWith(github.ref, 'refs/tags/'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -938,7 +942,7 @@ jobs:
             -f tag_name="$TAG" --jq .body > notes.md
           printf '\n[Code signing policy](https://github.com/%s#code-signing-policy)\n' "$GITHUB_REPOSITORY" >> notes.md
 
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: dist/*
           body_path: notes.md
@@ -952,7 +956,7 @@ jobs:
   # release freezes its tag and assets and retires the tag name for good, as it did to `nightly`.
   nightly:
     needs: [build, windows, bundle, appimage]
-    if: ${{ inputs.nightly }}
+    if: vars.MUSICAT_RELEASES == 'true' && (inputs.nightly)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1033,7 +1037,7 @@ jobs:
   # stable channel, to it.
   nix-stable:
     needs: release
-    if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
+    if: vars.MUSICAT_RELEASES == 'true' && (startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-'))
     permissions:
       contents: write
     uses: ./.github/workflows/nix.yml
@@ -1050,7 +1054,7 @@ jobs:
   # more than its caller grants, even for a job that never runs.
   nix-nightly:
     needs: nightly
-    if: ${{ inputs.nightly }}
+    if: vars.MUSICAT_RELEASES == 'true' && (inputs.nightly)
     permissions:
       contents: write
     uses: ./.github/workflows/nix.yml
@@ -1062,7 +1066,7 @@ jobs:
 
   announce:
     needs: release
-    if: startsWith(github.ref, 'refs/tags/')
+    if: vars.MUSICAT_RELEASES == 'true' && (startsWith(github.ref, 'refs/tags/'))
     uses: ./.github/workflows/announce.yml
     secrets: inherit
     with:
@@ -1071,7 +1075,7 @@ jobs:
   # Refreshes nightly from the published executables when main still matches the release.
   refresh-nightly:
     needs: release
-    if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
+    if: vars.MUSICAT_RELEASES == 'true' && (startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-'))
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -1087,7 +1091,7 @@ jobs:
   # pushes sonora-nightly-bin with, since one AUR account maintains both.
   aur:
     needs: release
-    if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
+    if: vars.MUSICAT_RELEASES == 'true' && (startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-'))
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     defaults:

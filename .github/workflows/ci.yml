@@ -1,5 +1,12 @@
 name: ci
 
+# Musicat's checks, on Sonora's workflow. Pull requests run the Linux lint and tests and the
+# Windows lint. The Windows executable builds when the workflow is run by hand. The macOS lint
+# and every other build target stay off until the repository variables below turn them on:
+#   MUSICAT_MACOS_LINT     "true" lints the macOS code as Sonora does, on GitHub's macOS runners
+#   MUSICAT_BUILD_TARGETS  a JSON list of {target, os, arch, setup} to build, Sonora's list below
+#   MUSICAT_INSTALLER      "true" packages the Windows installer, once it has Musicat's own app id
+
 # A change that only touches prose, issue templates or bot configuration cannot change what
 # compiles, so it skips the run entirely.
 on:
@@ -42,7 +49,7 @@ jobs:
     name: ${{ matrix.name }}
     if: >-
       !startsWith(github.head_ref, 'release/') &&
-      !contains(github.event.head_commit.message, 'from sonorahq/release/')
+      !contains(github.event.head_commit.message, 'from vincentt-cmd/release/')
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
@@ -62,7 +69,7 @@ jobs:
 
       # Restores the packages' files instead of installing them with apt.
       - name: system dependencies
-        uses: awalsh128/cache-apt-pkgs-action@009d70260b0f2e115cfa77447f8bd04c8e797064 # v2.0.0
+        uses: awalsh128/cache-apt-pkgs-action@54581a8d1a80cd2e5c3a14980b06d1d12531a9a0 # v2.0.1
         with:
           packages: >-
             build-essential pkg-config cmake mold
@@ -95,7 +102,7 @@ jobs:
 
       # nextest runs the tests of every binary in parallel instead of one binary after another,
       # and skips the rustdoc pass for doctests the workspace does not have.
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         if: matrix.task == 'test'
         with:
           tool: cargo-nextest
@@ -120,7 +127,7 @@ jobs:
     name: clippy on x86_64-pc-windows-msvc
     if: >-
       !startsWith(github.head_ref, 'release/') &&
-      !contains(github.event.head_commit.message, 'from sonorahq/release/')
+      !contains(github.event.head_commit.message, 'from vincentt-cmd/release/')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -155,8 +162,9 @@ jobs:
   touches-macos:
     name: touches macos
     if: >-
+      vars.MUSICAT_MACOS_LINT == 'true' &&
       !startsWith(github.head_ref, 'release/') &&
-      !contains(github.event.head_commit.message, 'from sonorahq/release/')
+      !contains(github.event.head_commit.message, 'from vincentt-cmd/release/')
     runs-on: ubuntu-latest
     outputs:
       macos: ${{ steps.decide.outputs.macos }}
@@ -196,11 +204,12 @@ jobs:
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings
 
+  # Musicat builds the Windows executable by hand only, for trying a commit.
   build:
     name: ${{ matrix.target }}
     if: >-
-      github.event_name != 'pull_request' &&
-      !contains(github.event.head_commit.message, 'from sonorahq/release/')
+      github.event_name == 'workflow_dispatch' &&
+      !contains(github.event.head_commit.message, 'from vincentt-cmd/release/')
     runs-on: ${{ matrix.os }}
     env:
       RUSTC_WRAPPER: sccache
@@ -210,25 +219,15 @@ jobs:
       SOURCE_DATE_EPOCH: "315532800"
     strategy:
       fail-fast: false
+      # Windows x64 alone until MUSICAT_BUILD_TARGETS names more. Sonora builds these:
+      #   {"target":"x86_64-unknown-linux-gnu","os":"ubuntu-22.04"}
+      #   {"target":"aarch64-unknown-linux-gnu","os":"ubuntu-22.04-arm"}
+      #   {"target":"aarch64-apple-darwin","os":"macos-15"}
+      #   {"target":"x86_64-apple-darwin","os":"macos-15"}
+      #   {"target":"x86_64-pc-windows-msvc","os":"windows-latest","arch":"x64compatible","setup":"Sonora-Setup"}
+      #   {"target":"aarch64-pc-windows-msvc","os":"windows-11-arm","arch":"arm64","setup":"Sonora-Setup-arm64"}
       matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-22.04
-          - target: aarch64-unknown-linux-gnu
-            os: ubuntu-22.04-arm
-          - target: aarch64-apple-darwin
-            os: macos-15
-          # Apple silicon cross-compiles for Intel faster than GitHub's Intel runners build natively.
-          - target: x86_64-apple-darwin
-            os: macos-15
-          - target: x86_64-pc-windows-msvc
-            os: windows-latest
-            arch: x64compatible
-            setup: Sonora-Setup
-          - target: aarch64-pc-windows-msvc
-            os: windows-11-arm
-            arch: arm64
-            setup: Sonora-Setup-arm64
+        include: ${{ fromJSON(vars.MUSICAT_BUILD_TARGETS || '[{"target":"x86_64-pc-windows-msvc","os":"windows-latest","arch":"x64compatible","setup":"Musicat-Native-Setup"}]') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -315,17 +314,19 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           case "$RUNNER_OS" in
-            Windows) cp "target/$TARGET/release/sonora.exe" "dist/sonora-${GITHUB_SHA:0:7}-$TARGET.exe" ;;
-            *)       cp "target/$TARGET/release/sonora" "dist/sonora-${GITHUB_SHA:0:7}-$TARGET" ;;
+            Windows) cp "target/$TARGET/release/sonora.exe" "dist/musicat-native-${GITHUB_SHA:0:7}-$TARGET.exe" ;;
+            *)       cp "target/$TARGET/release/sonora" "dist/musicat-native-${GITHUB_SHA:0:7}-$TARGET" ;;
           esac
 
+      # packaging/windows/sonora.iss is still Sonora's installer, with Sonora's app id, so running
+      # it would upgrade an installed Sonora. It stays off until it carries Musicat's own.
       - name: install Inno Setup
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && vars.MUSICAT_INSTALLER == 'true'
         shell: pwsh
         run: choco install innosetup --yes --no-progress
 
       - name: build the Windows installer
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && vars.MUSICAT_INSTALLER == 'true'
         shell: pwsh
         env:
           TARGET: ${{ matrix.target }}
@@ -342,6 +343,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
-          name: build-${{ matrix.target }}
+          name: musicat-native-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error

@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   label:
+    if: vars.MUSICAT_BOTS == 'true'
     runs-on: ubuntu-latest
 
     steps:
