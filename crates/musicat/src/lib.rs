@@ -5,6 +5,7 @@
 pub(crate) mod auth;
 mod client;
 mod collection;
+mod home;
 mod invite;
 mod lyrics;
 mod playback;

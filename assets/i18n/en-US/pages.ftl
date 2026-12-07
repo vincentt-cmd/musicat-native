@@ -186,6 +186,7 @@ home-most-played = Most played
 home-favorite-albums = Favorite albums
 home-artists = Artists
 home-collection-albums = Albums from your collection
+home-from-library = From the library
 
 # powerbar (quick search)
 powerbar-title = Quick search
