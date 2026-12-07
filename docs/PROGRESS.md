@@ -4,6 +4,28 @@ The newest entry is first. Each entry says what was done, what was verified and 
 is open, so that work can resume from this file without the conversation that produced it.
 Append a new entry; do not rewrite an old one.
 
+## December 7, 2026: owner decisions on the reconciliation; two questions answered from code
+
+The owner approved the reconciliation's approach: Sonora's implementation takes precedence over
+the research's assumptions. Decisions and directions are in
+[reconciliation section 8](research/architecture-reconciliation.md#8-owner-decisions-and-follow-up-findings-december-7)
+and the [roadmap](ROADMAP.md#investigations-approved-december-7).
+
+### Verified, and how
+
+| Finding | How |
+|---|---|
+| The Musicat provider keeps no audio in the vault: no shelf, `Recording::through` | `crates/musicat/src/playback.rs`, `engine::Fetch::shelf` default, `crates/music/src/vault.rs` |
+| Jellyfin and Plex scope their shelves per account with `within`; Spotify, Apple Music and Deezer do not | `.shelf(` call sites |
+| Position = samples drawn by the output since the track started, updated every 64 samples, with no output-latency correction; default device buffer 2048 frames (about 43 ms at 48 kHz) | `Mark::at`, `Sink::played`, `crates/sound/src/output/mod.rs` |
+| The session server is published: `sonorahq/sonora-sessions`, Rust, AGPL-3.0, with a Dockerfile | `gh api repos/sonorahq/sonora-sessions` |
+
+### Open
+
+- Session client review, lyrics queue fault test, PowerSync feasibility check, loopback
+  measurement of position against the speaker.
+- Desktop: replace the silent YouTube stand-in with a listener's choice.
+
 ## December 7, 2026: long-term research preserved and reconciled
 
 Branch `docs/architecture-synthesis`, stacked on #8. Docs only. No code, migration, dependency

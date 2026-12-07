@@ -76,13 +76,32 @@ decided. **Experiment** = bounded test that produces evidence and changes nothin
 | Track | In force | Proposed | Next experiment or step | Waits for |
 |---|---|---|---|---|
 | Recording identity | Exact playback by upload UUID (0002) | The research's identity vocabulary; recording, version, provider and asset links, nullable and additive | Gate C as planned | Nothing. Fingerprinting stays out until gate C and a rights decision. |
-| Local data and sync | Postgres authoritative (0001); Sonora's `state.sqlite` and `cache.sqlite` | A persistent, permission-scoped local catalogue; PowerSync against a custom cursor | Gate B as planned. The vendor comparison only after gate B chooses a resident catalogue. | Gate B. A change feed is a reviewed migration. |
-| Backend and workers | Edge Functions; durable jobs in Postgres (0006, 0007) | A dedicated worker; River or Graphile; Go only through a new record | Fault test of the existing `lyrics_jobs` queue on the local stack | A measured 0006 or 0007 trigger before any new host |
+| Local data and sync | Postgres authoritative (0001); Sonora's `state.sqlite` and `cache.sqlite` (FTS5 built in) | A persistent, permission-scoped local catalogue; PowerSync and a custom cursor are both gate B candidates | Gate B as planned, plus a PowerSync native-integration feasibility check (Rust client, packaging beside Sonora's SQLite, FTS5, revocation) | Gate B. A change feed is a reviewed migration. |
+| Backend and workers | Edge Functions; durable jobs in Postgres (0006, 0007) | A dedicated worker; River or Graphile; Go only through a new record | Approved: crash recovery, lease and idempotency test of `lyrics_jobs` on the local stack | A measured 0006 or 0007 trigger before any new host |
 | Search | Musicat first, outside sources in sections (0005 update) | Engine per placement (0004); fan-out mechanism (0005) | The frozen benchmark, unchanged; then the federated benchmark | Gates A and D |
-| Audio delivery and engine | R2 and signed URLs (0002); Sonora's Symphonia and CPAL engine with gapless, ranged seek and sealed kept tracks | Defined position semantics (decoded, queued, audible) shared by lyrics, rooms and play events | Measure the incumbent against the report's provisional targets. libmpv only if it misses one. | A machine not running the benchmark |
+| Audio delivery and engine | R2 and signed URLs (0002); owner decision: keep Sonora's Symphonia and CPAL engine (gapless, ranged seek). Position = samples drawn by the output, no latency correction. | An output-latency correction if measurement shows one is needed; a Musicat shelf in the kept-track vault, scoped per account | Measure the incumbent against the report's provisional targets, including position against the speaker by loopback. libmpv only if it misses one. | A machine not running the benchmark. The Musicat cache waits for the downloads decision. |
 | Recommendations | Owner decision: basic client-side radio, no permanent architecture | A play event contract before any learned model | Implement Sonora's `Radio` for Musicat (backlog item 9) | A server-side play event for anything beyond radio |
-| Listen Together | Desktop's rooms on private Supabase Realtime | Server-authoritative timeline, common clock, exact uploads only | Audit Desktop's rooms; check Realtime revocation; reuse Sonora Session's client clock and drift logic | Engine position semantics; owner choice on Desktop and native in one room |
+| Listen Together | Desktop's rooms on private Supabase Realtime, kept during the transition. Owner: no Desktop and native shared rooms. | Native rooms on Sonora's session client with a Musicat-controlled server | Code review of the session client and `sonorahq/sonora-sessions` (AGPL-3.0): protocol, licence, auth, sync, queue, reconnection, server | The review; a measured device latency. Hosting a server needs the owner's approval. |
 | Production hardening | The `backup` function as today | Restore drills covering database and objects; observability; budgets | None scheduled | Friends release decision |
+
+Owner decisions of December 7 behind this table: Sonora's implementation takes precedence over
+the research's assumptions; YouTube Music search stays on by default with a disclosure and a
+persistent switch; Desktop's silent YouTube stand-in is replaced by a choice the listener makes.
+Details and findings are in [section 8 of the reconciliation](research/architecture-reconciliation.md#8-owner-decisions-and-follow-up-findings-december-7).
+Research is not repeated without a specific unresolved question.
+
+### Investigations approved December 7
+
+Each answers one named question. None touches production, the frozen benchmark or the product
+branches.
+
+| Investigation | Question | Status |
+|---|---|---|
+| Kept tracks per account | Are Musicat's cached and downloaded tracks isolated by account? | Answered from code: Musicat keeps nothing today. A future cache must be scoped per account, as Jellyfin and Plex do. |
+| Position semantics | What does the reported position represent, and does it include output latency? | Answered from code: samples drawn by the output, no latency correction. The device gap is still to be measured. |
+| Session client review | Can Sonora's session client run on Musicat-controlled infrastructure? | Planned. Code reading only. |
+| Lyrics queue faults | Does `lyrics_jobs` recover from crashes, honour leases and stay idempotent? | Planned. Local stack only. |
+| PowerSync feasibility | Can PowerSync integrate natively with the Rust client? | Planned. Keeps PowerSync a gate B candidate until answered. |
 
 Left out on purpose until a trigger is measured: a libmpv engine, a Go/TypeScript bake-off,
 PowerSync, an outbox, Chromaprint and AcoustID, a work and edition graph, room fencing across
@@ -98,6 +117,10 @@ microservices and a graph database are not planned. Reasons and triggers are in 
   ([research/lyrics/prototype-handoff.md](research/lyrics/prototype-handoff.md)).
 
 ## Backend and release
+
+- Musicat Desktop: replace the silent YouTube stand-in for a failed SoundCloud track with an
+  alternative the listener chooses, keeping the selected recording's identity
+  (`src/features/player/engine/streamResolver.ts`). Owner decision, December 7. Not started.
 
 - Deploy or drop `music-app` `lyrics-candidates` (`cc618b8`): pending, ready and none in the
   lyrics response. The native client's pending-lyrics rechecks depend on it.

@@ -36,7 +36,7 @@ Sonora already has much of what the reports propose to build or to compare. Read
 | Compare the existing engine, libmpv and Symphonia + CPAL | The existing engine **is** Symphonia + CPAL, on pinned Sonora forks of Symphonia and rodio | `Cargo.toml`, `crates/engine`, `crates/sound` | The three-way comparison is really "the incumbent against libmpv". Run it only if the incumbent fails a measured target. |
 | Gapless before crossfade | A gapless join is built into the engine. There is no crossfade for Musicat tracks. | `crates/engine/src/lib.rs` | Gapless is something to measure, not to build. Crossfade is backlog item 22. |
 | Range reads with recovery, no splicing of different files | Resumable ranged downloads that ask again from the first missing byte, never join two files, and seek by byte or by estimated position | `crates/sound/src/ranged.rs`, `crates/sound/src/stream.rs` | Range recovery exists. Signed-link expiry during a long seek is the part to test. |
-| A scoped, persistent compressed-byte cache | Kept tracks: a size-limited cache plus downloads, each sealed with ChaCha20-Poly1305, keyed file names, master key in the OS keychain | `crates/music/src/vault.rs` | Reuse. Not checked: whether the cache is separated per account. |
+| A scoped, persistent compressed-byte cache | Kept tracks: a size-limited cache plus downloads, each sealed with ChaCha20-Poly1305, keyed file names, master key in the OS keychain. A provider opts in with a shelf, optionally scoped per account. | `crates/music/src/vault.rs` | Reuse. The Musicat provider does not use it yet (section 8.2). |
 | A persistent local SQLite read model | `state.sqlite` and `cache.sqlite` with a WAL connection pool. The bundled SQLite is built with FTS5. | `crates/storage`, `libsqlite3-sys` 0.40 `build.rs` | A local catalogue would live here, not in a new store. FTS5 needs no extra packaging. |
 | Explicit provider capabilities | A typed capability registry (`Features`) with traits such as `Radio`, `CollectionRadio`, `PlaylistOrder` | `crates/music/src/features.rs` | Use it. Do not add a second registry. |
 | Basic seed or artist radio | The `Radio` trait and station rules that top up a queue and drop a station that keeps coming back empty | `crates/music/src/features.rs`, `crates/logic/src/station.rs` | Backlog item 9 implements `Radio` in `crates/musicat`. |
@@ -82,10 +82,12 @@ Two more facts the reports could not have known:
   history, kept tracks) is consistent with every gate B outcome and already exists in Sonora.
   Whether the **catalogue** is resident stays gate B's question. The synthesis's direction is
   recorded as proposed, not adopted.
-- **Proposed, after gate B:** compare PowerSync and a custom typed cursor on the same fixture.
-  Not checked, and a likely disqualifier: whether PowerSync has a supported Rust client that fits
-  this crate layout. The research's protocol rules (ordered commit boundary, atomic cursor and
-  data apply, tombstones, generation resets, realtime only as a wake-up) apply to either.
+- **Proposed, a gate B candidate (owner, December 7):** PowerSync stays a candidate for gate B
+  until its native integration is shown feasible or not: a supported client usable from Rust,
+  packaging next to Sonora's bundled SQLite and `crates/storage`, FTS5 on the synced tables, and
+  revocation. If it fails that check, the custom typed cursor is the remaining candidate. The
+  research's protocol rules (ordered commit boundary, atomic cursor and data apply, tombstones,
+  generation resets, realtime only as a wake-up) apply to either.
 - **Missing:** a server change feed (cursor and tombstones) is a production migration. Record
   0008 already requires it to go through review. Nothing here applies one.
 
@@ -100,8 +102,8 @@ Two more facts the reports could not have known:
   supplies the method to use once one fires: a failure test of the existing queue (crash, lease
   expiry, stale write, lost acknowledgement) first, then River against Graphile only if that test
   fails. If Go becomes a real option, it needs a new record that supersedes 0006.
-- **Experiment, cheap and independent:** the queue fault test on the local real stack. It needs
-  no new infrastructure and answers the first question either way.
+- **Experiment, approved December 7:** the queue fault test on the local real stack (8.5). It
+  needs no new infrastructure and answers the first question either way.
 - **Not now:** an outbox table, Temporal, Redis. There is no consumer for an outbox yet.
 
 ### 3.4 Progressive multi-provider search
@@ -123,13 +125,15 @@ Two more facts the reports could not have known:
 - **In force:** R2 media, a signed URL per authorized upload
   ([0002](../decisions/0002-r2-media-and-exact-recording-playback.md)); Sonora's one engine for
   every provider (AGENTS.md).
+- **Owner decision, December 7:** keep this engine; measure and improve it before considering
+  a replacement.
 - **Unnecessary as written:** the engine comparison (section 2). **Reconciled:** measure the
   incumbent against the report's provisional targets (warm first sample, cold start at a stated
   round-trip time, cached and remote seek, gapless frame accuracy). Compare it with libmpv only
   if it misses one. libmpv would also add a packaged C dependency with its own license terms.
-- **Missing, and needed by three features:** a statement of what the engine's position means:
-  decoded, queued or audible. Lyrics timing, Listen Together and listening events all consume
-  it. Not checked: whether Sonora's position accounts for output latency.
+- **Needed by three features:** what the engine's position means. Lyrics timing, Listen
+  Together and listening events all consume it. Answered from code in 8.3: samples drawn by the
+  output, not corrected for output latency. The size of that gap on real devices is still open.
 - **Constraint:** no timed audio experiment on the machine running the search benchmark.
 
 ### 3.6 Hybrid, catalogue-aware recommendations
@@ -149,9 +153,9 @@ Two more facts the reports could not have known:
 - **Proposed:** the research's model, an authoritative timeline with revisions, a common clock,
   exact uploads only and transport-independent messages. The research is the investigation's
   main input.
-- **Reuse:** Sonora Session's client-side clock sampling and drift handling. Its wire format is
-  a reference. Its server is not usable as is: a third party's server, and off by default
-  (backlog item 2).
+- **Reuse, owner decision of December 7:** Sonora Session's client is the starting point, on
+  infrastructure Musicat controls. Sonora's own server stays off (backlog item 2). The review in
+  8.4 comes before any replacement is proposed. Desktop and native need not share rooms.
 - **Risk to check before reuse:** the research reports that Realtime broadcast authorization is
   cached, so removing a member in Postgres does not end their receive access at once. That
   applies to Desktop's current channels too. Reported, not tested.
@@ -167,9 +171,10 @@ Things one or more directions need that nothing in the plan supplies yet:
 2. **A server change feed** (cursor, tombstones) for any incremental sync. A reviewed migration.
 3. **A server-side play event.** Recommendations, cross-device history and "play again" need it.
    The local log exists.
-4. **Engine position semantics** (3.5). Lyrics, rooms and listening events wait on it.
-5. **A Musicat-authorized session coordinator** if native Listen Together reuses Sonora's
-   client. None exists.
+4. **Engine position semantics** (3.5). Answered from code (8.3). The measured device latency
+   is still open.
+5. **A Musicat-authorized session coordinator** for native Listen Together. None exists.
+   `sonorahq/sonora-sessions` is the candidate to review (8.4).
 6. **The upstream sync (#5)**. Product branches #6, #9 and #11 build on it.
 7. **A second machine or a quiet window** for timed audio experiments while the benchmark runs.
 
@@ -182,7 +187,7 @@ need. Each stays in the research for when its trigger arrives.
 |---|---|---|
 | libmpv engine comparison | The incumbent is already the Rust candidate | The incumbent misses a measured target |
 | Go against TypeScript bake-off | No long-running backend workload exists | A 0006 or 0007 trigger |
-| PowerSync integration | Gate B has not chosen residency | Gate B chooses a resident catalogue |
+| PowerSync integration (the feasibility check stays in) | Gate B has not chosen residency | Gate B chooses a resident catalogue and PowerSync passes the feasibility check |
 | Six shared contracts designed up front | Today `PlayableRef` is the upload UUID | A second consumer needs the same contract |
 | Outbox | No replay consumer | Sync or a worker needs replayable changes |
 | Chromaprint, AcoustID | Out of scope in 0009; rights unapproved | Gate C plus rights approval |
@@ -198,7 +203,7 @@ alternative sources a listener may pick; the room controller and unavailable-tra
 correction against bit-perfect output; privacy, retention and recommendation opt-out; budget and
 concurrency goals.
 
-Raised by this reconciliation:
+Raised by this reconciliation (all four answered on December 7; see section 8.1):
 
 1. **YouTube Music search on by default.** PR #10 records it as an owner decision of December 7,
    with a disclosure and a persistent switch. The synthesis asks that it be confirmed rather than
@@ -217,3 +222,109 @@ Raised by this reconciliation:
   rows are brought up to date with PRs #7, #9, #10 and #11.
 - [PROGRESS](../PROGRESS.md) gains an entry.
 - No record's status changes. The records index points here.
+- Later the same day: the owner's decisions and the follow-up findings are in section 8, and the
+  roadmap reflects them.
+
+## 8. Owner decisions and follow-up findings, December 7
+
+The owner approved this reconciliation's approach. Where the research and Sonora's actual code
+disagree, **the code takes precedence**.
+
+### 8.1 Decisions
+
+1. **YouTube Music search stays on by default**, with a clear disclosure that queries leave
+   Musicat and a toggle that persists. Same as backlog item 3 on #10.
+2. **Desktop's silent YouTube stand-in goes.** When a SoundCloud track fails, Desktop offers an
+   alternative the listener may choose, and the selected recording's identity is kept. A change
+   to Musicat Desktop (`streamResolver.ts`), not to native.
+3. **Desktop and native in one Listen Together room is not a requirement.** Native is the
+   long-term client. Desktop keeps its current rooms during the transition. No compatibility
+   layer between the two.
+4. **Sonora's session client is the starting point for native Listen Together**, on
+   infrastructure Musicat controls. It is reviewed before any replacement is proposed
+   (section 8.3).
+
+Further directions:
+
+- Keep the Symphonia and CPAL engine. Measure and improve it before considering a replacement.
+- Reuse Sonora's SQLite, FTS5, kept-track vault, provider capabilities and `Radio` wherever they
+  fit.
+- PowerSync stays a gate B candidate until native integration is shown feasible or not (3.2).
+- Test the lyrics queue's crash recovery, lease behaviour and idempotency (3.3).
+- Accepted records stay as they are. Proposed decisions stay separate from them.
+- Research is not repeated without a specific unresolved question. Each open item below names
+  its question.
+- Nothing here touches the frozen benchmark or the product branches.
+
+### 8.2 Findings: kept tracks and offline downloads per account
+
+Read from code on `musicat-release-safety`, December 7:
+
+- **The Musicat provider keeps nothing.** Its fetch does not override `engine::Fetch::shelf`,
+  whose default is `None`, and it reads the response through `Recording::through`, "a source
+  that passes through without keeping anything" (`crates/musicat/src/playback.rs`,
+  `crates/engine/src/lib.rs`, `crates/music/src/vault.rs`). The only copy is the progressive
+  download's spool, an unlinked file that goes when the track is dropped
+  (`crates/sound/src/stream.rs`). Musicat audio is therefore neither cached across plays nor
+  downloadable today, and there is nothing yet to isolate between accounts.
+- **Sonora supports per-account isolation, and some providers use it.** `Shelf::within(scope)`
+  scopes ids to an account. Each shelf's provider name goes into every key, so no provider reads
+  another's entries. Jellyfin and Plex call `.within(client.identity())`. Spotify, Apple Music
+  and Deezer use a provider shelf with no account scope.
+- **Consequence for Musicat:** when Musicat gains a cache or downloads (the backlog parks
+  downloads on a decision about keeping signed uploads on the device), it must use
+  `vault.shelf("musicat").within(<account id>)`, as Jellyfin and Plex do. One vault master key
+  is shared by every account on the device, so the scope separates entries, not keys. Not
+  checked: whether signing out clears or merely hides an account's entries.
+
+### 8.3 Findings: what the reported position means
+
+Read from code, December 7:
+
+- The engine's position is **the count of samples the output stream has drawn from the track**,
+  from where it started: `Mark::at` over `Sink::played` (`crates/engine/src/lib.rs`,
+  `crates/sound/src/sink.rs`). The count is updated every 64 samples, so it lags what was drawn
+  by under a millisecond. Every position report reads this count.
+- It is **not compensated for output latency.** Samples drawn into the device buffer are counted
+  before they sound. The default buffer is 2048 frames at 48 kHz, about 43 ms, and is selectable
+  from 128 to 4096 frames (`crates/sound/src/output/mod.rs`). The OS mixer, the driver and
+  Bluetooth add more, and none of that is measured or subtracted. The reported position
+  therefore runs ahead of what is heard by at least one device buffer.
+- By construction it is neither the decoder's position nor the download's. It stops advancing
+  when the output draws nothing. Not tested: whether it stops during an underrun on every
+  platform.
+- **Open question, specific:** how far ahead of the speaker the position runs on the owner's
+  Windows devices (wired and Bluetooth), measured by loopback. That number decides whether lyrics
+  and Listen Together need a latency correction. cpal reports callback and playback instants
+  that might supply one. Whether each platform backend fills them meaningfully is not checked.
+
+### 8.4 Review plan: Sonora's session client on Musicat infrastructure
+
+Known now: the client is `crates/state/src/listening/` (about 1,500 lines: link, wire, server
+address, session logic). The server is published as `sonorahq/sonora-sessions`, a Rust service
+under AGPL-3.0 with a Dockerfile, last pushed November 22, 2026. The client already accepts
+another server's address (`SONORA_SESSION_SERVER`, or one set in settings).
+
+The review answers these questions, by reading code only, before anything is proposed:
+
+| Area | Question |
+|---|---|
+| Protocol | What `wire.rs` sends, and whether it carries anything a Musicat track must not leak (bearer URLs, private metadata) |
+| Licensing | What AGPL-3.0 asks of Musicat if it runs a modified server, beside the client's GPL-3.0 |
+| Authentication | Whether membership is anything beyond the six-digit code, and where a Supabase account token and a room membership check would go |
+| Synchronization | How the clock is sampled and trusted, and how drift is corrected, against the engine's position semantics (8.3) |
+| Queue | How the shared queue is ordered and edited, and whether it holds exact upload ids |
+| Reconnection | What a client sees after a drop: snapshot, replay or reset |
+| Server | State held, persistence, scaling limits, abuse controls, health check |
+
+Hosting the server is new infrastructure. The review proposes. It deploys nothing.
+
+### 8.5 Test plan: the lyrics queue
+
+Read from code before testing: `lyrics_jobs` in `music-app`. Run on the local real stack only,
+never production. Must-have cases: a worker killed mid-job and the job picked up after its lease
+expires; two workers on one job; a late write from a worker whose lease expired; a lost
+acknowledgement and a retry that must not duplicate effects; an owner correction made while a
+job runs. The question it answers: whether the existing queue meets the research's durability
+rules, which decides whether record 0007's host question needs reopening at all.
+
