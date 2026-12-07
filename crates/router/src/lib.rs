@@ -360,7 +360,7 @@ impl SettingsTab {
             Self::Playback => "icons/play.svg",
             Self::Integrations => "icons/link.svg",
             Self::Keybinds => "icons/keyboard.svg",
-            Self::Studio => "icons/library-big.svg",
+            Self::Studio => "icons/sliders-horizontal.svg",
         }
     }
 
