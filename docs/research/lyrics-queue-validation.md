@@ -104,6 +104,12 @@ branch:
     leaves the jobs it never reached with a stall. If case 7 shows healthy jobs being parked, the
     smallest fix is to count a stall only for jobs a run actually started. That is not in #4.
 
+Owner, December 7, later: keep #4 as it is and validate it. If the fault tests confirm that claimed
+but unstarted jobs accumulate stalls, fix it, so that only jobs that began processing count a stall
+from unfinished execution. The tests must also show that a prolonged provider outage can't park
+healthy jobs, and that a manually retried job gets a fresh stall allowance. No other features in
+this milestone. A retry interface belongs to the owner tools in the backlog (PR #14).
+
 ### Order after the benchmark
 
 1. #3 and #4: the SQL cases, the two-transaction concurrency test and the Deno unit tests, on the
