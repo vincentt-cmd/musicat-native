@@ -1,0 +1,77 @@
+# Product backlog
+
+December 7, 2026. Ranked by what a listener notices and how much it costs them, not by how easy
+it is. Evidence for each item is in the [assessment](assessment.md).
+
+Size: **S** is a day or less, **M** a few days, **L** a week or more.
+Status: **Broken**, **Incomplete**, **Missing** or **Wrong for Musicat**, as in the assessment.
+
+## P0: before any friend runs a native build
+
+A friend should never get Sonora installed over Musicat, never have their library's metadata sent
+to a server nobody told them about, and never press a button that always fails.
+
+| # | Item | Status | Size | Notes |
+|---|---|---|---|---|
+| 1 | Stop the updater from following Sonora's releases: off and hidden in Musicat builds until Musicat has its own release feed | Wrong for Musicat | S | `state/src/updates/mod.rs:24`, defaults at `state/src/settings.rs:933-934`. An installed build would install Sonora silently. |
+| 2 | Turn off Sonora's outbound services by default: official Sessions server, Discord cover upload, "Get Sonora" button, the install counter. Show the provider button only for https links | Wrong for Musicat | S | `listening/server.rs:10`, `artwork/src/lib.rs:28`, `discord/mod.rs:826-844`, `usage.rs:10`. |
+| 3 | Say that searches also go to YouTube Music, and give a switch to keep search inside Musicat. Rewrite `docs/PRIVACY.md` for Musicat | Missing | S | `state/src/search.rs` `ask_outside`. |
+| 4 | Hide the album, artist and shared-playlist hearts when the provider cannot save them | Broken | S–M | Needs a typed capability the views can ask (`music::features`). `screens/artist.rs:582`, `screens/detail.rs:616`, `client.rs:693-748`. |
+| 5 | Search page: a suggestion click plays (cause to reproduce first) and leaves the page in a sensible state; a loading state instead of "No matches"; no empty Browse heading | Broken | M | `screens/search.rs:1308-1340,1416-1440,1562-1576,1891-1927`. |
+| 6 | The failure toast stays while it offers an action, pauses on keyboard focus, and says the song was skipped | Incomplete | S | `state/src/toast.rs:8`, `state/src/playback.rs:4376-4394`, `chrome/toasts.rs`. |
+| 7 | The names a listener sees outside the window say Musicat: window title, tray, SMTC and media overlay, taskbar | Wrong for Musicat | S | `remote/mod.rs:27-28`, `tray/`, `window_title.rs:14`. Strings inside pages are item 13. |
+
+## P1: the everyday loop
+
+Where every session starts and what keeps the music going.
+
+| # | Item | Status | Size | Notes |
+|---|---|---|---|---|
+| 8 | Musicat Home: Continue listening, recently played (local history), recently added, albums, library mixes. Stop retrying an empty feed | Incomplete | L | Port Desktop's on-device Home (`src/widgets/musicat-home/`). "Recently added" needs a date-added column in the listing. Check that `tracks` has one; reading an existing column is not a schema change. |
+| 9 | Radio and autoplay for Musicat tracks, built in the client from the library listing (same artist, album, era, likes) | Missing | M | Implement `music::features::Radio` in `crates/musicat`. Lights up "Start radio", the queue toggle and similar shelves with no backend work. |
+| 10 | Save the queue as a playlist | Missing | S | Queue header in `chrome/aside.rs:1202-1262`. Uses `create_playlist` and `add_track_to_playlist`. |
+| 11 | A Musicat account section: who is signed in, invite a friend, sign out (revoking the session), change password. Musicat's own card and sign-in on Accounts | Incomplete | M | `screens/settings/accounts.rs`, `crates/musicat/src/lib.rs:55-61,136-139`. |
+| 12 | Hide settings that never apply to a Musicat-only listener: Sessions, the Discord "Get Sonora" row, update rows, outside lyrics sources, offline and downloads, music folders, radio stations | Wrong for Musicat | M | Gate on the active provider rather than delete, so Sonora's own code stays mergeable. |
+| 13 | Rename the remaining Sonora strings, About page and links | Wrong for Musicat | M | 81 occurrences in `assets/i18n/en-US/*.ftl`, `screens/settings/about.rs`. |
+| 14 | A Musicat theme in charcoal and lavender, used by default | Missing | M | `assets/themes`, default at `state/src/settings.rs:1177`. |
+| 15 | Search polish: version label and album on the best match | Incomplete | S | `screens/search.rs:1150-1158`. |
+| 16 | Artist links go to the track's own artist; artists who only feature appear in Artists | Broken | M | `client.rs:472-476,731`. Grouping in the client listing; it does not touch recording identity. |
+| 17 | Lyrics: say "Musicat is still looking" during rechecks, and offer a timing offset | Incomplete | M | `state/src/lyrics.rs`, `chrome/aside.rs`. |
+
+## P2: parity with Desktop and polish
+
+| # | Item | Status | Size | Notes |
+|---|---|---|---|---|
+| 18 | Outside playback for search results and mixed-source playlists | Missing | L | The planned follow-up to #9. |
+| 19 | Song requests and the inbox, with a notification when a request is filled | Missing | L | Desktop: `musicatRequests.ts`, `musicatInbox.ts`. Uses existing tables. |
+| 20 | Share links that open: an https link, or a registered `musicat:` handler | Wrong for Musicat | M | `client.rs:587-589`, packaging still registers `sonora:`. |
+| 21 | Mini player | Missing | L | Desktop has one; Sonora has only workspace and fullscreen shells. |
+| 22 | Playback speed, crossfade, sleep timer in the player bar | Missing | M | |
+| 23 | Keyboard: like and mute shortcuts, a shortcut sheet, Shift+F10 menus, queue reorder and remove | Missing | M | `crates/input/src/shortcuts.rs`. |
+| 24 | System-wide hotkeys | Missing | M | Desktop has global scope. |
+| 25 | Track-change notifications, off by default | Missing | S–M | |
+| 26 | Accessibility fixes: welcome artwork role, the arrow outside the button label, email focus on the welcome | Incomplete | S | `screens/welcome.rs:403-407`, `pages.ftl` `search-outside-open`. |
+| 27 | Owner names on shared playlists, play counts and date added columns | Incomplete | M | `collection.rs:205-208`. |
+| 28 | Artist pages with a cover mosaic from their albums | Incomplete | S | `client.rs:656` `artist_images`. |
+| 29 | Lyrics source switcher and the owner's review source | Missing | M | `Lyrics::choose` is unused. |
+| 30 | A desktop lyrics overlay | Missing | L | Desktop: `src/features/overlay/`. |
+| 31 | Quiet the playlist relationship probe that warns on every launch | Incomplete | S | `collection.rs:170-194`. |
+| 32 | Surface a restore failure instead of signing out silently | Broken | S | `crates/musicat/src/lib.rs:106-109`. |
+
+## Parked: waits on an open investigation or a decision
+
+| Item | Waits for |
+|---|---|
+| Listen Together on Musicat's Realtime, replacing Sonora Sessions | The synchronization investigation |
+| Plays reported to Musicat, so history and "play again" follow the listener across devices | The synchronization investigation (it writes the shared activity tables) |
+| Saving albums and artists | A backend decision: there are no album or artist like tables |
+| Genres in Browse and genre pages | Checking whether `tracks` carries a genre column for listeners; if not, a backend change |
+| Server-side search, artist and playlist search tabs | The search benchmark and decisions 0004 and 0005 |
+| Lyrics fallback to LRCLIB for Musicat tracks with none | A lyrics product decision: Musicat is meant to be the one lyrics API |
+| Downloads and offline play | A decision on keeping signed uploads on the device |
+| Owner tools (uploads, songs table, health, backups) in native | After the listener path reaches parity |
+
+## Not planned
+
+- Bios, listener counts and follower counts: a private library has no source for them.
+- Removing Sonora's other providers. They stay one click away under "Other ways to listen".
