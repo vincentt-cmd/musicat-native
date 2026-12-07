@@ -32,11 +32,12 @@ providers stubbed (`/egress/block`, as in the lyrics fixture). Each case states 
 |---|---|---|
 | 1 | Kill the worker mid-job, then run again after the lease expires | The job is taken again and finishes once. No duplicate candidates |
 | 2 | Two runs at once on the same due jobs | Each job is taken by exactly one run |
-| 3 | A run stalls past its lease while another takes the job; then the first writes | The job row keeps the second run's outcome. Whether `track_lyrics` takes the stale write is **recorded**: expected yes, from part 1 |
+| 3 | A run stalls past its lease while another takes the job; then the first writes | The stale run publishes **nothing**: no `track_lyrics`, `tracks.lyrics` or job-row change. Expected to fail today, from part 1 |
 | 4 | A lost acknowledgement: the run's final update fails after its effects | A retry produces no duplicate candidates and the same choice |
 | 5 | The owner locks a choice while a run is between its read and its upsert | The lock survives. Expected to fail, from part 1 |
-| 6 | A job that always crashes its run | Recorded: attempts grow without a cap, as part 1 expects |
-| 7 | A batch longer than 300 s | Recorded: whether a second run takes jobs still being worked |
+| 6 | A job that always crashes its run | Attempts stop at a bound and the job is parked for review. Expected to fail today: no cap |
+| 7 | A batch longer than 300 s | A job whose lease ran out mid-batch is published by at most one run: the one holding the live lease |
+| 8 | The same job finished twice (a retry after a lost acknowledgement, case 4, run twice) | One choice and no duplicate candidates |
 
 ## What follows from it
 
@@ -47,3 +48,18 @@ providers stubbed (`/egress/block`, as in the lyrics fixture). Each case states 
   reviewed change in `music-app`, not a new worker host. None is made here.
 - The owner-lock race (case 5) is being fixed by another session on its own `music-app` branch,
   with regression tests. That fix is reviewed there. This document does not track it.
+
+## Owner requirements, December 7
+
+- **A worker whose lease has expired must not publish a result.** Every write that publishes
+  (the choice, the stored lyrics, review marks, the job's outcome) checks the live lease in the
+  same statement or transaction, and the worker learns whether it published.
+- Owner overrides win: no worker write clears or replaces a locked choice.
+- Retry attempts are bounded.
+- Duplicate effects stay impossible: candidates remain idempotent.
+- The tests above cover stale-worker fencing (3, 7), lease expiry (1, 7), duplicate effects (4, 8),
+  owner overrides (5) and bounded attempts (6).
+
+Coordination: the session fixing the lock race was sent these requirements on December 7, with a
+suggested shape: one guarded publish that checks `lease_owner` and `leased_until > now()` together
+with the writes. The runtime tests run against its branch on the local stack, after the benchmark.

@@ -43,3 +43,15 @@ custom typed cursor remains the candidate. Gate B's must-have evidence is unchan
 
 This is the first part of record 0008's PowerSync packaging and licence check (S0), and it is
 read alongside it. The comparison candidate is 0008's purpose-built projection (D-proj).
+
+## Owner direction, December 7
+
+- PowerSync stays a gate B candidate.
+- The isolated Windows packaging and SQLite compatibility experiment runs after the benchmark,
+  outside the repository.
+- **No downgrade of Sonora's dependencies and no fragile workaround** to make it fit: no second
+  SQLite copy loaded beside Sonora's, no patched or forked `rusqlite`, no `[patch]` overrides in
+  Sonora's workspace. If the SDK cannot use Sonora's SQLite as it is, that is recorded as a
+  failed check, not engineered around.
+- The comparison with the purpose-built projection (record 0008's D-proj) uses the same fixture,
+  correctness oracle and measurements for both, and reports both whichever way it goes.

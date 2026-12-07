@@ -23,7 +23,7 @@ the valuable part and fits Musicat already: it shares track ids, never media URL
 covers, and every member plays through their own account. The server has **no authentication**,
 lets **any member** change what plays, keeps everything in memory in one process, and corrects
 drift only by seeking, against a position that ignores output latency. Each gap has a bounded
-fix (section 10). None needs a new protocol or a rewrite.
+fix (section 11). The owner's decisions and release requirements are in section 13. None needs a new protocol or a rewrite.
 
 ## 1. Licence and dependencies
 
@@ -35,12 +35,22 @@ fix (section 10). None needs a new protocol or a rewrite.
   shows. Code compiled into the server, such as an authentication module, falls under the AGPL
   with it. Separate programs that talk to it over the network, such as Supabase or the `media`
   function, do not. Distributing a server binary carries the usual GPL source duties.
-- Dependencies, from `Cargo.lock`: 94 crates. 76 were confirmed from local crate manifests as
-  permissive: MIT, Apache-2.0, BSD-2-Clause, Unlicense, BSL-1.0, Unicode-3.0, alone or as
-  alternatives (17 of those from a neighbouring version of the same crate). 18 are not in the
-  local registry and are unchecked, including `axum`, `axum-core`, `tracing-subscriber`,
-  `rlimit` and `r-efi`. **Owed before adoption:** a `cargo deny check licenses` run on the
-  pinned commit.
+- Dependencies, from `Cargo.lock` at `771522ca`: 94 crates, each looked up at its exact version
+  in crates.io's registry metadata (December 7). **All 94 are permissive or offer a permissive
+  choice:** `MIT OR Apache-2.0` 50, `MIT` 28, `Apache-2.0 OR MIT` and `MIT/Apache-2.0` 4,
+  `Unlicense OR MIT` 2 (`aho-corasick`, `memchr`), `BSD-2-Clause OR Apache-2.0 OR MIT` 2
+  (`zerocopy`, `zerocopy-derive`), `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` 3 (`wasi`,
+  `wasip2`, `wit-bindgen`, WebAssembly targets only), `MIT AND BSD-3-Clause` 1 (`matchit`),
+  `MIT OR Apache-2.0 OR LGPL-2.1-or-later` 1 (`r-efi`, UEFI targets only; MIT or Apache is taken),
+  `Apache-2.0 OR BSL-1.0` 1 (`ryu`), `Apache-2.0` 1 (`sync_wrapper`), and
+  `(MIT OR Apache-2.0) AND Unicode-3.0` 1 (`unicode-ident`). Apache-2.0 may be combined into an
+  AGPLv3 work. **The licence review is complete at the level of each crate's declared licence.**
+  Two things it does not cover: each crate's LICENSE file was not opened, and security
+  advisories were not checked. A `cargo deny check` (licences and advisories) on the pinned commit
+  goes with the local prototype after the benchmark.
+- What a Musicat release would carry: the modified server's source offered to its users (a link
+  from the server's `/` and from the client's Sessions settings), the upstream copyright and
+  licence notices kept, and Musicat's own changes under AGPL-3.0-or-later.
 
 ## 2. Protocol
 
@@ -96,9 +106,9 @@ Feasible without touching the protocol's shape:
    then. The server disconnects a member whose token lapses. That bounds revocation: removing an
    account ends its session access within one token lifetime, or at once if the server also
    checks a revocation list, which is an open choice.
-5. Who may join: any Musicat account with the code, or only accounts the host invites. That is
-   the synthesis's "room controller" owner decision. A kicked user id stays barred for the
-   session's life.
+5. Who may join: an authenticated Musicat account holding the code, which is an invitation, not
+   authentication (owner decision, section 13). A removed account stays barred for the session's
+   life.
 
 The AGPL applies to this module (section 1).
 
@@ -211,7 +221,7 @@ Reported (README, Dockerfile) and read from code:
 | 1 | Verify a Supabase token on connect and on refresh; identity from the token | Server, new module | M |
 | 2 | Send only id and duration for Musicat tracks | Client `outgoing()` | S |
 | 3 | Room policy: who may join, kicked user ids barred for the session | Server `hub.rs` | S |
-| 4 | Control policy (host only or everyone), once the owner decides | Server `hub.rs`, client | S–M |
+| 4 | Control policy as decided (section 13): host controls by default, host may share controls, members may add to the queue | Server `hub.rs`, client | M |
 | 5 | Resend the latest snapshot periodically, or on a sequence gap | Server or client | S |
 | 6 | A source link for the modified server (AGPL section 13) | Server `/` route | S |
 | 7 | An output-latency correction, only if the measurement shows one is needed | Client, engine | M |
@@ -224,5 +234,33 @@ rooms unchanged during the transition.
 
 - Whether the project's tokens can be verified locally (section 4).
 - What the player shows when a member's `media` request is refused (section 6).
-- The 18 unchecked dependency licences (section 1).
 - The output-latency difference between members' devices (section 7).
+
+## 13. Owner decisions, December 7, and what they require
+
+The owner approved these for Musicat's Listen Together:
+
+| Decision | What it means for the adapted server and client |
+|---|---|
+| Host-controlled playback by default | Only the host's `state` changes what plays. Other members' playback states are refused unless shared controls are on |
+| The host may turn on shared playback controls | A room setting, held by the server, changed only by the host, announced to members |
+| Members may add tracks to the queue | A new `queue_add` request, separate from `state`, so adding a track never needs control of playback. Applied by the server against the current revision |
+| Moderation, ownership transfer and member removal stay with the host | `kick`, a new `transfer`, and the shared-controls setting are host-only. A removed account is barred for the session's life. A host who drops still hands over as today, unless the owner decides otherwise later |
+| Authenticated Musicat accounts only. The room code is an invitation, not authentication | Section 4: a Supabase token checked on connect and on refresh. The code finds the room. The token decides who you are. A connection without a valid token is refused |
+| Sonora Sessions stays the leading candidate | Adapt, do not replace |
+| A local prototype after the benchmark, never publicly hosted | Runs on this PC against the local real stack only. No public address, no deployment |
+| Licence review completed | Section 1 |
+
+Required before any release, each with the change that answers it:
+
+| Requirement | Change |
+|---|---|
+| Authentication | Token verification on connect and on refresh; identity and display name from the account (section 4) |
+| Roles | Host, member; host-only controls as above; shared controls as a host setting |
+| Private metadata leakage | Musicat tracks shared as id and duration only (section 6); pictures only from Musicat's own profile data, not arbitrary URLs |
+| Revisioned state | A room revision number that the server increments on every accepted change and sends with every state. Clients apply only newer revisions. A request carries the revision it was based on |
+| Concurrent queue edits | Queue changes as operations (`queue_add`, and host or shared-control `queue_move`/`queue_remove`) applied in order by the server, instead of whole-snapshot last-writer-wins |
+| Missed messages | A client that sees a revision gap asks for a snapshot, and the server sends the full state periodically while a room is active |
+| Membership revocation | Token expiry ends access within one token lifetime. A removed account is refused on rejoin. The server re-checks the account on each token refresh |
+
+Messages in this table are proposals for the prototype, not a frozen protocol.

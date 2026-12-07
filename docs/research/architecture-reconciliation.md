@@ -407,3 +407,35 @@ this document's own findings:
 - The PowerSync check in [powersync-feasibility.md](powersync-feasibility.md) is the first part of
   record 0008's packaging and licence check (S0). It does not replace S0's other questions.
 
+### 8.11 Owner decisions, December 7 (third round)
+
+**Listen Together.** Host-controlled playback by default. The host may turn on shared playback
+controls. Members may add tracks to the queue. Moderation, ownership transfer and member removal
+stay with the host. Only authenticated Musicat accounts may join: a room code is an invitation,
+not authentication. Adapting Sonora Sessions stays the leading candidate. A local development
+prototype may be built after the benchmark, never publicly hosted or deployed. Before release:
+authentication, roles, no private metadata leakage, revisioned state, safe concurrent queue edits,
+recovery from missed messages and membership revocation. Requirements and the changes that meet
+them: [sessions review, section 13](listen-together/sonora-sessions-review.md#13-owner-decisions-december-7-and-what-they-require).
+The AGPL and dependency licence review is complete (section 1 there): all 94 crates are
+permissive or offer a permissive choice. A `cargo deny` advisory check goes with the prototype.
+
+**Audio caching.** The automatic streaming cache and explicit offline downloads stay separate.
+Storage is scoped per account, and independent per-account keys are investigated (recommended for
+the prototype: one vault per Musicat account with its own keychain entry). New online playback is
+authorized before cached audio is served. Cache entries never start offline playback. Downloads
+get a provisional 30-day offline authorization period. Signing out removes that account's cache
+and downloads, with confirmation. Observed revocation invalidates access at once. Storage limits
+are configurable. Details: [musicat-audio-cache.md, sections 7–8](musicat-audio-cache.md#7-owner-decisions-december-7).
+
+**PowerSync.** Stays a gate B candidate. The isolated Windows packaging and SQLite compatibility
+experiment runs after the benchmark. Sonora's dependencies are not downgraded, and no fragile
+workaround is introduced to fit it. It is compared with the purpose-built projection on the same
+terms.
+
+**Lyrics queue.** Coordinated with the session fixing the lock race. Tests cover stale-worker
+fencing, lease expiry, duplicate effects, owner overrides and bounded retry attempts. A worker
+whose lease has expired must not publish a result.
+
+**Backlog.** The parked Listen Together entry now names the Musicat-controlled Sonora Sessions
+direction (PR #14).

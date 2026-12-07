@@ -98,3 +98,33 @@ These are proposals for the two backlog items. Neither is built.
 - The offline lease window (5.2.3), an owner decision.
 - Whether signing out keeps downloads by default (5.2.5).
 - What the downloads page shows after another account signs in on the same machine.
+
+## 7. Owner decisions, December 7
+
+| Decision | Effect on the design above |
+|---|---|
+| Automatic streaming cache and explicit downloads stay separate | Two backlog items (33, 34), two places in the vault, different rules |
+| Account-scoped storage; investigate independent per-account keys | Section 8 |
+| New online playback is authorized before cached audio is served | 5.1.2 stands |
+| Cache entries never start offline playback | 5.1.4 stands |
+| A provisional **30-day** offline authorization period for downloads | 5.2.3: the window is 30 days from the last successful authorization of that download |
+| Signing out removes that account's cache and downloads, with confirmation | 5.2.5 changes: removal is the default, and the listener confirms it. Needs per-account removal (5.1.5) |
+| Access is invalidated when revocation is observed | A refused authorization for an upload deletes its cache entry and its download at once, online or on the next check |
+| Storage limits are configurable | The cache already has a switch and a size limit in settings (`keep_tracks`, `cache_gb`). Downloads have no limit today; a download limit becomes part of item 34 |
+
+## 8. Investigation: independent per-account keys
+
+Read from code: each entry's key is derived from the vault's single master key, the provider name
+and the entry's random salt (`Shelf::key`). The account scope is not part of it. One vault exists
+per app, created in `state::Playback` with `Vault::standard`, unlocked once from one keychain entry.
+
+| Option | How | For | Against |
+|---|---|---|---|
+| A. Scope mixed into the key | Add the scope to the key's derivation | Entries of one account cannot be opened under another account's scope | Not independent: the same master key opens everything. Changes upstream code |
+| B. One vault per Musicat account | A separate `Vault` for the Musicat provider with its own folders and its own keychain entry per account (e.g. `musicat-prototype://kept-tracks/<account id>`) | Truly independent keys. Sign-out can delete the account's key as well as its files, so a file that failed to delete is unreadable. No change to `vault.rs` | Sonora's storage settings, usage and "clear cache" act on the app vault, so they must also cover the Musicat one. Needs a check that the Musicat fetch can hold its own vault rather than the one in its playback config |
+| C. Per-shelf keys in the vault | Let a shelf carry its own key, held in the keychain per account | Independent keys inside one vault, so settings and usage keep working | A larger upstream change |
+
+Recommendation for the prototype: **B**, since it gives independent keys without diverging from
+Sonora's vault code, and it makes sign-out removal a key deletion plus a folder removal. Open: how
+the settings pages account for a second vault, and whether `PlaybackConfig` lets a provider supply
+its own.

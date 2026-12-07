@@ -4,6 +4,38 @@ The newest entry is first. Each entry says what was done, what was verified and 
 is open, so that work can resume from this file without the conversation that produced it.
 Append a new entry; do not rewrite an old one.
 
+## December 7, 2026: owner decisions on Listen Together, caching, PowerSync and the lyrics queue
+
+Recorded in [reconciliation 8.11](research/architecture-reconciliation.md#811-owner-decisions-december-7-third-round)
+and the documents it links. Docs only. The benchmark kept running; nothing was built or deployed.
+
+### Done
+
+- Listen Together decisions and release requirements: [sessions review, section 13](research/listen-together/sonora-sessions-review.md#13-owner-decisions-december-7-and-what-they-require).
+- Licence review completed: all 94 server crates looked up at their exact versions on crates.io;
+  all are permissive or offer a permissive choice.
+- Audio cache decisions, and the per-account key investigation (one vault per account recommended):
+  [musicat-audio-cache.md](research/musicat-audio-cache.md#7-owner-decisions-december-7).
+- PowerSync constraints: no dependency downgrades or workarounds; objective comparison with D-proj.
+- Lyrics queue requirements; test cases 3, 6 and 7 tightened and case 8 added. The lock-fix session
+  was sent the requirements.
+- Backlog (PR #14): the parked Listen Together row and items 33–34 updated to the decisions.
+
+### Verified, and how
+
+| Finding | How |
+|---|---|
+| All 94 sessions-server dependencies are permissive or offer a permissive choice | crates.io registry metadata per exact version from `Cargo.lock` |
+| Entry keys derive from one master key, provider and salt; the account scope is not part of them | `Shelf::key` in `crates/music/src/vault.rs` |
+| The cache has a switch and a size limit in settings; downloads have no limit | `keep_tracks`, `cache_gb` in `crates/state/src/settings.rs` |
+
+### Open, after the benchmark
+
+- Local Listen Together prototype (never hosted), with `cargo deny`.
+- PowerSync isolated Windows experiment.
+- Lyrics queue runtime cases against the lock-fix branch.
+- Output-latency measurement.
+
 ## December 7, 2026: Sessions review, vault, PowerSync and lyrics queue investigations
 
 Docs only, on #13. Nothing built, run or deployed. The search benchmark was in a timed run
