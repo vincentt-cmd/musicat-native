@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use lyrics::romanize::{Romanizer, Scripts};
-use music::{LyricsHit, LyricsProvider, LyricsQuery};
+use music::{LyricsHit, LyricsProvider, LyricsQuery, TrackKey};
 use tokio::task::JoinSet;
 
 /// Hits sent to a lookup, with the provider that has now answered. Hits held from an earlier
@@ -65,6 +65,38 @@ pub fn awaits_better(
     pending.iter().any(|name| rank_in(priority, name) < place)
 }
 
+/// The sources that alone answer for `track`, by name, or `None` when every source may be
+/// asked about it. It reads every source the app has, enabled or not, so switching such a
+/// source off leaves its tracks with no lyrics rather than sending them to the others.
+pub fn sole(
+    providers: &[Arc<dyn LyricsProvider>],
+    track: Option<&TrackKey>,
+) -> Option<Vec<&'static str>> {
+    let track = track?;
+    let names: Vec<&'static str> = providers
+        .iter()
+        .filter(|provider| provider.sole(track))
+        .map(|provider| provider.name())
+        .collect();
+    (!names.is_empty()).then_some(names)
+}
+
+/// `items` without whatever `only` leaves out, where `name` says which source an item is or
+/// comes from. With no `only` every item stays.
+pub fn allowed<T>(
+    items: Vec<T>,
+    only: Option<&[&'static str]>,
+    name: impl Fn(&T) -> &str,
+) -> Vec<T> {
+    match only {
+        Some(only) => items
+            .into_iter()
+            .filter(|item| only.contains(&name(item)))
+            .collect(),
+        None => items,
+    }
+}
+
 /// Asks every provider at once and sends each one's name and hits for the queried track as
 /// they arrive. A provider that fails sends its name with no hits, so the receiver knows it is
 /// done. Returns the providers that replied, leaving out any that failed.
@@ -114,4 +146,176 @@ pub async fn gather(
         }
     }
     Ok(answered)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use async_trait::async_trait;
+    use music::Lyrics;
+
+    use super::*;
+
+    /// What a counted source answers with.
+    #[derive(Clone, Copy)]
+    enum Answer {
+        Sheet,
+        Nothing,
+        Error,
+    }
+
+    /// A source that counts how often it is asked. One made with `owning` says it alone answers
+    /// for the tracks of that provider, the way Musicat's source does.
+    struct Counted {
+        name: &'static str,
+        owns: Option<&'static str>,
+        answer: Answer,
+        calls: AtomicUsize,
+    }
+
+    impl Counted {
+        fn outside(name: &'static str) -> Arc<Self> {
+            Arc::new(Self {
+                name,
+                owns: None,
+                answer: Answer::Sheet,
+                calls: AtomicUsize::new(0),
+            })
+        }
+
+        fn owning(name: &'static str, provider: &'static str, answer: Answer) -> Arc<Self> {
+            Arc::new(Self {
+                name,
+                owns: Some(provider),
+                answer,
+                calls: AtomicUsize::new(0),
+            })
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl LyricsProvider for Counted {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+
+        async fn search(&self, query: &LyricsQuery) -> anyhow::Result<Vec<LyricsHit>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            match self.answer {
+                Answer::Sheet => Ok(vec![LyricsHit {
+                    source: self.name,
+                    lyrics: Lyrics::Plain {
+                        text: "one\ntwo".to_owned(),
+                        romanized: None,
+                    },
+                    title: query.title.clone(),
+                    artist: query.artist.clone(),
+                    ..LyricsHit::default()
+                }]),
+                Answer::Nothing => Ok(Vec::new()),
+                Answer::Error => anyhow::bail!("the source is down"),
+            }
+        }
+
+        fn sole(&self, track: &TrackKey) -> bool {
+            self.owns == Some(track.provider)
+        }
+    }
+
+    fn query(provider: &'static str) -> LyricsQuery {
+        LyricsQuery {
+            title: "Song".to_owned(),
+            artist: "Singer".to_owned(),
+            track: Some(TrackKey {
+                provider,
+                id: "1".to_owned(),
+            }),
+            ..LyricsQuery::default()
+        }
+    }
+
+    /// Runs one lookup the way the app does: the enabled sources, cut down to the ones that
+    /// may be asked about the track, all asked at once. Returns the sources that sent hits.
+    fn look_up(
+        every: &[Arc<dyn LyricsProvider>],
+        enabled: Vec<Arc<dyn LyricsProvider>>,
+        query: LyricsQuery,
+    ) -> Vec<&'static str> {
+        let only = sole(every, query.track.as_ref());
+        let asked = allowed(enabled, only.as_deref(), |provider| provider.name());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(async {
+            let (sender, mut incoming) = tokio::sync::mpsc::unbounded_channel();
+            gather(asked, query, sender).await.expect("the lookup");
+            let mut sent = Vec::new();
+            while let Ok((_, hits)) = incoming.try_recv() {
+                sent.extend(hits.into_iter().map(|hit| hit.source));
+            }
+            sent
+        })
+    }
+
+    #[test]
+    fn a_track_with_a_sole_source_never_reaches_the_outside_sources() {
+        for answer in [Answer::Sheet, Answer::Nothing, Answer::Error] {
+            let own = Counted::owning("Musicat", "musicat", answer);
+            let outside = [Counted::outside("LrcLib"), Counted::outside("Kugou")];
+            let every: Vec<Arc<dyn LyricsProvider>> =
+                vec![own.clone(), outside[0].clone(), outside[1].clone()];
+            let sent = look_up(&every, every.clone(), query("musicat"));
+            assert_eq!(own.calls(), 1);
+            assert_eq!(outside[0].calls() + outside[1].calls(), 0);
+            assert!(sent.iter().all(|source| *source == "Musicat"));
+        }
+    }
+
+    #[test]
+    fn a_sole_source_that_is_switched_off_sends_the_track_nowhere() {
+        let own = Counted::owning("Musicat", "musicat", Answer::Sheet);
+        let outside = Counted::outside("LrcLib");
+        let every: Vec<Arc<dyn LyricsProvider>> = vec![own.clone(), outside.clone()];
+        let sent = look_up(&every, vec![outside.clone()], query("musicat"));
+        assert_eq!(own.calls() + outside.calls(), 0);
+        assert!(sent.is_empty());
+    }
+
+    #[test]
+    fn a_track_of_another_provider_is_asked_about_everywhere() {
+        let own = Counted::owning("Musicat", "musicat", Answer::Sheet);
+        let outside = Counted::outside("LrcLib");
+        let every: Vec<Arc<dyn LyricsProvider>> = vec![own.clone(), outside.clone()];
+        let sent = look_up(&every, every.clone(), query("jellyfin"));
+        assert_eq!((own.calls(), outside.calls()), (1, 1));
+        assert_eq!(sent.len(), 2);
+        let untracked = LyricsQuery {
+            track: None,
+            ..query("jellyfin")
+        };
+        look_up(&every, every.clone(), untracked);
+        assert_eq!((own.calls(), outside.calls()), (2, 2));
+    }
+
+    #[test]
+    fn stored_sheets_of_other_sources_are_left_out_for_a_sole_source() {
+        let own = Counted::owning("Musicat", "musicat", Answer::Sheet);
+        let every: Vec<Arc<dyn LyricsProvider>> = vec![own, Counted::outside("LrcLib")];
+        let enabled = vec!["LrcLib".to_owned(), "Musicat".to_owned()];
+        let key = query("musicat").track;
+        let only = sole(&every, key.as_ref());
+        let shown = allowed(enabled.clone(), only.as_deref(), |name| name.as_str());
+        assert_eq!(shown, ["Musicat"]);
+        let key = query("jellyfin").track;
+        let only = sole(&every, key.as_ref());
+        assert_eq!(
+            allowed(enabled.clone(), only.as_deref(), |name| name.as_str()),
+            enabled
+        );
+    }
 }
