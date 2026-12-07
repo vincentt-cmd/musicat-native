@@ -34,7 +34,7 @@ owed. Append; do not rewrite old entries.
 ### Needs the owner
 
 - A Musicat Discord application id. Until one exists, the Discord status uses Sonora's
-  application, so Discord shows that name. The [outbound audit](outbound-audit.md) has details.
+  application, so Discord shows that name. The outbound audit in #11 (`docs/product/outbound-audit.md`) has details.
 
 ### Owed after the search benchmark finishes
 
