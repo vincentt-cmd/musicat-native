@@ -5,7 +5,7 @@
 pub(crate) mod auth;
 mod client;
 mod collection;
-pub mod invite;
+mod invite;
 mod lyrics;
 mod playback;
 
@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use music::features::PlaylistOrder;
+use music::features::{Invites, PlaylistOrder};
 use music::{
     Catalog, Features, MusicApi as _, MusicProvider, PromptSink, ProviderSession, Shape, SignIn,
     SignInFailure, SignInProblem,
@@ -26,7 +26,7 @@ pub use lyrics::MusicatLyrics;
 /// cache, so it must not change.
 pub(crate) const NAME: &str = "Musicat";
 /// The slug of the provider and of its one account.
-pub const SLUG: &str = "musicat";
+pub(crate) const SLUG: &str = "musicat";
 
 /// What a link to one track starts with, ahead of the track's id.
 pub(crate) const TRACK_LINK: &str = "musicat://track/";
@@ -63,6 +63,11 @@ impl MusicProvider for MusicatProvider {
 
     fn stored(&self) -> bool {
         auth::load(SLUG).is_some()
+    }
+
+    /// A new listener joins with an invite code an owner sent them.
+    fn invites(&self) -> Option<Arc<dyn Invites>> {
+        Some(Arc::new(invite::MusicatInvites))
     }
 
     fn account_name(&self) -> Option<String> {

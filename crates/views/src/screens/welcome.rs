@@ -2,19 +2,19 @@
 //! signed in, after Musicat Desktop's sign-in page. The dithered cat fills the left half and the
 //! right half asks for an email and a password, or for an invite code to join with. The sign-in
 //! itself is the session's, the same one every provider goes through, so a kept session opens
-//! straight into the library and signing out comes back here.
+//! straight into the library and signing out comes back here. The account it opens is the first
+//! provider's that takes invites, so the view never names a provider.
 
 use gpui::Focusable as _;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, ObjectFit, Pixels, Render, SharedString, Task,
-    Window, div, img, px, relative,
+    AnyElement, App, Context, Entity, FontWeight, ObjectFit, Pixels, Render, SharedString, Window,
+    div, img, px, relative,
 };
 use i18n::t;
-use music::{SignIn, SignInProblem};
-use musicat::invite::Refusal;
-use state::{Failure, Io, Session};
+use music::{Declined, Invite, SignIn, SignInProblem};
+use state::{Failure, Session};
 use ui::ActiveTheme as _;
 use ui::{Button, Field, Form, Input, LEADING, Text};
 
@@ -35,6 +35,9 @@ const PAD: Pixels = px(28.);
 
 pub struct WelcomeView {
     session: Entity<Session>,
+    /// The provider the form signs in to and makes accounts on: the first that takes invites.
+    /// With none, the welcome is Sonora's own sign-in screen.
+    slug: Option<&'static str>,
     /// Sonora's own sign-in screen, with every other provider and the music folders, for
     /// someone who asks for another way to listen.
     others: Entity<LoginView>,
@@ -45,12 +48,6 @@ pub struct WelcomeView {
     password: Entity<Input>,
     code: Entity<Input>,
     name: Entity<Input>,
-    /// Why the last invite did not make an account, in words for the person joining.
-    refused: Option<SharedString>,
-    /// Whether the invite already made the account, so trying again only signs in and never
-    /// spends the code twice.
-    joined: bool,
-    redeeming: Option<Task<()>>,
     /// Whether the session's sign-in failure belongs to what this form last sent, so a failure
     /// from the other form never shows under this one.
     signed_here: bool,
@@ -59,6 +56,11 @@ pub struct WelcomeView {
 impl WelcomeView {
     pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        let slug = session
+            .read(cx)
+            .providers()
+            .find(|info| info.invites)
+            .map(|info| info.slug);
         let others = cx.new(|cx| LoginView::new(session.clone(), cx));
         let email = cx.new(|cx| Input::new("", cx).name("welcome-email"));
         let password = cx.new(|cx| Input::new("", cx).name("welcome-password").masked());
@@ -75,6 +77,7 @@ impl WelcomeView {
         }
         Self {
             session,
+            slug,
             others,
             showing_others: false,
             joining: false,
@@ -82,9 +85,6 @@ impl WelcomeView {
             password,
             code,
             name,
-            refused: None,
-            joined: false,
-            redeeming: None,
             signed_here: false,
         }
     }
@@ -112,7 +112,14 @@ impl WelcomeView {
     }
 
     fn busy(&self, cx: &App) -> bool {
-        self.redeeming.is_some() || self.session.read(cx).is_pending()
+        self.session.read(cx).is_pending()
+    }
+
+    /// Whether an invite already made the account, so trying again only signs in and never
+    /// spends the code twice.
+    fn joined(&self, cx: &App) -> bool {
+        self.slug
+            .is_some_and(|slug| self.session.read(cx).invite_redeemed(slug))
     }
 
     /// Signs in to Musicat with the email and password typed, through the session. The project
@@ -126,6 +133,9 @@ impl WelcomeView {
     }
 
     fn start(&mut self, email: String, password: String, cx: &mut Context<Self>) {
+        let Some(slug) = self.slug else {
+            return;
+        };
         self.signed_here = true;
         let method = SignIn::Credentials {
             server: String::new(),
@@ -133,16 +143,20 @@ impl WelcomeView {
             password,
         };
         self.session
-            .update(cx, |session, cx| session.sign_in(musicat::SLUG, method, cx));
+            .update(cx, |session, cx| session.sign_in(slug, method, cx));
     }
 
-    /// Makes the account with the invite code, then signs in to it. Once the account exists, a
-    /// second try only signs in.
+    /// Makes the account with the invite code, then signs in to it, both through the session.
+    /// Once the account exists, a second try only signs in.
     fn join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(slug) = self.slug else {
+            return;
+        };
         if self.busy(cx) {
             return;
         }
-        let needed = match self.joined {
+        let joined = self.joined(cx);
+        let needed = match joined {
             true => vec![&self.email, &self.password],
             false => vec![&self.code, &self.name, &self.email, &self.password],
         };
@@ -150,68 +164,46 @@ impl WelcomeView {
             return;
         }
         let (email, password) = (Self::text(&self.email, cx), Self::text(&self.password, cx));
-        if self.joined {
+        if joined {
             self.start(email, password, cx);
             return;
         }
-        let (code, name) = (Self::text(&self.code, cx), Self::text(&self.name, cx));
-        if let Err(refusal) = musicat::invite::checked(&code, &name, &email, &password) {
-            self.refused = Some(refusal_words(&refusal));
-            cx.notify();
-            return;
-        }
-        self.refused = None;
-        self.signed_here = false;
-        let request = Io::global(cx).spawn({
-            let (email, password) = (email.clone(), password.clone());
-            async move { musicat::invite::redeem(&code, &name, &email, &password).await }
-        });
-        self.redeeming = Some(cx.spawn(async move |this, cx| {
-            let answer = request.await;
-            this.update(cx, |this, cx| {
-                this.redeeming = None;
-                match answer {
-                    Ok(Ok(())) => {
-                        this.joined = true;
-                        this.start(email, password, cx);
-                    }
-                    Ok(Err(refusal)) => {
-                        log::warn!("welcome: the invite made no account: {refusal}");
-                        this.refused = Some(refusal_words(&refusal));
-                    }
-                    Err(error) => {
-                        log::warn!("welcome: the invite did not finish: {error}");
-                        this.refused = Some(t!("welcome-invite-failed"));
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-        }));
-        cx.notify();
+        let invite = Invite {
+            code: Self::text(&self.code, cx),
+            name: Self::text(&self.name, cx),
+            email,
+            password,
+        };
+        self.signed_here = true;
+        self.session
+            .update(cx, |session, cx| session.redeem_invite(slug, invite, cx));
     }
 
     /// Switches between signing in and joining with an invite. The email and password carry
     /// over, and a refusal belongs to the form it came from.
     fn switch(&mut self, cx: &mut Context<Self>) {
         self.joining = !self.joining;
-        self.refused = None;
         self.signed_here = false;
         cx.notify();
     }
 
-    /// Why the last Musicat sign-in failed, in Musicat's words for a wrong email or password and
-    /// as the app says it for anything else, such as a lost connection.
+    /// Why the last sign-in or invite failed: in the provider's own words when it gave some,
+    /// in the welcome's words for a refused invite or a wrong email or password, and as the app
+    /// says it for anything else, such as a lost connection.
     fn failure(&self, cx: &App) -> Option<AnyElement> {
         if !self.signed_here {
             return None;
         }
+        let slug = self.slug?;
         let failure: Failure = self
             .session
             .read(cx)
             .providers()
-            .find(|info| info.slug == musicat::SLUG)?
+            .find(|info| info.slug == slug)?
             .error?;
+        if let Some(declined) = &failure.declined {
+            return Some(alert("welcome-failure", declined_words(declined), cx));
+        }
         if failure.problem == Some(SignInProblem::Password) {
             return Some(alert("welcome-failure", t!("welcome-wrong-password"), cx));
         }
@@ -254,7 +246,7 @@ impl WelcomeView {
     fn form(&self, busy: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let joining = self.joining;
         // once the invite made the account, its code and name are spent and only shown
-        let spent = self.joined;
+        let spent = self.joined(cx);
         let mut form = Form::new(match joining {
             true => "welcome-join",
             false => "welcome-sign-in",
@@ -286,17 +278,11 @@ impl WelcomeView {
             (true, false) => t!("welcome-join"),
             (true, true) => t!("welcome-joining"),
         };
-        let refused = self
-            .refused
-            .clone()
-            .filter(|_| joining)
-            .map(|words| alert("welcome-refused", words, cx));
         div()
             .flex()
             .flex_col()
             .gap_4()
             .child(form)
-            .children(refused)
             .children(self.failure(cx))
             .child(
                 Button::new("welcome-submit")
@@ -352,6 +338,9 @@ impl WelcomeView {
 impl Render for WelcomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
+        if self.slug.is_none() {
+            return self.others.clone().into_any_element();
+        }
         if self.showing_others {
             return div()
                 .id("welcome")
@@ -448,17 +437,12 @@ fn alert(id: &'static str, words: SharedString, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// What to tell the person joining about an invite that made no account. The project's own
+/// What to tell the person joining about an invite the provider turned down. The provider's own
 /// words are shown as they came, since they are written for them.
-fn refusal_words(refusal: &Refusal) -> SharedString {
-    match refusal {
-        Refusal::Said(words) => SharedString::from(words.clone()),
-        Refusal::Missing => t!("welcome-invite-missing"),
-        Refusal::ShortPassword => t!(
-            "welcome-invite-short-password",
-            count = musicat::invite::PASSWORD_MIN
-        ),
-        Refusal::Unconfigured => t!("welcome-unconfigured"),
-        Refusal::Failed(_) => t!("welcome-invite-failed"),
+fn declined_words(declined: &Declined) -> SharedString {
+    match declined {
+        Declined::Said(words) => SharedString::from(words.clone()),
+        Declined::Incomplete => t!("welcome-invite-missing"),
+        Declined::ShortPassword { least } => t!("welcome-invite-short-password", count = *least),
     }
 }

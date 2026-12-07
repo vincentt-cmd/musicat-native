@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use jiff::civil::Date;
 
 use crate::{
-    Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, OutlineEntry,
+    Arrival, ArtistCatalogue, ImportedPlaylist, Invite, MediaKind, MusicApi, Offer, OutlineEntry,
     PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment,
     SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackId, TrackTags,
 };
@@ -307,6 +307,16 @@ pub struct SongArrival(pub Arrival);
 /// playlist keeps the order its curator gave it.
 pub struct PlaylistArrival(pub Arrival);
 
+/// Someone without an account can make one with an invite code. Unlike the other features it is
+/// offered before any sign-in, through [`crate::MusicProvider::invites`].
+#[async_trait]
+pub trait Invites: Send + Sync {
+    /// Makes the account `invite` asks for. Once this answers `Ok`, the account signs in with the
+    /// invite's email and password. A refusal the service explains is a [`crate::Declined`] in
+    /// the error's chain.
+    async fn redeem(&self, invite: &Invite) -> Result<()>;
+}
+
 impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}
@@ -324,6 +334,7 @@ impl Feature for dyn FileDeletion {}
 impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
 impl Feature for dyn AiMarks {}
+impl Feature for dyn Invites {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}

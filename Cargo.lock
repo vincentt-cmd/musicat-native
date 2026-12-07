@@ -8833,7 +8833,6 @@ dependencies = [
  "log",
  "lyrics",
  "music",
- "musicat",
  "open",
  "router",
  "scrobble",

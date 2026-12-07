@@ -40,6 +40,7 @@ pub(crate) fn trouble(failure: Failure, centered: bool, cx: &App) -> AnyElement 
         problem,
         summary,
         detail,
+        ..
     } = failure;
 
     let (title, message) = match (offline, problem) {

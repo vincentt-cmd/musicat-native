@@ -72,7 +72,7 @@ pub(super) struct Account {
 
 /// One card of the streaming services page, in the order `Session::sources` lists them.
 pub(super) enum Card {
-    Account(Account),
+    Account(Box<Account>),
     /// The offline card, with whether it is in use or the one just picked while it loads.
     Offline {
         active: bool,
@@ -861,7 +861,7 @@ impl SettingsView {
                     .or_else(|| group.iter().position(|info| info.stored))
                     .unwrap_or(0);
                 let info = group.into_iter().nth(shown)?;
-                Some(Card::Account(Account {
+                Some(Card::Account(Box::new(Account {
                     slug: info.slug,
                     name: info.name,
                     label: crate::shared::account_label(&info),
@@ -874,7 +874,7 @@ impl SettingsView {
                     guest: info.guest,
                     cancel,
                     error,
-                }))
+                })))
             })
             .chain(local)
             .collect()
@@ -905,7 +905,7 @@ impl SettingsView {
             .into_iter()
             .enumerate()
             .map(|(place, card)| match card {
-                Card::Account(account) => self.account_card(account, pending, (place, count), cx),
+                Card::Account(account) => self.account_card(*account, pending, (place, count), cx),
                 Card::Offline { active } => self.offline_card(active, pending, (place, count), cx),
             })
             .collect();

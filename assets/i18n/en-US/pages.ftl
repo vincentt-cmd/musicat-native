@@ -24,9 +24,10 @@ welcome-other-ways = Other ways to listen
 welcome-back = Back to Musicat
 welcome-wrong-password = That email and password don't match a Musicat account.
 welcome-invite-missing = Fill in the invite code, your name, your email and a password.
-welcome-invite-short-password = Choose a password of at least { $count } characters.
-welcome-invite-failed = Couldn't create the account. Check your connection and try again.
-welcome-unconfigured = Musicat isn't set up in this build.
+welcome-invite-short-password = { $count ->
+    [one] Choose a password of at least { $count } character.
+   *[other] Choose a password of at least { $count } characters.
+}
 
 # login
 login-restoring = Checking your saved session…

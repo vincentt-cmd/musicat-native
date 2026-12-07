@@ -1089,6 +1089,16 @@ pub enum SignIn {
     },
 }
 
+/// An invite to make an account with, as the person joining fills it in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invite {
+    pub code: String,
+    /// What the new account is called.
+    pub name: String,
+    pub email: String,
+    pub password: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignInProblem {
     Premium,
@@ -1118,6 +1128,33 @@ impl std::fmt::Display for Throttled {
 }
 
 impl std::error::Error for Throttled {}
+
+/// A service turning a request down for a reason the person who asked can fix, such as an
+/// invite code that is wrong, used or expired. Whoever asked finds it in the error's chain and
+/// words it for them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Declined {
+    /// The service said why, in words written for the person who asked, shown as they came.
+    Said(String),
+    /// A field the service needs was left empty.
+    Incomplete,
+    /// The password is shorter than the `least` characters the service takes.
+    ShortPassword { least: usize },
+}
+
+impl std::fmt::Display for Declined {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Said(words) => f.write_str(words),
+            Self::Incomplete => f.write_str("a needed field is empty"),
+            Self::ShortPassword { least } => {
+                write!(f, "the password is shorter than {least} characters")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Declined {}
 
 /// A lyrics source that is still looking for a track's lyrics and expects to have an answer
 /// later. Whoever asked finds this in the error's chain, and must not take it for a source that
@@ -1320,6 +1357,11 @@ pub trait MusicProvider: Send + Sync {
     /// switch between them.
     fn keeps_several(&self) -> bool {
         false
+    }
+    /// How someone without an account makes one with an invite code, for a provider that takes
+    /// invites. Asked before any sign-in, so it is not among the session's [`Features`].
+    fn invites(&self) -> Option<Arc<dyn features::Invites>> {
+        None
     }
     /// An empty account slot of the same provider under a slug no account uses yet, for adding
     /// another server. Only a provider that keeps several accounts makes one.

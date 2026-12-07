@@ -10,9 +10,9 @@ use i18n::t;
 use music::features::{Downloads, Qualities};
 use music::link::Linked;
 use music::{
-    Catalog, Features, ItemId, Libraries, Library, MusicApi, MusicProvider, Offer, PlaybackFactory,
-    PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn, SignInFailure,
-    SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
+    Catalog, Declined, Features, Invite, ItemId, Libraries, Library, MusicApi, MusicProvider,
+    Offer, PlaybackFactory, PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn,
+    SignInFailure, SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
 };
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
@@ -37,6 +37,9 @@ pub struct Failure {
     pub problem: Option<SignInProblem>,
     pub summary: String,
     pub detail: Option<String>,
+    /// Why the service turned the request down, when it is something the person who asked can
+    /// fix, such as an invite code that was refused.
+    pub declined: Option<Declined>,
 }
 
 impl Failure {
@@ -51,10 +54,15 @@ impl Failure {
             .skip(1)
             .map(ToString::to_string)
             .collect::<Vec<_>>();
+        let declined = error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<Declined>())
+            .cloned();
         Self {
             problem,
             summary: error.to_string(),
             detail: (!detail.is_empty()).then(|| detail.join(": ")),
+            declined,
         }
     }
 
@@ -112,6 +120,8 @@ pub struct ProviderInfo {
     /// one.
     pub spare: bool,
     pub options: Vec<SignIn>,
+    /// Whether someone without an account can make one here with an invite code.
+    pub invites: bool,
     pub web_sign_in: bool,
     pub protected: bool,
     pub stored: bool,
@@ -144,6 +154,9 @@ pub struct Session {
     /// one of them again. A sign-in that lands empties it.
     passed: Vec<usize>,
     error: Option<(usize, Failure)>,
+    /// The provider an invite made an account on that has not signed in yet, so trying again
+    /// signs in rather than spending the code twice.
+    joined: Option<usize>,
     settings: Entity<AppSettings>,
     client: Option<Arc<dyn MusicApi>>,
     catalog: Option<Arc<CatalogSource>>,
@@ -236,6 +249,7 @@ impl Session {
             resume: None,
             passed: Vec::new(),
             error: None,
+            joined: None,
             settings,
             client: None,
             catalog: None,
@@ -491,6 +505,7 @@ impl Session {
                     several,
                     spare,
                     options: provider.sign_in_options(),
+                    invites: provider.invites().is_some(),
                     // Asked in this order because answering `supported` starts a child process once
                     // on Linux, and only a provider that signs in with cookies is worth it.
                     web_sign_in: provider.web_sign_in().is_some() && webview::supported(),
@@ -983,6 +998,61 @@ impl Session {
         self.start_sign_in(slug, method, SecretInput::Browser, cx);
     }
 
+    /// Makes an account on the provider `slug` with `invite`, then signs in to it with the
+    /// invite's email and password. Once the account exists, a sign-in that fails leaves it
+    /// [`Self::invite_redeemed`], and the caller signs in rather than redeeming again.
+    pub fn redeem_invite(&mut self, slug: &str, invite: Invite, cx: &mut Context<Self>) {
+        if self.is_pending() {
+            return;
+        }
+        let Some(index) = self
+            .providers
+            .iter()
+            .position(|provider| provider.slug() == slug)
+        else {
+            return;
+        };
+        let Some(invites) = self.providers[index].invites() else {
+            return;
+        };
+        let slug = self.providers[index].slug();
+        self.resume = None;
+        self.error = None;
+        self.awaiting = Some(index);
+        self.state = SessionState::Authorizing(None);
+        cx.notify();
+
+        let request = self
+            .io
+            .spawn(async move { invites.redeem(&invite).await.map(|()| invite) });
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let redeemed = join(request).await;
+            this.update(cx, |this, cx| match redeemed {
+                Ok(invite) => {
+                    this.joined = Some(index);
+                    // a sign-in only starts from a settled state, and nothing renders in between
+                    this.awaiting = None;
+                    this.state = SessionState::SignedOut;
+                    let method = SignIn::Credentials {
+                        server: String::new(),
+                        username: invite.email.trim().to_owned(),
+                        password: invite.password,
+                    };
+                    this.start_sign_in(slug, method, SecretInput::Browser, cx);
+                }
+                Err(error) => this.failed(&error, cx),
+            })
+            .ok();
+        }));
+    }
+
+    /// Whether an invite already made the account on the provider `slug`, which has not signed
+    /// in to it yet.
+    pub fn invite_redeemed(&self, slug: &str) -> bool {
+        self.joined
+            .is_some_and(|index| self.providers[index].slug() == slug)
+    }
+
     pub fn sign_in_with_cookies(&mut self, slug: &str, cx: &mut Context<Self>) {
         self.start_sign_in(slug, SignIn::Secret, SecretInput::Manual, cx);
     }
@@ -1365,6 +1435,7 @@ impl Session {
         self.authenticated = session.authenticated;
         self.features = session.features;
         self.state = SessionState::SignedIn(session.profile);
+        self.joined = None;
         self.attempt = 0;
         self.start_heartbeat(cx);
         cx.notify();
@@ -1776,6 +1847,7 @@ fn offline_mode() -> Failure {
         problem: Some(SignInProblem::Network),
         summary: "offline mode is on".to_owned(),
         detail: None,
+        declined: None,
     }
 }
 
