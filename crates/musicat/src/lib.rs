@@ -11,12 +11,13 @@ mod invite;
 mod lyrics;
 mod playback;
 mod radio;
+mod upload;
 
 use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use music::features::{AccountSecurity, Invites, PlaylistOrder};
+use music::features::{AccountSecurity, Invites, LibraryUploads, PlaylistOrder};
 use music::{
     Catalog, Features, MediaKind, MusicApi as _, MusicProvider, PromptSink, ProviderSession, Shape,
     SignIn, SignInFailure, SignInProblem,
@@ -152,14 +153,16 @@ impl MusicProvider for MusicatProvider {
 }
 
 /// A signed-in session. The library is everything the account may see, which only the owner
-/// changes, and only by uploading.
+/// changes, and only by uploading, which is offered to the owner alone.
 fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSession {
+    let uploads = client.clone();
     ProviderSession {
         profile,
         features: Features::default()
             .with::<dyn PlaylistOrder>(Arc::new(client.clone()))
             .with::<dyn AccountSecurity>(Arc::new(client.clone()))
-            .with::<dyn music::features::Radio>(Arc::new(radio::MusicatRadio::new(client.clone()))),
+            .with::<dyn music::features::Radio>(Arc::new(radio::MusicatRadio::new(client.clone())))
+            .with_if::<dyn LibraryUploads>(client.owner(), || Arc::new(uploads)),
         api: Arc::new(client.clone()),
         playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),

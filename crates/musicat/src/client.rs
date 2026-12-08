@@ -65,6 +65,9 @@ struct Shared {
     /// Set once the project has answered that it keeps no songs of other services in
     /// playlists, so they are not asked for again.
     no_externals: AtomicBool,
+    /// Whether the profile last read says this account is the library's owner. Only decides
+    /// what is offered: the project checks the owner again on every change.
+    owner: AtomicBool,
 }
 
 /// One row of `tracks`. Duration is in seconds and bitrate in kilobits a second.
@@ -129,6 +132,8 @@ struct GrantedUser {
 struct ProfileRow {
     #[serde(default)]
     display_name: Option<String>,
+    #[serde(default)]
+    role: Option<String>,
 }
 
 /// Signs in with an email and password by `POST /auth/v1/token?grant_type=password`, the call
@@ -206,6 +211,7 @@ impl MusicatClient {
             listing: Mutex::new(None),
             no_item_call: AtomicBool::new(false),
             no_externals: AtomicBool::new(false),
+            owner: AtomicBool::new(false),
         }));
         open.retain(|(held, _)| held != slug);
         open.push((slug.to_owned(), client.clone()));
@@ -349,6 +355,11 @@ impl MusicatClient {
         &self.0.no_externals
     }
 
+    /// Whether the account is the library's owner, as its profile said when last read.
+    pub(crate) fn owner(&self) -> bool {
+        self.0.owner.load(Ordering::Relaxed)
+    }
+
     /// The id of the signed-in account.
     pub(crate) fn user_id(&self) -> &str {
         &self.0.user_id
@@ -464,6 +475,15 @@ impl MusicatClient {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), rows.clone()));
         Ok(rows)
+    }
+
+    /// Drops the last listing, so the next one reads a song added since.
+    pub(crate) fn forget_listing(&self) {
+        *self
+            .0
+            .listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// The row of track `id`, from the listing when it is there and from the project otherwise.
@@ -637,14 +657,17 @@ impl MusicApi for MusicatClient {
             .rows(
                 "profiles",
                 &[
-                    ("select", "display_name".to_owned()),
+                    ("select", "display_name,role".to_owned()),
                     ("id", format!("eq.{}", self.0.user_id)),
                 ],
             )
             .await
             .context("cannot reach the musicat account")?;
         let mut kept = self.0.kept.lock().await;
-        let named = rows.into_iter().next().and_then(|row| row.display_name);
+        let row = rows.into_iter().next();
+        let owner = row.as_ref().and_then(|row| row.role.as_deref()) == Some("owner");
+        self.0.owner.store(owner, Ordering::Relaxed);
+        let named = row.and_then(|row| row.display_name);
         if named.is_some() && named != kept.name {
             kept.name = named;
             if let Err(error) = auth::store_after(&self.0.slug, &kept.refresh_token, &kept) {

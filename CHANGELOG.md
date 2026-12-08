@@ -19,6 +19,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Home on Musicat shows Recently played, Recently added and From the library under Quick picks, as Musicat Desktop's Home does.
 - When a song cannot be played, the message offers Find another version, which searches for the song so you can pick another recording.
 - Turn off Also search YouTube Music under Settings → General to keep what you type in search inside Musicat. It is on by default, and the setting says that your searches go to YouTube Music.
+- On a Musicat owner account, upload FLAC files and folders under Settings → Studio → Manage library → Uploads. The preview groups them by album and disc with their tags and cover, skips exact copies of songs already in the library, asks about possible duplicates, and uploads the original files as private songs. The queue survives a restart and carries on without sending or adding a song twice.
 - Put a `banner.jpg`, `banner.jpeg`, `banner.png` or `banner.webp` file in a local artist's folder to set the banner on their artist page.
 - With Apple Music and Spotify, an Editors' Picks shelf on Home opens a page of what the service's editors picked as new: fresh albums, new songs and updated playlists, with Apple's featured picks in a larger row at the top. Add the page to the sidebar from Customize panels.
 - A New Releases shelf on Home shows the latest from the artists you follow and opens the full list from its title.

@@ -25,6 +25,7 @@ pub use item_id::ItemId;
 mod track_id;
 pub use track_id::TrackId;
 pub mod trouble;
+pub mod uploads;
 pub mod vault;
 pub mod version;
 pub use version::Version;

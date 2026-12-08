@@ -51,6 +51,7 @@ mod sponsorblock;
 mod tags;
 mod toast;
 mod updates;
+mod uploads;
 mod usage;
 mod vault;
 mod wake;
@@ -126,6 +127,10 @@ pub use toast::{Outcome, Target, Toast, ToastAction, Toasts};
 pub use updates::{
     Channel, Release, UpdateState, Updates, commit, start_staged, updates_enabled, updates_itself,
     version,
+};
+pub use uploads::{
+    Decision, Failure as UploadFailure, Halt, Match, Picked, Running, Step, UploadItem, Uploads,
+    Verdict,
 };
 pub use usage::Usage;
 
@@ -330,6 +335,8 @@ pub struct Sonora {
     pub settings: Entity<AppSettings>,
     pub signal: Entity<Signal>,
     pub updates: Entity<Updates>,
+    /// The owner's uploads into the signed-in provider's cloud library.
+    pub uploads: Entity<Uploads>,
     pub usage: Entity<Usage>,
     pub wake: Entity<Wake>,
     pub autostart: Entity<Autostart>,
@@ -476,6 +483,15 @@ pub fn init(
     });
     let radio_stations =
         cx.new(|cx| RadioStations::new(session.clone(), database.clone(), io.clone(), cx));
+    let uploads = cx.new(|cx| {
+        Uploads::new(
+            session.clone(),
+            library.clone(),
+            database.clone(),
+            io.clone(),
+            cx,
+        )
+    });
     let usage = cx.new(|cx| Usage::new(session.clone(), database, io.clone(), cx));
     let pins = cx.new(|cx| Pins::new(settings.clone(), library.clone(), session.clone(), cx));
     let potoken = potoken::attach(cx);
@@ -557,6 +573,7 @@ pub fn init(
         settings,
         signal,
         updates,
+        uploads,
         usage,
         wake,
         autostart,

@@ -49,6 +49,7 @@ mod sessions;
 mod sound;
 mod stations;
 mod storage;
+mod studio;
 mod themes;
 
 pub(crate) use accounts::add_server;
@@ -93,6 +94,10 @@ enum Slot {
     Folders,
     /// The radio stations page's list with its add, import and export buttons.
     Stations,
+    /// The row that opens the owner's uploads, saying what waits there.
+    UploadsLink,
+    /// The uploads page: the queue by album with its buttons.
+    Uploads,
     Theme,
     Adaptive,
     CommunityThemes,
@@ -376,6 +381,8 @@ pub struct SettingsView {
     contributors: Entity<Contributors>,
     /// Turns the icon of the button that checks for updates while the check runs.
     update_spin: RefCell<Spin>,
+    /// The upload queue's albums as last worked out, for its page.
+    upload_albums: RefCell<Option<studio::UploadAlbums>>,
 }
 
 impl SettingsView {
@@ -426,6 +433,10 @@ impl SettingsView {
         cx.observe(&trail, |this, _, cx| this.poll_storage(cx))
             .detach();
         cx.observe(&Sonora::global(cx).radio_stations.clone(), |this, _, cx| {
+            this.remeasure(cx)
+        })
+        .detach();
+        cx.observe(&Sonora::global(cx).uploads.clone(), |this, _, cx| {
             this.remeasure(cx)
         })
         .detach();
@@ -521,6 +532,7 @@ impl SettingsView {
             updates,
             contributors,
             update_spin: RefCell::default(),
+            upload_albums: RefCell::default(),
             storage: None,
             playback,
             drm,
@@ -890,6 +902,8 @@ impl SettingsView {
             SettingsPage::MusicFolders => self.music_folders_groups(),
             SettingsPage::RadioStations => self.radio_stations_groups(),
             SettingsPage::Accounts => self.accounts_page_groups(cx),
+            SettingsPage::ManageLibrary => self.manage_library_groups(cx),
+            SettingsPage::Uploads => self.uploads_groups(cx),
         }
     }
 
@@ -1030,7 +1044,8 @@ impl SettingsView {
     /// of searches.
     fn slot_meta(&self, slot: Slot, cx: &App) -> Option<(SharedString, SharedString)> {
         let meta = match slot {
-            Slot::Folders | Slot::Stations | Slot::AccountsLink => return None,
+            Slot::Folders | Slot::Stations | Slot::AccountsLink | Slot::Uploads => return None,
+            Slot::UploadsLink => (t!("settings-uploads"), t!("settings-uploads-detail")),
             Slot::Startup => (t!("settings-startup"), t!("settings-startup-detail")),
             Slot::LaunchAtLogin => (
                 t!("settings-launch-at-login"),
@@ -1400,6 +1415,8 @@ impl SettingsView {
             Slot::Folders => self.folders(cx),
             Slot::RadioLink => self.radio_link_row(cx),
             Slot::Stations => self.stations(cx),
+            Slot::UploadsLink => self.uploads_link_row(cx),
+            Slot::Uploads => self.uploads(cx),
             Slot::Theme | Slot::Icons | Slot::Corners => div().into_any_element(),
             Slot::Adaptive => self.adaptive_row(cx),
             Slot::CommunityThemes => self.community_themes_row(cx),

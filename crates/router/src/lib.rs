@@ -194,11 +194,15 @@ pub enum SettingsPage {
     MusicFolders,
     RadioStations,
     Accounts,
+    /// The owner's tools for the library itself, in Studio.
+    ManageLibrary,
+    /// The owner's uploads into the library, opened from Manage library.
+    Uploads,
 }
 
 impl SettingsPage {
     /// Every page, the sections first and the drill-ins after them.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::Providers,
         Self::General,
         Self::Appearance,
@@ -212,10 +216,12 @@ impl SettingsPage {
         Self::Scrobbling,
         Self::About,
         Self::Keybinds,
+        Self::ManageLibrary,
         Self::LyricsSources,
         Self::MusicFolders,
         Self::RadioStations,
         Self::Accounts,
+        Self::Uploads,
     ];
 
     pub fn id(self) -> &'static str {
@@ -237,6 +243,8 @@ impl SettingsPage {
             Self::MusicFolders => "music-folders",
             Self::RadioStations => "radio-stations",
             Self::Accounts => "accounts",
+            Self::ManageLibrary => "manage-library",
+            Self::Uploads => "uploads",
         }
     }
 
@@ -260,6 +268,8 @@ impl SettingsPage {
             Self::MusicFolders => "settings-music-folders",
             Self::RadioStations => "settings-radio-stations",
             Self::Accounts => "settings-accounts",
+            Self::ManageLibrary => "settings-page-manage-library",
+            Self::Uploads => "settings-uploads",
         }
     }
 
@@ -268,6 +278,7 @@ impl SettingsPage {
         match self {
             Self::LyricsSources => Some(Self::Lyrics),
             Self::MusicFolders | Self::RadioStations | Self::Accounts => Some(Self::Providers),
+            Self::Uploads => Some(Self::ManageLibrary),
             _ => None,
         }
     }
@@ -290,6 +301,7 @@ impl SettingsPage {
             Self::Playback | Self::Sound | Self::Storage => SettingsTab::Playback,
             Self::Discord | Self::Scrobbling => SettingsTab::Integrations,
             Self::Keybinds => SettingsTab::Keybinds,
+            Self::ManageLibrary | Self::Uploads => SettingsTab::Studio,
         }
     }
 }
@@ -304,17 +316,20 @@ pub enum SettingsTab {
     Playback,
     Integrations,
     Keybinds,
+    /// The library owner's tools. Shown only to an account that may use them.
+    Studio,
 }
 
 impl SettingsTab {
     /// Every tab, in the order the header shows them.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
         Self::Appearance,
         Self::Lyrics,
         Self::Playback,
         Self::Integrations,
         Self::Keybinds,
+        Self::Studio,
     ];
 
     pub fn id(self) -> &'static str {
@@ -325,6 +340,7 @@ impl SettingsTab {
             Self::Playback => "playback",
             Self::Integrations => "integrations",
             Self::Keybinds => "keybinds",
+            Self::Studio => "studio",
         }
     }
 
@@ -337,6 +353,7 @@ impl SettingsTab {
             Self::Playback => "settings-page-playback",
             Self::Integrations => "settings-tab-integrations",
             Self::Keybinds => "settings-page-keybinds",
+            Self::Studio => "settings-tab-studio",
         }
     }
 
@@ -349,6 +366,7 @@ impl SettingsTab {
             Self::Playback => "icons/play.svg",
             Self::Integrations => "icons/link.svg",
             Self::Keybinds => "icons/keyboard.svg",
+            Self::Studio => "icons/sliders-horizontal.svg",
         }
     }
 
@@ -373,6 +391,7 @@ impl SettingsTab {
             ],
             Self::Integrations => &[SettingsPage::Discord, SettingsPage::Scrobbling],
             Self::Keybinds => &[SettingsPage::Keybinds],
+            Self::Studio => &[SettingsPage::ManageLibrary],
         }
     }
 

@@ -254,3 +254,11 @@ nobody can see needs none.
 line saying what someone using Sonora can now do, since the notes are posted to Discord. Leave out
 implementation details and any work no user can observe. Cutting a release is the
 `release-sonora` skill.
+
+## Musicat lyrics research
+
+Before changing lyrics lookup, provider integrations, matching, timing formats, or the lyrics backend/renderer, read [provider integration research](docs/research/lyrics/provider-integrations.md). Build on the existing findings rather than repeating research. Treat the document as a dated research handoff, not a verified live API contract; recheck endpoints, access terms, and source code before implementation. Preserve native timing, exact-recording validation, provenance, and owner corrections. Distinguish verified findings from assumptions, and update the research document with significant new evidence, source references, benchmark results, and unresolved questions. Do not commit credentials or raw copyrighted lyrics payloads.
+
+## Musicat research and historical decisions
+
+Before architecture, playback, backend, release, or product planning work, consult the [research index](docs/research/README.md) and relevant documents. Treat dated reports as historical evidence, verify current code and deployment state, and record significant new findings in the appropriate research document. Do not overwrite older benchmark results or silently promote proposals into current implementation facts.
