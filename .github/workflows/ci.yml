@@ -37,8 +37,8 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
-  # Whether a pull request touches anything but the paths a push to main ignores above. A push or a
-  # run by hand always builds.
+  # Whether a pull request touches anything but the paths a push to main ignores above, or, from a
+  # release branch, anything but those and the version bump. A push or a run by hand always builds.
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -52,30 +52,73 @@ jobs:
           fetch-depth: 2
 
       # A diff that fails must fail this job, and with it `ci passed`. Read as an empty list of
-      # files, it would skip every build and report green. grep exits 1 only when every file is
-      # prose, and anything above 1 is an error of its own.
+      # files, it would skip every build and report green. grep exits 1 only when it selects no
+      # file, and anything above 1 is an error of its own.
+      #
+      # A release branch skips the builds only when it bumps the version and nothing else, never
+      # for its name alone. The release process moves the workspace version in Cargo.toml, every
+      # workspace crate's version in Cargo.lock, CHANGELOG.md and docs/THIRD-PARTY.md, and both
+      # Cargo files must read exactly as before once the old version reads as the new one. A
+      # dependency change would also move a checksum or source line, so it runs the checks. Any
+      # doubt about the bump runs the checks too.
       - name: decide
         id: decide
         shell: bash
         run: |
           set -euo pipefail
+          prose='\.md$|^\.github/ISSUE_TEMPLATE/|^\.github/triage/|^\.github/labeler\.yml$|^\.coderabbit\.yaml$'
           code=true
+          why="not a pull request"
+          files=""
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
             files=$(git diff --name-only HEAD^1 HEAD)
             status=0
-            grep -qvE '\.md$|^\.github/ISSUE_TEMPLATE/|^\.github/triage/|^\.github/labeler\.yml$|^\.coderabbit\.yaml$' <<< "$files" || status=$?
+            rest=$(grep -vE "$prose" <<< "$files") || status=$?
             case $status in
-              0) ;;
-              1) code=false ;;
+              0) why="touches more than prose" ;;
+              1) code=false; why="prose only" ;;
               *) exit "$status" ;;
             esac
+
+            if [[ $code == true && $GITHUB_HEAD_REF == release/* ]]; then
+              why="release branch that changes more than the version"
+              status=0
+              grep -qvxE 'Cargo\.toml|Cargo\.lock' <<< "$rest" || status=$?
+              case $status in
+                0) ;;
+                1)
+                  tmp=$(mktemp -d)
+                  version() { awk -F'"' '/^\[/ { table = $0 } table == "[workspace.package]" && /^version = / { print $2; exit }' "$1"; }
+                  git show HEAD^1:Cargo.toml > "$tmp/base.toml"
+                  git show HEAD:Cargo.toml > "$tmp/head.toml"
+                  old=$(version "$tmp/base.toml")
+                  new=$(version "$tmp/head.toml")
+                  bump=false
+                  if [[ -n $old && -n $new && $old != "$new" ]]; then
+                    bump=true
+                    for f in Cargo.toml Cargo.lock; do
+                      git show "HEAD^1:$f" > "$tmp/base"
+                      git show "HEAD:$f" > "$tmp/head"
+                      awk -v o="version = \"$old\"" -v n="version = \"$new\"" '$0 == o { $0 = n } 1' "$tmp/base" > "$tmp/bumped"
+                      cmp -s "$tmp/bumped" "$tmp/head" || bump=false
+                    done
+                  fi
+                  if [[ $bump == true ]]; then
+                    code=false
+                    why="release branch that only bumps the version from $old to $new"
+                  fi
+                  ;;
+                *) exit "$status" ;;
+              esac
+            fi
           fi
-          echo "changed files:"; echo "${files:-(not a pull request)}"
+          echo "changed files:"; echo "${files:-(none listed)}"
+          echo "decision: $why"
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
-  # A release branch only moves the version and the changelog over code main already checked,
-  # and release.yml builds its merge for the tag, so neither its pull request nor its merge runs
-  # here.
+  # A release branch that only bumps the version runs no build: the changes job decides that from
+  # its diff. release.yml builds its merge for the tag, so the merge's push to main does not run
+  # here either.
   # Lint and tests run as two jobs side by side, since they compile the workspace two different
   # ways and share nothing but the setup.
   check:
@@ -83,7 +126,6 @@ jobs:
     needs: changes
     if: >-
       needs.changes.outputs.code == 'true' &&
-      !startsWith(github.head_ref, 'release/') &&
       !contains(github.event.head_commit.message, 'from vincentt-cmd/release/')
     runs-on: ubuntu-22.04
     strategy:
@@ -163,7 +205,6 @@ jobs:
     needs: changes
     if: >-
       needs.changes.outputs.code == 'true' &&
-      !startsWith(github.head_ref, 'release/') &&
       !contains(github.event.head_commit.message, 'from vincentt-cmd/release/')
     runs-on: windows-latest
     steps:
@@ -198,9 +239,10 @@ jobs:
   # the guess lets through.
   touches-macos:
     name: touches macos
+    needs: changes
     if: >-
       vars.MUSICAT_MACOS_LINT == 'true' &&
-      !startsWith(github.head_ref, 'release/') &&
+      needs.changes.outputs.code == 'true' &&
       !contains(github.event.head_commit.message, 'from vincentt-cmd/release/')
     runs-on: ubuntu-latest
     outputs:
