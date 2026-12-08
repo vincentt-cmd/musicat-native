@@ -1,0 +1,60 @@
+# Outbound services audit
+
+December 7, 2026, on `musicat-release-safety`. Every place the inherited Sonora code reaches a
+Sonora-operated service, links to one, or names Sonora to the outside, and what the Musicat build
+does with it. "Off" means nothing is sent unless the listener turns it on.
+
+## Services that send data
+
+| Service | Where | Before | Now |
+|---|---|---|---|
+| Update checks, downloads and installs from `api.github.com/repos/sonorahq/sonora` | `crates/state/src/updates/` | On by default on Windows, installs automatically | Disabled in the build: no check, no download, no staged install, no update settings |
+| Installation counter at `sonora-stats.nolight.dev` | `crates/state/src/usage.rs` | Asked on Sonora's sign-in screen, ticked by default | Never asked, never sent |
+| Sessions server at `sessions.sonorahq.org` | `crates/state/src/listening/` | Default server, also the fallback for an unreadable address | Off by default; Sessions are unavailable until the listener sets their own server or turns on Sonora's, which the setting names |
+| Discord cover upload to `covers.sonorahq.org` | `crates/artwork/src/lib.rs`, `crates/state/src/discord/` | On by default when presence is on | Upload off by default, and Sonora's server off by default |
+| Cover lookup by title, artist and album on Deezer, iTunes and MusicBrainz | `crates/artwork/`, `crates/state/src/discord/` | On for every non-local track when presence is on | Only when the listener turns on "Find covers online", for any track whose own art cannot be shared |
+| Contributors list from `api.github.com/repos/sonorahq/sonora` | `crates/state/src/contributors.rs` | When About opens | Kept: it is the upstream attribution, sends no library data, and only runs when About is opened |
+| Contributor avatars from `github.com` | `crates/views/src/screens/settings/about.rs` | When About opens | Kept, as above |
+| YouTube Music guest search | `crates/state/src/search.rs` | Every search | On by default with a disclosure and a persistent switch (Settings → General → Search) |
+
+## Links and identity
+
+| What | Where | Now |
+|---|---|---|
+| "Get Sonora" button on the Discord status | `crates/state/src/discord/mod.rs` | Removed from the status and the preview |
+| "Listen on" button with a `musicat://` link | `crates/state/src/discord/mod.rs` | Sent only for https links |
+| Discord status name | `crates/state/src/settings.rs` | Defaults to the service's name (Musicat) |
+| Discord application id | `crates/state/src/discord/mod.rs` | **Still Sonora's.** Discord shows Sonora's application name and icon. Needs a Musicat Discord application, which the owner creates |
+| Window title, app menu, tray, system media controls, exe product name | `crates/sonora/`, `crates/state/src/remote/` | Musicat, through `state::APP_NAME` |
+| English strings where "Sonora" means this app | `assets/i18n/en-US/` | Musicat. Other locales still say Sonora until translated |
+| About page: name, icon, contributors, license notice | `crates/views/src/screens/settings/about.rs` | Kept as Sonora's attribution. A Musicat About that keeps this credit is backlog item 13 |
+| Community themes link to `sonorahq.org/themes` | `crates/views/src/screens/settings/appearance.rs` | Kept for now: it opens only when clicked. Revisit with the Musicat theme (item 14) |
+| AI docs link to `sonorahq.org/docs/ai` | `crates/views/src/screens/settings/about.rs` | Kept with the attribution |
+| Spotify playback keys FAQ at `sonorahq.org/faq` | `crates/state/src/playback.rs` | Kept: only shown on the Spotify path |
+| Linux install notice linking to Sonora's README | `crates/views/src/chrome/notice.rs` | Kept for now; Linux builds are not shipped |
+
+## Names shown inside other services
+
+Only seen when the listener uses those providers under "Other ways to listen". Kept as Sonora, so
+each stays consistent with its settings text; to revisit if those paths are offered to friends.
+
+- Spotify Connect device name (`crates/spotify/src/connect/mod.rs`) and the Spotify access point
+  system string (`crates/spotifyapis/src/access_point.rs`)
+- Jellyfin client name (`crates/jellyfin/src/auth.rs`), Plex product (`crates/plex/src/tv.rs`),
+  YouTube cast remote (`crates/youtube/src/cast.rs`), ListenBrainz client
+  (`crates/scrobble/src/listenbrainz.rs`), teal.fm client (`crates/scrobble/src/tealfm.rs`)
+- PulseAudio application name (`crates/sound/src/output/output_host.rs`), Linux only
+- User-agents naming `github.com/sonorahq/sonora` for LRCLIB, Kugou, NetEase, lrc.red,
+  MusicBrainz and the artwork lookups
+
+## Packaging and release
+
+Not shipped by this fork: CI builds a bare Windows exe, and the installer and release jobs are
+gated off. Still Sonora's: the Inno Setup script and its file associations and `sonora:` protocol,
+the macOS bundle id, the Flatpak and AUR manifests, the Linux desktop file, and the release and
+nightly workflows. They must be replaced before any installer ships.
+
+## Developer tools
+
+The `sonora` CLI prints "Sonora" in its messages (`crates/cli/`). It is a developer tool and keeps
+its name for now.

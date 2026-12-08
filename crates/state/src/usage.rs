@@ -16,6 +16,9 @@ const AGENT: &str = concat!(
 const REPORTED: &str = "reported_usage";
 const LOGGED_IN: &str = "logged_in_once";
 const PATIENCE: Duration = Duration::from_secs(10);
+/// Whether this build offers to count its installation. The counter is Sonora's, so a Musicat
+/// build never asks and never sends it.
+const COUNTS: bool = false;
 
 #[derive(Clone)]
 struct Store {
@@ -113,7 +116,7 @@ impl Usage {
     }
 
     pub fn asking(&self) -> bool {
-        self.loaded && !self.settled && !self.logged_in
+        COUNTS && self.loaded && !self.settled && !self.logged_in
     }
 
     pub fn consented(&self) -> bool {

@@ -2,21 +2,48 @@ members-title = Members
 members-empty = Start or join a Session to see who is listening with you
 members-picked = Queued the song playing now
 
+# welcome (Musicat)
+welcome-title = Sign in to Musicat
+welcome-intro = Use the email and password of your Musicat account.
+welcome-join-title = Join Musicat
+welcome-join-intro = Enter the code you were sent, then choose how you'll sign in.
+welcome-email = Email
+welcome-password = Password
+welcome-new-password = Choose a password (at least 8 characters)
+welcome-code = Invite code
+welcome-code-hint = ABCDE-FGHJK
+welcome-name = Your name
+welcome-joined-note = Your account is ready. Sign in to finish.
+welcome-sign-in = Sign in to Musicat
+welcome-signing-in = Signing in…
+welcome-join = Create account
+welcome-joining = Creating your account…
+welcome-have-invite = I have an invite code
+welcome-have-account = I already have an account
+welcome-other-ways = Other ways to listen
+welcome-back = Back to Musicat
+welcome-wrong-password = That email and password don't match a Musicat account.
+welcome-invite-missing = Fill in the invite code, your name, your email and a password.
+welcome-invite-short-password = { $count ->
+    [one] Choose a password of at least { $count } character.
+   *[other] Choose a password of at least { $count } characters.
+}
+
 # login
 login-restoring = Checking your saved session…
 login-authorizing = Waiting for authorization in your browser…
-login-browser-confirmed = Sign-in complete. You can return to Sonora.
+login-browser-confirmed = Sign-in complete. You can return to Musicat.
 login-signed-in = Signed in as { $name }
 login-failed-title = Sign-in failed
 login-window-title = Sign in to { $provider }
 login-problem-region = Spotify will not open a session from the country you are in. Sign in from your home country, or change the country on your Spotify account.
 login-problem-credentials = Your saved session for this service is no longer valid. Sign in again to continue.
 login-problem-password = The server did not accept that username and password. Check them and try again.
-login-problem-network = Sonora could not reach the music service. Check your internet connection and try again.
+login-problem-network = Musicat could not reach the music service. Check your internet connection and try again.
 login-problem-blocked = The music service is refusing connections from your network. If you use a VPN, try another server or turn it off.
 login-problem-cancelled = The sign-in was not approved in the browser, or ran out of time. Start again to finish.
 login-problem-refused = Spotify turned down the sign-in. Wait a moment and try again.
-login-problem-premium = Sonora streams through Spotify Premium, and this account does not have it. Sign in with a Premium account to continue.
+login-problem-premium = Musicat streams through Spotify Premium, and this account does not have it. Sign in with a Premium account to continue.
 login-problem-subscription = No active subscription on this Apple ID.
 login-subscription-check = Check Apple Music
 login-sign-in = Sign in with { $provider }
@@ -45,6 +72,7 @@ login-usage-consent = Help us estimate how many people use Sonora.
 login-device-code = Enter this code at { $url }
 login-server-title = Connect to your Subsonic server
 login-server-detail = Navidrome, Gonic or any OpenSubsonic server.
+login-subsonic-hint = For Navidrome, Gonic and any other OpenSubsonic server.
 login-server-hint = https://music.example.com
 login-jellyfin-title = Connect to Jellyfin
 login-jellyfin-detail = Sign in with your Jellyfin account.
@@ -53,23 +81,27 @@ login-username-hint = Username
 login-password-hint = Password
 login-server-submit = Sign in
 login-account-title = Choose an account
-login-account-detail = This session is signed in to more than one Google account. Pick the one Sonora should use.
+login-account-detail = This session is signed in to more than one Google account. Pick the one Musicat should use.
 login-profile-title = Choose a profile
-login-profile-detail = This account has more than one profile. Pick the one Sonora should use.
+login-profile-detail = This account has more than one profile. Pick the one Musicat should use.
 login-server-pick-title = Choose a server
-login-server-pick-detail = This Plex account can use more than one server. Pick the one Sonora should play from.
+login-server-pick-detail = This Plex account can use more than one server. Pick the one Musicat should play from.
 login-library-title = Choose a music library
-login-library-detail = This server has more than one music library. Pick the one Sonora should show.
+login-library-detail = This server has more than one music library. Pick the one Musicat should show.
 login-choose-title = Sign in to { $provider }
 login-choose-detail = Choose how to sign in to { $provider }.
 login-providers = Music services
-login-welcome-title = Welcome to Sonora
+login-welcome-title = Welcome to Musicat
 login-welcome-detail = You can add more services later in Settings.
 login-or = or
 login-offline-title = Offline
 login-offline-use = Continue offline
 
 # album and playlist pages
+
+# playlist folder page
+folder-empty = This folder is empty
+folder-missing = This folder is no longer in your library
 
 # artist page
 artist-eyebrow = Artist
@@ -129,6 +161,8 @@ album-more-by = More by { $artist }
 album-similar-artists = Similar artists
 album-label = ℗ { $label }
 album-disc = Disc { $number }
+album-disc-work = Disc { $number } · { $work }
+album-other-tracks = Other tracks
 
 # user profile page
 user-eyebrow = Profile
@@ -152,6 +186,7 @@ home-most-played = Most played
 home-favorite-albums = Favorite albums
 home-artists = Artists
 home-collection-albums = Albums from your collection
+home-from-library = From the library
 
 # powerbar (quick search)
 powerbar-title = Quick search
@@ -162,12 +197,31 @@ powerbar-song = Go to song
 # search page
 search-placeholder = What do you want to listen to?
 search-browse = Browse
+search-press-enter = Press Enter to see every match
 search-submit = Search
-search-open-link = Open link in Sonora
+search-open-link = Open link in Musicat
 search-recent = Recent searches
 search-forget = Remove from history
 genre-empty = Nothing to show here yet
+genre-featured = Featured
 search-best-match = Best match
+search-outside = On { $source }
+search-outside-waiting = Searching…
+search-outside-failed = { $source } didn't answer
+search-outside-opens = Opens on { $source }
+version-live = Live
+version-session = Session
+version-acoustic = Acoustic
+version-edit = Edit
+version-alternate = Alternate
+version-clean = Clean
+version-remaster = Remaster
+version-remix = Remix
+version-demo = Demo
+version-instrumental = Instrumental
+version-video = Video
+version-album = Album version
+version-rerecorded = Re-recorded
 search-no-matches = No matches
 search-results = Results
 search-artists = Artists
@@ -195,6 +249,37 @@ song-disc-track = Disc { $disc }, track { $track }
 song-track = Track { $track }
 song-credits = Credits
 song-performed-by = Performed by
+song-credits-performance = Performers
+song-credits-writing = Composition & lyrics
+song-credits-production = Production & engineering
+song-credits-sources = Sources
+song-role-main-artist = Main artist
+song-role-featured-artist = Featured artist
+song-role-performer = Performer
+song-role-remixer = Remixer
+song-role-actor = Actor
+song-role-conductor = Conductor
+song-role-orchestra = Orchestra
+song-role-composer = Composer
+song-role-lyricist = Lyricist
+song-role-writer = Writer
+song-role-arranger = Arranger
+song-role-producer = Producer
+song-role-co-producer = Co-producer
+song-role-mixing-engineer = Mixing engineer
+song-role-mastering-engineer = Mastering engineer
+song-role-recording-engineer = Recording engineer
+song-role-engineer = Engineer
+song-role-publisher = Publisher
+song-role-assistant-engineer = Assistant engineer
+song-role-executive-producer = Executive producer
+song-role-vocalist = Vocals
+song-role-background-vocalist = Background vocals
+song-role-programmer = Programming
+song-role-soloist = Soloist
+song-role-choir = Choir
+song-role-chorus-master = Chorus master
+song-role-concertmaster = Concertmaster
 song-details = Genres & details
 song-genres = Genres
 song-tempo = Tempo
@@ -248,7 +333,24 @@ releases-no-artists = Follow artists to see their new releases here.
 releases-filtered = No releases of these types.
 releases-not-loaded = New releases could not be loaded.
 releases-load-more = Load more
+releases-this-week = This week
+releases-last-week = Last week
+releases-month = { $month ->
+    [1] January
+    [2] February
+    [3] March
+    [4] April
+    [5] May
+    [6] June
+    [7] July
+    [8] August
+    [9] September
+    [10] October
+    [11] November
+   *[12] December
+}
+releases-month-year = { releases-month } { $year }
 releases-unsupported = This service doesn't support New Releases yet.
-releases-guest = New Releases is unavailable in guest mode. Without a signed-in account, Sonora can't see which artists you follow.
+releases-guest = New Releases is unavailable in guest mode. Without a signed-in account, Musicat can't see which artists you follow.
 releases-offline = Reconnect to finish loading new releases.
 releases-incomplete = Some artists' releases could not be loaded.

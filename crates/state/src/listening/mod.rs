@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Entity, Task};
-use music::{Track, TrackId};
+use music::{Track, TrackId, TrackMeta};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 pub use wire::Member;
@@ -192,9 +192,10 @@ impl Listening {
         }
     }
 
-    /// Whether a session can be started or joined: a streaming provider is signed in.
+    /// Whether a session can be started or joined: a streaming provider is signed in and the
+    /// listener chose a server for sessions to go through.
     pub fn available(&self, cx: &App) -> bool {
-        self.session.read(cx).client().is_some()
+        self.session.read(cx).client().is_some() && self.server(cx).is_some()
     }
 
     /// The session the listener is in.
@@ -352,19 +353,19 @@ impl Listening {
         self.saving.is_some()
     }
 
-    /// The server sessions go through: the one `SONORA_SESSION_SERVER` names, else the
-    /// listener's own when they turned the official one off and gave an address that reads,
-    /// else the official one.
-    fn server(&self, cx: &App) -> String {
+    /// The server sessions go through: the one `SONORA_SESSION_SERVER` names, else the official
+    /// one when the listener turned it on, else the listener's own when they gave an address that
+    /// reads. With none of these there is no server: a session carries what is playing, so it
+    /// never goes to Sonora's server unless the listener chose it.
+    fn server(&self, cx: &App) -> Option<String> {
         if let Ok(forced) = std::env::var(server::VARIABLE) {
-            return forced;
+            return Some(forced);
         }
         let settings = self.settings.read(cx);
         if settings.sessions_official() {
-            return server::OFFICIAL.to_owned();
+            return Some(server::OFFICIAL.to_owned());
         }
-        server::socket(settings.sessions_server())
-            .map_or_else(|| server::OFFICIAL.to_owned(), |url| url.to_string())
+        server::socket(settings.sessions_server()).map(|url| url.to_string())
     }
 
     fn reject(&mut self, cx: &mut Context<Self>) {
@@ -416,7 +417,9 @@ impl Listening {
     }
 
     fn connect(&mut self, first: Request, cx: &mut Context<Self>) {
-        let url = self.server(cx);
+        let Some(url) = self.server(cx) else {
+            return Toasts::show(Outcome::Info, "toast-session-needs-server", cx);
+        };
         let (link, heard) = Link::open(&self.io, url, first);
         self.link = Some(link);
         self.asking = true;
@@ -1106,7 +1109,11 @@ fn outgoing(track: &Track, public_art: bool) -> Track {
         cover: track.cover.clone().filter(|_| public_art),
         duration: track.duration,
         explicit: track.explicit,
-        isrc: track.isrc.clone(),
+        meta: TrackMeta {
+            isrc: track.meta.isrc.clone(),
+            ..TrackMeta::default()
+        }
+        .into(),
         ..Track::default()
     }
 }

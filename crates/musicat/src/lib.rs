@@ -2,20 +2,25 @@
 //! with the lyrics Musicat keeps for each. It talks to Musicat's existing Supabase project the
 //! way Musicat Desktop does and changes nothing there.
 
+mod account;
 pub(crate) mod auth;
 mod client;
 mod collection;
+mod home;
+mod invite;
 mod lyrics;
 mod playback;
+mod radio;
+mod upload;
 
 use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use music::features::PlaylistOrder;
+use music::features::{AccountSecurity, Invites, LibraryUploads, PlaylistOrder};
 use music::{
-    Catalog, Features, MusicApi as _, MusicProvider, PromptSink, ProviderSession, Shape, SignIn,
-    SignInFailure, SignInProblem,
+    Catalog, Features, MediaKind, MusicApi as _, MusicProvider, PromptSink, ProviderSession, Shape,
+    SignIn, SignInFailure, SignInProblem,
 };
 
 pub use client::MusicatClient;
@@ -62,6 +67,17 @@ impl MusicProvider for MusicatProvider {
 
     fn stored(&self) -> bool {
         auth::load(SLUG).is_some()
+    }
+
+    /// Only songs can be liked. Musicat keeps no liked albums or artists, and a playlist someone
+    /// shared is in every listener's library already, with nothing to keep or let go.
+    fn saves(&self, kind: MediaKind) -> bool {
+        kind == MediaKind::Track
+    }
+
+    /// A new listener joins with an invite code an owner sent them.
+    fn invites(&self) -> Option<Arc<dyn Invites>> {
+        Some(Arc::new(invite::MusicatInvites))
     }
 
     fn account_name(&self) -> Option<String> {
@@ -128,8 +144,8 @@ impl MusicProvider for MusicatProvider {
         Ok(session(client, profile))
     }
 
-    /// Forgets the sign-in on this computer. The session is left alone on the project, so it
-    /// runs out there by itself.
+    /// Forgets the sign-in on this computer. The session is ended on the project afterwards,
+    /// through [`AccountSecurity::revoke`], from the tokens the open client still holds.
     fn sign_out(&self) {
         MusicatClient::close(SLUG);
         auth::forget(SLUG);
@@ -137,11 +153,16 @@ impl MusicProvider for MusicatProvider {
 }
 
 /// A signed-in session. The library is everything the account may see, which only the owner
-/// changes, and only by uploading.
+/// changes, and only by uploading, which is offered to the owner alone.
 fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSession {
+    let uploads = client.clone();
     ProviderSession {
         profile,
-        features: Features::default().with::<dyn PlaylistOrder>(Arc::new(client.clone())),
+        features: Features::default()
+            .with::<dyn PlaylistOrder>(Arc::new(client.clone()))
+            .with::<dyn AccountSecurity>(Arc::new(client.clone()))
+            .with::<dyn music::features::Radio>(Arc::new(radio::MusicatRadio::new(client.clone())))
+            .with_if::<dyn LibraryUploads>(client.owner(), || Arc::new(uploads)),
         api: Arc::new(client.clone()),
         playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),

@@ -3,6 +3,7 @@
 //! as kept tracks, covers and links. Each provider is a crate of its own on top of this
 //! one, so `state` and `views` depend on the contract and never on a provider.
 
+pub mod ai_lists;
 pub mod calendar;
 pub mod connect;
 pub mod cover;
@@ -10,6 +11,7 @@ pub mod credentials;
 pub mod drm;
 pub mod escape;
 pub mod features;
+mod item_id;
 pub mod link;
 mod models;
 pub mod order;
@@ -19,10 +21,14 @@ mod redact;
 pub mod smart;
 pub mod stations;
 pub mod tls;
+pub use item_id::ItemId;
 mod track_id;
 pub use track_id::TrackId;
 pub mod trouble;
+pub mod uploads;
 pub mod vault;
+pub mod version;
+pub use version::Version;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -38,16 +44,17 @@ pub use features::{Feature, Features};
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
-    ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord,
-    PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, RadioStation, ReleaseType,
-    RomanizedText, SavedArtist, ScanDepth, ScanReport, SkipSegment, StationDraft, Track, TrackKey,
-    TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem,
+    Contributor, CoverSize, Credit, CreditSection, Featured, Filed, Found, Genre, GenreDetail,
+    GenreItem, GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine,
+    LyricsQuery, LyricsWord, Meta, OutlineEntry, PinOutcome, PinTarget, PinTargetKind, Playlist,
+    PlaylistDetail, PlaylistFolder, RadioStation, ReleaseType, RomanizedText, SavedArtist,
+    ScanDepth, ScanReport, SectionLink, SkipSegment, StationDraft, Track, TrackKey, TrackMeta,
+    TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem, share_text,
 };
 pub use redact::redact;
 pub use smart::{
     Condition, FieldKind, Operand, OperandShape, Operator, Problem, Rule, RuleGroup, RuleProblem,
-    SmartPlaylist, SmartPlaylistUpdate, SmartRules, field_kind, parse_number,
+    RuleVocabulary, SmartPlaylist, SmartPlaylistUpdate, SmartRules, field_kind, parse_number,
 };
 pub use sound::audio::Meter;
 pub use sound::equalizer::{self, Equalizer};
@@ -71,20 +78,6 @@ pub const SUGGESTIONS: usize = 10;
 
 /// The duration tolerance for recognizing the same recording across releases.
 const SAME_SONG: Duration = Duration::from_secs(5);
-
-/// Whether `id` names something of the music folder: a file, or an album, artist, playlist or
-/// genre built from its tags.
-pub fn is_local_id(id: &str) -> bool {
-    [
-        LOCAL_TRACK_PREFIX,
-        LOCAL_ALBUM_PREFIX,
-        LOCAL_ARTIST_PREFIX,
-        LOCAL_PLAYLIST_PREFIX,
-        LOCAL_GENRE_PREFIX,
-    ]
-    .iter()
-    .any(|prefix| id.starts_with(prefix))
-}
 
 pub fn distinct_covers<'a>(
     tracks: impl IntoIterator<Item = &'a Track>,
@@ -274,6 +267,12 @@ pub trait MusicApi: Send + Sync {
 
     async fn track(&self, track_id: &str) -> Result<Track>;
 
+    /// Everyone the provider credits on a track: performers, writers, producers and engineers,
+    /// then the labels it names as sources. Only the song page asks. A provider that knows
+    /// nobody beyond the track's artists answers an empty list, and the page credits the artists
+    /// by itself.
+    async fn credits(&self, track_id: &str) -> Result<Vec<Credit>>;
+
     /// Resolves a group of track IDs, omitting unavailable rows.
     async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {
         use futures::StreamExt as _;
@@ -338,6 +337,12 @@ pub trait MusicApi: Send + Sync {
 
     async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()>;
 
+    /// Whether a playlist may hold the same track more than once. One that holds each track once
+    /// keeps a repeated track at its first place.
+    fn playlist_repeats(&self) -> bool {
+        true
+    }
+
     /// Adds tracks to the end of a playlist in order, and a track named twice goes in twice. A
     /// provider that takes many at once does it in one write. The default adds them one by one
     /// and stops at the first that fails, leaving the ones before it in.
@@ -348,6 +353,21 @@ pub trait MusicApi: Send + Sync {
         Ok(())
     }
     async fn remove_track_from_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()>;
+
+    /// Removes tracks from a playlist, every copy of a named track going with it. A provider
+    /// that takes many at once does it in one write. The default removes them one by one and
+    /// stops at the first that fails, leaving the ones before it out.
+    async fn remove_tracks_from_playlist(
+        &self,
+        playlist_id: &str,
+        track_ids: &[String],
+    ) -> Result<()> {
+        for track_id in track_ids {
+            self.remove_track_from_playlist(playlist_id, track_id)
+                .await?;
+        }
+        Ok(())
+    }
 
     async fn saved_albums(&self) -> Result<Vec<Album>>;
 
@@ -920,6 +940,12 @@ pub trait Player: Send + Sync {
         false
     }
 
+    /// Whether the player sounds through a program of its own that takes the chosen output
+    /// device only as it starts. The caller rebuilds such a player when that device comes or goes.
+    fn takes_device_at_start(&self) -> bool {
+        false
+    }
+
     fn spectrum(&self) -> Option<Spectrum> {
         None
     }
@@ -1078,6 +1104,16 @@ pub enum SignIn {
     },
 }
 
+/// An invite to make an account with, as the person joining fills it in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invite {
+    pub code: String,
+    /// What the new account is called.
+    pub name: String,
+    pub email: String,
+    pub password: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignInProblem {
     Premium,
@@ -1107,6 +1143,33 @@ impl std::fmt::Display for Throttled {
 }
 
 impl std::error::Error for Throttled {}
+
+/// A service turning a request down for a reason the person who asked can fix, such as an
+/// invite code that is wrong, used or expired. Whoever asked finds it in the error's chain and
+/// words it for them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Declined {
+    /// The service said why, in words written for the person who asked, shown as they came.
+    Said(String),
+    /// A field the service needs was left empty.
+    Incomplete,
+    /// The password is shorter than the `least` characters the service takes.
+    ShortPassword { least: usize },
+}
+
+impl std::fmt::Display for Declined {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Said(words) => f.write_str(words),
+            Self::Incomplete => f.write_str("a needed field is empty"),
+            Self::ShortPassword { least } => {
+                write!(f, "the password is shorter than {least} characters")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Declined {}
 
 /// A lyrics source that is still looking for a track's lyrics and expects to have an answer
 /// later. Whoever asked finds this in the error's chain, and must not take it for a source that
@@ -1296,13 +1359,24 @@ pub struct Libraries {
 pub trait MusicProvider: Send + Sync {
     fn name(&self) -> &'static str;
     /// The slug this account goes by in settings, caches and downloads. A provider's further
-    /// accounts carry a suffix that [`credentials::kind`] strips.
+    /// accounts carry a suffix after the provider's own slug.
     fn slug(&self) -> &'static str;
+
+    /// The provider this account is one of, the same slug for each of its accounts. Only a
+    /// provider that keeps several accounts tells it apart from [`MusicProvider::slug`].
+    fn kind(&self) -> &'static str {
+        self.slug()
+    }
 
     /// Whether the user can keep more than one account of this provider, one per server, and
     /// switch between them.
     fn keeps_several(&self) -> bool {
         false
+    }
+    /// How someone without an account makes one with an invite code, for a provider that takes
+    /// invites. Asked before any sign-in, so it is not among the session's [`Features`].
+    fn invites(&self) -> Option<Arc<dyn features::Invites>> {
+        None
     }
     /// An empty account slot of the same provider under a slug no account uses yet, for adding
     /// another server. Only a provider that keeps several accounts makes one.
@@ -1341,9 +1415,26 @@ pub trait MusicProvider: Send + Sync {
     fn playback_factory(&self) -> Option<Arc<dyn PlaybackFactory>> {
         None
     }
+
+    /// The provider's public catalog, searched with no account and keeping nothing on disk, so
+    /// it can be asked beside another provider's session. Only `search` and `share_url` are
+    /// asked of it. Only a provider with a public catalog answers.
+    fn catalog(&self) -> Option<Arc<dyn MusicApi>> {
+        None
+    }
     /// Reads an arbitrary file on disk as a track, for a provider whose tracks are files. Used
     /// by file-association opens, which may point outside any scanned folder.
     fn track_from_path(&self, _path: &Path) -> Option<Track> {
+        None
+    }
+
+    /// Music files directly inside the folder, in path order, or `None` when it's not a folder.
+    fn files_from_folder(&self, _path: &Path) -> Option<Vec<PathBuf>> {
+        None
+    }
+
+    /// Files named by the given playlist, in order, or `None` when it's not a playlist.
+    fn files_from_playlist(&self, _path: &Path) -> Option<Vec<PathBuf>> {
         None
     }
     fn sign_in_options(&self) -> Vec<SignIn>;
@@ -1397,6 +1488,11 @@ pub trait MusicProvider: Send + Sync {
     /// it, so the default is no.
     fn public_art(&self) -> bool {
         false
+    }
+    /// Whether the listener can heart a `kind` here: favorite a track, album or artist, or keep
+    /// someone else's playlist in the library. A heart shows only where it does something.
+    fn saves(&self, _kind: MediaKind) -> bool {
+        true
     }
     /// A playback factory built from the stored sign-in alone, with no network, for a provider
     /// whose downloads play offline. The session starts it when the account cannot be reached,
@@ -1475,7 +1571,7 @@ pub fn artist_songs(tracks: Vec<Track>, artist_id: &str) -> Vec<Track> {
             let named = track
                 .artist_refs
                 .iter()
-                .filter_map(|artist| artist.id.as_deref());
+                .filter_map(|artist| artist.id.as_ref().map(ItemId::as_str));
             named.clone().next().is_none() || named.into_iter().any(|id| id == artist_id)
         })
         .filter(|track| {
