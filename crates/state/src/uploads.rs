@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
+use futures::FutureExt as _;
 use futures::stream::{FuturesUnordered, StreamExt};
 use gpui::{AsyncApp, Context, Entity, Task, WeakEntity};
 use music::features::LibraryUploads;
@@ -40,6 +41,8 @@ const LINK_TRIES: usize = 3;
 const READ_PARALLEL: usize = 3;
 /// How many tracks Studio can send to storage at once.
 const UPLOAD_PARALLEL: usize = 2;
+/// How often a library write waiting on the network looks whether the queue stopped it.
+const CANCEL_POLL: Duration = Duration::from_millis(100);
 
 /// How often a long run of uploads has the library read again, so new songs show up while the
 /// rest are still on their way without reading a big library after every song.
@@ -1133,7 +1136,7 @@ async fn carry(
 
     check_cancelled(&cancel)?;
     let audio_key = item.audio_key.clone().ok_or(Stop::Fail(Failure::Storage))?;
-    let committed = network(io, {
+    let write = {
         let feature = feature.clone();
         let file = item.file.clone();
         let cover_key = item.cover_key.clone().filter(|_| item.cover_stored);
@@ -1146,8 +1149,8 @@ async fn carry(
                 })
                 .await
         }
-    })
-    .await;
+    };
+    let committed = network_until_stopped(io, &cancel, write, cx).await;
     match committed {
         Ok(Committed::Row { track_id, already }) => {
             if already {
@@ -1292,7 +1295,42 @@ async fn network<T: Send + 'static>(
     io: &Io,
     work: impl Future<Output = Result<T>> + Send + 'static,
 ) -> std::result::Result<T, Stop> {
-    match join(io.spawn(work)).await {
+    sorted(join(io.spawn(work)).await)
+}
+
+/// Runs a library write like `network`, but lets go of it once `cancel` is set before it
+/// answers. A write let go of before it was sent never reaches the library; one that may have
+/// is found by its saved audio key when the upload goes again. A token refresh it was waiting
+/// for still finishes, on a task of its own.
+async fn network_until_stopped<T: Send + 'static>(
+    io: &Io,
+    cancel: &AtomicBool,
+    work: impl Future<Output = Result<T>> + Send + 'static,
+    cx: &mut AsyncApp,
+) -> std::result::Result<T, Stop> {
+    let request = io.spawn(work);
+    let abort = request.abort_handle();
+    let executor = cx.background_executor().clone();
+    let answered = join(request).fuse();
+    let stopped = async {
+        while !cancel.load(Ordering::Relaxed) {
+            executor.timer(CANCEL_POLL).await;
+        }
+    }
+    .fuse();
+    futures::pin_mut!(answered, stopped);
+    futures::select_biased! {
+        answer = answered => sorted(answer),
+        () = stopped => {
+            abort.abort();
+            Err(Stop::Cancelled)
+        }
+    }
+}
+
+/// What a request's answer means for the queue.
+fn sorted<T>(answer: Result<T>) -> std::result::Result<T, Stop> {
+    match answer {
         Ok(value) => Ok(value),
         Err(error) => {
             let text = format!("{error:#}");
