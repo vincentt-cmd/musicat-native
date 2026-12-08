@@ -3,7 +3,7 @@
 # receives. The checks:
 # - the cover keeps focus and gets no input;
 # - the screenshot by window handle shows Musicat only;
-# - read-only UI Automation and a verified CLI change work in the background;
+# - read-only UI Automation and a pid-checked, verified CLI change work in the background;
 # - a UI Automation action is Blocked, even with -IsolatedSession alone or with a copied isolation
 #   configuration;
 # - an unsupported pattern stops as Blocked;
@@ -81,12 +81,12 @@ $page = { param($x) (@(Find-MusicatElement -Test $x -ControlType Text) | Select-
 $pageBefore = & $page $t
 
 # A verified CLI change in the background, then undone the same way.
-$v0 = [int](Invoke-MusicatCli -Test $t -Command volume)
+$v0 = [int](Invoke-MusicatCli -Test $t -Command volume).Value
 $v1 = if ($v0 -ge 99) { $v0 - 1 } else { $v0 + 1 }
-$set = Step 'cli volume' { Invoke-MusicatCli -Test $t -Command volume -Arguments "$v1" -Verify { param($x) [int](Invoke-MusicatCli -Test $x -Command volume) -eq $v1 } }
-$undo = Invoke-MusicatCli -Test $t -Command volume -Arguments "$v0" -Verify { param($x) [int](Invoke-MusicatCli -Test $x -Command volume) -eq $v0 }
+$set = Step 'cli volume' { Invoke-MusicatCli -Test $t -Command volume -Arguments "$v1" -Verify { param($x) [int](Invoke-MusicatCli -Test $x -Command volume).Value -eq $v1 } }
+$undo = Invoke-MusicatCli -Test $t -Command volume -Arguments "$v0" -Verify { param($x) [int](Invoke-MusicatCli -Test $x -Command volume).Value -eq $v0 }
 $unverified = try { Invoke-MusicatCli -Test $t -Command volume -Arguments "$v0"; 'ran' } catch { 'refused' }
-Add-Result 'verified CLI change, undone' (Pass ($set.Status -eq 'Passed' -and $undo.Status -eq 'Passed')) "volume $v0 -> $v1 ($($set.Status)) -> $v0 ($($undo.Status))"
+Add-Result 'pid-checked, verified CLI change, undone' (Pass ($set.Status -eq 'Passed' -and $undo.Status -eq 'Passed' -and $set.ServerPid -eq $ProcessId)) "volume $v0 -> $v1 ($($set.Status), pipe server pid $($set.ServerPid)) -> $v0 ($($undo.Status))"
 Add-Result 'state-changing CLI command without -Verify is refused' (Pass ($unverified -eq 'refused')) $unverified
 
 # UI Automation actions stay Blocked on the normal desktop, before anything is sent: plainly, with

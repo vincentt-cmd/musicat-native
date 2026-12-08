@@ -7,7 +7,8 @@
 # as Blocked and left for an isolated Windows VM or test session; there is no fallback.
 #
 # The normal desktop gets three things only: read-only UI Automation inspection, remote CLI
-# commands whose effect is verified (Invoke-MusicatCli), and capture by window handle
+# commands sent over the instance pipe only after Windows confirms that the selected test process
+# serves it, with their effect verified (Invoke-MusicatCli), and capture by window handle
 # (Save-MusicatScreenshot). On the GPUI build tested on 2026-12-07, Invoke and Expand/Collapse
 # made Musicat the foreground window, so UI Automation actions and automatic launch and shutdown
 # run only in an isolated Windows environment that Test-MusicatIsolation verifies. Asking for one
@@ -39,6 +40,17 @@ namespace MusicatGui {
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
     [DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint pid);
+
+    // The process id of the server end of this connected pipe, or 0 when Windows cannot say.
+    public static uint ServerPidOf(Microsoft.Win32.SafeHandles.SafePipeHandle pipe) {
+      bool added = false;
+      try {
+        pipe.DangerousAddRef(ref added);
+        uint pid;
+        return GetNamedPipeServerProcessId(pipe.DangerousGetHandle(), out pid) ? pid : 0;
+      } finally { if (added) pipe.DangerousRelease(); }
+    }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, System.Text.StringBuilder s, int n);
     delegate bool EnumProc(IntPtr h, IntPtr l);
@@ -102,10 +114,8 @@ $script:ForbiddenPatterns = [ordered]@{
     'Clipboard'                                  = 'the clipboard'
     'CloseMainWindow'                            = 'closing the window hides Musicat to the tray'
 }
-# Remote commands of the debug build's CLI. A bare launch, or one with a file or link, hands over
-# to the running instance and can raise its window, so only these are allowed.
-$script:CliCommands = @('play', 'pause', 'toggle', 'next', 'prev', 'seek', 'current', 'queue', 'lyrics',
-    'volume', 'mute', 'shuffle', 'like', 'playlist', 'repeat', 'add', 'play-next', 'search', 'providers', 'provider')
+# The instance pipe's protocol version (crates/cli/src/wire.rs VERSION).
+$script:WireVersion = 2
 $script:Launched = @{}
 # Patterns verified not to raise the Musicat window, which may run on the normal desktop. Empty
 # until a GPUI build passes Test-BackgroundSafety.ps1 for a pattern; add it here only then.
@@ -364,31 +374,103 @@ function Invoke-MusicatAction {
     & $result 'Blocked' "the $Pattern call returned but the app state did not change as verified; not retried by other means; needs an isolated session"
 }
 
+function ConvertTo-MusicatRequest {
+    <#
+    Builds the instance-pipe request body for a CLI command, as the JSON that crates/cli/src/wire.rs
+    reads, and says whether it changes app state. Returns $null for a command this helper does not
+    speak; those are not sent at all. The shapes are pinned by a test in wire.rs.
+    #>
+    param([Parameter(Mandatory)][string]$Command, [string[]]$Arguments = @())
+    $arg = if ($Arguments.Count) { $Arguments[0] } else { $null }
+    if ($Arguments.Count -gt 1) { return $null }
+    $onOff = { param($v) if ($v -in 'on', 'off', 'toggle') { '"' + $v + '"' } }
+    $body = switch ($Command) {
+        'current' { if ($null -eq $arg) { '"current-track"' } }
+        'play' { if ($null -eq $arg) { '"play"' } }
+        'pause' { if ($null -eq $arg) { '"pause"' } }
+        'toggle' { if ($null -eq $arg) { '"toggle"' } }
+        'next' { if ($null -eq $arg) { '"next"' } }
+        'prev' { if ($null -eq $arg) { '"previous"' } }
+        'seek' { if ($arg -match '^\d{1,3}$' -and [int]$arg -le 100) { '{"seek":' + [int]$arg + '}' } }
+        'volume' {
+            if ($null -eq $arg) { '{"volume":null}' }
+            elseif ($arg -match '^\d{1,3}$' -and [int]$arg -le 100) { '{"volume":{"to":' + [int]$arg + '}}' }
+            elseif ($arg -match '^[+-]\d{1,3}$' -and [math]::Abs([int]$arg) -le 100) { '{"volume":{"by":' + [int]$arg + '}}' }
+        }
+        { $_ -in 'mute', 'shuffle' } {
+            if ($null -eq $arg) { '{"' + $Command + '":null}' }
+            elseif ($v = & $onOff $arg) { '{"' + $Command + '":' + $v + '}' }
+        }
+        'repeat' {
+            if ($null -eq $arg) { '{"repeat":null}' }
+            elseif ($arg -in 'off', 'all', 'one') { '{"repeat":"' + $arg + '"}' }
+        }
+    }
+    if (-not $body) { return $null }
+    [pscustomobject]@{ Body = '{"playback":' + $body + '}'; Changes = ($null -ne $arg -or $Command -in 'play', 'pause', 'toggle', 'next', 'prev') }
+}
+
+function Send-MusicatPipeRequest {
+    <#
+    Sends one request over the named pipe and returns the reply, but only after Windows reports
+    that the server end of this very connection is $ExpectedPid. The check and the request share
+    one connection, so a reconnect to another server cannot slip between them. When the server
+    pid differs, cannot be read, or the connection drops before the request is written, the result
+    is Blocked and nothing is sent. -ServerPidOf replaces the pid lookup in tests.
+    #>
+    param([Parameter(Mandatory)][string]$PipeName, [Parameter(Mandatory)][int]$ExpectedPid,
+        [Parameter(Mandatory)][string]$Body, [int]$TimeoutMs = 3000, [scriptblock]$ServerPidOf)
+    $result = { param($status, $detail, $server, $reply) [pscustomobject]@{ Status = $status; Detail = $detail; ServerPid = $server; Reply = $reply } }
+    $pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', $PipeName, [System.IO.Pipes.PipeDirection]::InOut)
+    try {
+        try { $pipe.Connect($TimeoutMs) } catch { return & $result 'Blocked' "cannot connect to pipe '$PipeName': $($_.Exception.Message); nothing sent" 0 $null }
+        $server = try { if ($ServerPidOf) { [int](& $ServerPidOf $pipe) } else { [int][MusicatGui.Native]::ServerPidOf($pipe.SafePipeHandle) } } catch { 0 }
+        if (-not $server) { return & $result 'Blocked' "the server pid of pipe '$PipeName' could not be verified; nothing sent" 0 $null }
+        if ($server -ne $ExpectedPid) { return & $result 'Blocked' "pipe '$PipeName' is served by pid $server, not the selected test pid $ExpectedPid; nothing sent" $server $null }
+        if (-not $pipe.IsConnected) { return & $result 'Blocked' "the connection dropped after the pid check; nothing sent" $server $null }
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes('{"v":' + $script:WireVersion + ',"body":' + $Body + "}`n")
+        try { $pipe.Write($bytes, 0, $bytes.Length); $pipe.Flush() }
+        catch { return & $result 'Blocked' "the connection dropped before the request was written: $($_.Exception.Message)" $server $null }
+        $reader = [System.IO.StreamReader]::new($pipe, [System.Text.Encoding]::UTF8, $false, 4096, $true)
+        $read = $reader.ReadLineAsync()
+        if (-not $read.Wait($TimeoutMs) -or $null -eq $read.Result) { return & $result 'Failed' 'the request was sent but no reply came' $server $null }
+        $reply = try { $read.Result | ConvertFrom-Json -Depth 20 } catch { $null }
+        if ($null -eq $reply -or $reply.v -ne $script:WireVersion) { return & $result 'Failed' "unexpected reply: $($read.Result)" $server $null }
+        & $result 'Sent' 'verified server pid, request sent and answered' $server $reply.body
+    } finally { $pipe.Dispose() }
+}
+
 function Invoke-MusicatCli {
     <#
-    Runs one remote command of the test build's CLI, which talks to the debug instance over its
-    pipe and never opens a window. A reading command returns its parsed JSON. A command that
-    changes app state needs -Verify (a script block given the test handle), is polled until it
-    holds, and returns Passed or Failed.
+    Runs one remote command on the selected test instance over its instance pipe, without
+    launching the sonora executable: the executable connects to whichever process owns the shared
+    pipe name, so it cannot target a process. Each command is sent by Send-MusicatPipeRequest after
+    the server pid on the same connection matches the test pid. A command that changes app state
+    needs -Verify (a script block given the test handle), is polled until it holds, and returns
+    Passed or Failed. Reads return Passed with the Value. Anything else is Blocked, unsent.
     #>
     param([Parameter(Mandatory)]$Test, [Parameter(Mandatory)][string]$Command, [string[]]$Arguments = @(),
-        [scriptblock]$Verify, [double]$TimeoutSec = 5)
-    if ($Command -notin $script:CliCommands) { throw "CLI command '$Command' is not an allowed remote command." }
-    $changes = $Command -in 'play', 'pause', 'toggle', 'next', 'prev', 'seek', 'add', 'play-next' -or
-        ($Arguments.Count -and $Command -notin 'search', 'current', 'lyrics', 'providers')
-    if ($changes -and -not $Verify) { throw "'$Command $Arguments' changes app state; pass -Verify to check the result." }
-    Assert-NotForeground $Test "before cli $Command"
-    $out = & $Test.ExePath --json $Command @Arguments 2>&1 | Out-String
-    $parsed = try { $out | ConvertFrom-Json } catch { $out.Trim() }
-    if (-not $changes) { return $parsed }
+        [scriptblock]$Verify, [double]$TimeoutSec = 5, [string]$PipeName)
     $label = "cli $Command $Arguments".Trim()
+    $out = { param($status, $detail, $value, $server) [pscustomobject]@{ Action = $label; Status = $status; Detail = $detail; Value = $value; ServerPid = $server } }
+    $request = ConvertTo-MusicatRequest -Command $Command -Arguments $Arguments
+    if (-not $request) { return & $out 'Blocked' "'$label' is not a command the pid-checked pipe client speaks; nothing sent" $null 0 }
+    if ($request.Changes -and -not $Verify) { throw "'$label' changes app state; pass -Verify to check the result." }
+    if (-not $PipeName) { $PipeName = if ($Test.ExePath -like '*\debug\*') { 'musicat-prototype-dev.sock' } else { 'musicat-prototype.sock' } }
+    Assert-NotForeground $Test "before $label"
+    $sent = Send-MusicatPipeRequest -PipeName $PipeName -ExpectedPid $Test.ProcessId -Body $request.Body
+    if ($sent.Status -ne 'Sent') { return & $out $sent.Status $sent.Detail $null $sent.ServerPid }
+    $body = $sent.Reply
+    if ($body -isnot [string] -and $body.PSObject.Properties['failed']) { return & $out 'Failed' "Musicat refused it: $($body.failed | ConvertTo-Json -Compress)" $null $sent.ServerPid }
+    $value = if ($body -isnot [string] -and $body.PSObject.Properties['value']) { $body.value.PSObject.Properties | Select-Object -First 1 -ExpandProperty Value } else { $null }
+    if (-not $request.Changes) { return & $out 'Passed' 'read' $value $sent.ServerPid }
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     do {
         Start-Sleep -Milliseconds 200
         Assert-NotForeground $Test $label
-        if (& $Verify $Test) { return [pscustomobject]@{ Action = $label; Status = 'Passed'; Detail = 'verified'; Output = $parsed } }
+        if (& $Verify $Test) { return & $out 'Passed' 'verified' $value $sent.ServerPid }
     } while ((Get-Date) -lt $deadline)
-    [pscustomobject]@{ Action = $label; Status = 'Failed'; Detail = 'the command returned but the app state did not change as verified'; Output = $parsed }
+    & $out 'Failed' 'the command was answered but the app state did not change as verified' $value $sent.ServerPid
 }
 
 function Save-MusicatScreenshot {
@@ -424,4 +506,4 @@ function Save-MusicatScreenshot {
 }
 
 Export-ModuleMember -Function Connect-MusicatTest, Start-MusicatTest, Stop-MusicatTest, Find-MusicatElement,
-    Invoke-MusicatAction, Invoke-MusicatCli, Save-MusicatScreenshot, Test-MusicatIsolation, Test-GuiSafetyText, Test-GuiSafetyFile, Get-ForegroundProcessId
+    Invoke-MusicatAction, Invoke-MusicatCli, ConvertTo-MusicatRequest, Send-MusicatPipeRequest, Save-MusicatScreenshot, Test-MusicatIsolation, Test-GuiSafetyText, Test-GuiSafetyFile, Get-ForegroundProcessId
