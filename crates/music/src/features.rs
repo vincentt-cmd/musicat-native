@@ -188,6 +188,21 @@ pub trait PlaylistOrder: Send + Sync {
     ) -> Result<()>;
 }
 
+/// The account's playlists hold songs of an outside service's public catalog beside its own.
+/// The account cannot look an outside song up, so each is kept by the service's own id with
+/// what the listener saw of it when they added it, and it plays through the service's guest
+/// engine. Removing one and moving it go through [`MusicApi`] and [`PlaylistOrder`] by its id.
+#[async_trait]
+pub trait OutsideInPlaylists: Send + Sync {
+    /// Whether outside songs of the service of kind `service` can go in a playlist.
+    fn takes(&self, service: &str) -> bool;
+
+    /// Adds `tracks` to the end of a playlist in order, songs of the account and outside songs
+    /// alike, each keeping its exact id. It stops at the first one refused, leaving the ones
+    /// before it in.
+    async fn add_songs(&self, playlist_id: &str, tracks: &[Track]) -> Result<()>;
+}
+
 /// A playlist can be made public or private.
 #[async_trait]
 pub trait PlaylistVisibility: Send + Sync {
@@ -448,6 +463,7 @@ impl Feature for dyn ShelfPages {}
 impl Feature for dyn Pins {}
 impl Feature for dyn PlaylistCovers {}
 impl Feature for dyn PlaylistOrder {}
+impl Feature for dyn OutsideInPlaylists {}
 impl Feature for dyn PlaylistVisibility {}
 impl Feature for dyn PlaylistFolders {}
 impl Feature for dyn FolderEdits {}

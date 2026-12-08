@@ -11,8 +11,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::Context as _;
 use gpui::{App, Context, Entity, SharedString, Task};
 use music::features::{
-    EditableLibrary, FolderEdits, Pins, PlaylistCovers, PlaylistFiles, PlaylistFolders,
-    PlaylistOrder, PlaylistVisibility, SmartPlaylists, SongArrival,
+    EditableLibrary, FolderEdits, OutsideInPlaylists, Pins, PlaylistCovers, PlaylistFiles,
+    PlaylistFolders, PlaylistOrder, PlaylistVisibility, SmartPlaylists, SongArrival,
 };
 use music::{
     Album, Arrival, Catalog, Feature, ImportedPlaylist, ItemId, MediaKind, MusicApi, Page, Pages,
@@ -415,11 +415,14 @@ impl Landed {
     }
 }
 
-/// What a playlist change puts in: tracks already named, or every track of an album, which
-/// the provider is asked for only once the change runs.
+/// What a playlist change puts in: tracks already named, songs whose details are at hand, or
+/// every track of an album, which the provider is asked for only once the change runs. An
+/// outside song goes in only as one of `Songs`, since the account keeps what the listener saw
+/// of it and cannot look it up.
 #[derive(Clone, Debug)]
 pub enum Addition {
     Tracks(Vec<TrackId>),
+    Songs(Vec<Track>),
     Album(ItemId),
 }
 
@@ -427,21 +430,87 @@ impl Addition {
     /// Whether there is nothing to add. An album always counts as something, since its
     /// tracks are not known until it is read.
     pub fn is_empty(&self) -> bool {
-        matches!(self, Self::Tracks(ids) if ids.is_empty())
+        match self {
+            Self::Tracks(ids) => ids.is_empty(),
+            Self::Songs(songs) => songs.is_empty(),
+            Self::Album(_) => false,
+        }
     }
 
-    /// The track ids to add, reading an album's tracks from `client` first.
-    async fn resolve(self, client: &Arc<dyn MusicApi>) -> anyhow::Result<Vec<TrackId>> {
+    /// The ids it names, none for an album, whose tracks are not known yet.
+    pub fn ids(&self) -> Vec<TrackId> {
         match self {
-            Self::Tracks(ids) => Ok(ids),
+            Self::Tracks(ids) => ids.clone(),
+            Self::Songs(songs) => songs.iter().filter_map(|song| song.id.clone()).collect(),
+            Self::Album(_) => Vec::new(),
+        }
+    }
+
+    /// The part of it whose ids `keep` holds to, in order. An album stays whole.
+    pub fn only(self, keep: impl Fn(&TrackId) -> bool) -> Self {
+        match self {
+            Self::Tracks(ids) => Self::Tracks(ids.into_iter().filter(|id| keep(id)).collect()),
+            Self::Songs(songs) => Self::Songs(
+                songs
+                    .into_iter()
+                    .filter(|song| song.id.as_ref().is_some_and(&keep))
+                    .collect(),
+            ),
+            Self::Album(id) => Self::Album(id),
+        }
+    }
+
+    /// The songs to add, reading an album's tracks from `client` first. A named id stands as a
+    /// song with nothing but its id.
+    async fn resolve(self, client: &Arc<dyn MusicApi>) -> anyhow::Result<Vec<Track>> {
+        match self {
+            Self::Tracks(ids) => Ok(ids.into_iter().map(bare).collect()),
+            Self::Songs(songs) => Ok(songs.into_iter().filter(|song| song.id.is_some()).collect()),
             Self::Album(id) => Ok(client
                 .album_tracks(id.as_str())
                 .await?
                 .into_iter()
-                .filter_map(|track| track.id)
+                .filter(|track| track.id.is_some())
                 .collect()),
         }
     }
+}
+
+/// A song with nothing known but its id.
+fn bare(id: TrackId) -> Track {
+    Track {
+        id: Some(id),
+        ..Track::default()
+    }
+}
+
+/// Adds `songs` to the end of a playlist in order. Songs of the account alone go in through
+/// the provider's own add, and any outside song needs the provider to keep outside songs, which
+/// then takes them all in their order.
+async fn put_songs(
+    client: &Arc<dyn MusicApi>,
+    outside: Option<&Arc<dyn OutsideInPlaylists>>,
+    playlist_id: &str,
+    songs: &[Track],
+) -> anyhow::Result<()> {
+    if !songs.iter().any(is_outside) {
+        let ids: Vec<TrackId> = songs.iter().filter_map(|song| song.id.clone()).collect();
+        return client
+            .add_tracks_to_playlist(playlist_id, &texts(&ids))
+            .await;
+    }
+    match outside {
+        Some(outside) => outside.add_songs(playlist_id, songs).await,
+        None => anyhow::bail!("this provider's playlists cannot hold songs of other services"),
+    }
+}
+
+fn is_outside(song: &Track) -> bool {
+    song.id.as_ref().is_some_and(TrackId::is_outside)
+}
+
+fn song_ids(songs: &[Track]) -> Vec<TrackId> {
+    songs.iter().filter_map(|song| song.id.clone()).collect()
 }
 
 /// Where a track moved into a playlist is taken out of once the playlist has it.
@@ -672,7 +741,8 @@ struct Raised {
 /// The toast a playlist's last row removals showed, and the tracks its Undo adds back.
 struct RowsRaised {
     toast: usize,
-    tracks: Vec<TrackId>,
+    /// The removed rows, each outside song whole, so an Undo can put it back as it was.
+    tracks: Vec<Track>,
 }
 
 /// Puts one part onto the shelf whole: its rows, then the word that it is complete.
@@ -839,12 +909,12 @@ impl SavedQueue {
 }
 
 /// `tracks` with each song at its first place only, and how many later places were left out.
-fn once(tracks: Vec<TrackId>) -> (Vec<TrackId>, usize) {
+fn once(tracks: Vec<Track>) -> (Vec<Track>, usize) {
     let total = tracks.len();
     let mut seen = HashSet::new();
-    let kept: Vec<TrackId> = tracks
+    let kept: Vec<Track> = tracks
         .into_iter()
-        .filter(|track| seen.insert(track.clone()))
+        .filter(|track| track.id.clone().is_some_and(|id| seen.insert(id)))
         .collect();
     let folded = total - kept.len();
     (kept, folded)
@@ -2936,9 +3006,11 @@ impl Library {
     /// much of it the provider took. The songs go in one by one, so one the provider turns down
     /// leaves the rest in, and the toast counts what the playlist holds afterwards rather than
     /// what was sent. A provider whose playlists hold a song once gets each song at its first
-    /// place, and the toast says so.
-    pub fn save_queue(&mut self, name: String, tracks: Vec<TrackId>, cx: &mut Context<Self>) {
+    /// place, and the toast says so. An outside song goes in where the provider keeps outside
+    /// songs, and otherwise counts as one that did not go in, so the toast never hides it.
+    pub fn save_queue(&mut self, name: String, tracks: Vec<Track>, cx: &mut Context<Self>) {
         let shelf = Shelf::Streaming;
+        let outside = self.feature::<dyn OutsideInPlaylists>(shelf, cx);
         self.mutate_playlist(
             PlaylistMutation {
                 action: "save the queue as a playlist",
@@ -2955,8 +3027,10 @@ impl Library {
                 };
                 let id = client.create_playlist(&name).await?;
                 for track in &tracks {
-                    if let Err(error) = client.add_track_to_playlist(&id, &track.to_string()).await
-                    {
+                    let added =
+                        put_songs(&client, outside.as_ref(), &id, std::slice::from_ref(track))
+                            .await;
+                    if let Err(error) = added {
                         log::warn!("library: a song of the queue did not go in: {error:#}");
                     }
                 }
@@ -3006,6 +3080,7 @@ impl Library {
         shelf: Shelf,
         cx: &mut Context<Self>,
     ) {
+        let outside = self.feature::<dyn OutsideInPlaylists>(shelf, cx);
         self.mutate_playlist(
             PlaylistMutation {
                 action: "create playlist",
@@ -3016,9 +3091,10 @@ impl Library {
                 shelf,
             },
             move |client| async move {
-                let tracks = addition.resolve(&client).await?;
+                let songs = addition.resolve(&client).await?;
                 let id = client.create_playlist(&name).await?;
-                client.add_tracks_to_playlist(&id, &texts(&tracks)).await?;
+                put_songs(&client, outside.as_ref(), &id, &songs).await?;
+                let tracks = song_ids(&songs);
                 let (playlist, contents) = match client.playlist(&id).await {
                     Ok(detail) => {
                         let contents = if tracks.is_empty() {
@@ -3514,8 +3590,9 @@ impl Library {
                 .get(&playlist_id)
                 .map(|membership| membership.tracks.clone())
                 .unwrap_or_default(),
-            Addition::Tracks(_) => HashSet::new(),
+            Addition::Tracks(_) | Addition::Songs(_) => HashSet::new(),
         };
+        let outside = self.feature::<dyn OutsideInPlaylists>(Shelf::of(&playlist_id), cx);
         let name = self
             .playlist(&playlist_id)
             .map(|playlist| playlist.name.clone());
@@ -3530,12 +3607,10 @@ impl Library {
                 invalidated: vec![playlist_id.clone()],
             },
             move |client| async move {
-                let mut track_ids = addition.resolve(&client).await?;
-                track_ids.retain(|id| !known.contains(id));
-                client
-                    .add_tracks_to_playlist(playlist_id.as_str(), &texts(&track_ids))
-                    .await?;
-                Ok(track_ids)
+                let mut songs = addition.resolve(&client).await?;
+                songs.retain(|song| song.id.as_ref().is_some_and(|id| !known.contains(id)));
+                put_songs(&client, outside.as_ref(), playlist_id.as_str(), &songs).await?;
+                Ok(song_ids(&songs))
             },
             move |this, track_ids, cx| this.note_added(&added, track_ids, cx),
             cx,
@@ -3807,14 +3882,25 @@ impl Library {
         rows: Vec<TrackId>,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.remove_songs_from_playlist(playlist_id, rows.into_iter().map(bare).collect(), cx)
+    }
+
+    /// [`Library::remove_tracks_from_playlist`] for rows whose songs are at hand, so the Undo
+    /// can put an outside song back with what the listener saw of it.
+    pub fn remove_songs_from_playlist(
+        &mut self,
+        playlist_id: ItemId,
+        rows: Vec<Track>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let rows: Vec<Track> = rows.into_iter().filter(|row| row.id.is_some()).collect();
         if rows.is_empty() {
             return true;
         }
         let mut seen = HashSet::new();
-        let track_ids: Vec<TrackId> = rows
-            .iter()
-            .filter(|track| seen.insert(*track))
-            .cloned()
+        let track_ids: Vec<TrackId> = song_ids(&rows)
+            .into_iter()
+            .filter(|track| seen.insert(track.clone()))
             .collect();
         let emptied = playlist_id.clone();
         let gone = track_ids.clone();
@@ -4132,7 +4218,7 @@ impl Library {
         &mut self,
         playlist_id: &ItemId,
         name: Option<String>,
-        removed: Vec<TrackId>,
+        removed: Vec<Track>,
         cx: &mut Context<Self>,
     ) {
         self.raised_rows
@@ -4185,7 +4271,7 @@ impl Library {
     fn put_tracks_back(
         &mut self,
         playlist_id: ItemId,
-        tracks: Vec<TrackId>,
+        tracks: Vec<Track>,
         epoch: u64,
         cx: &mut Context<Self>,
     ) {
@@ -4193,12 +4279,13 @@ impl Library {
             return;
         }
         self.raised_rows.remove(&playlist_id);
-        let held = self.contents.get(&playlist_id);
-        let tracks: Vec<TrackId> = tracks
-            .into_iter()
-            .filter(|track| !held.is_some_and(|held| held.tracks.contains(track)))
-            .collect();
-        self.add_tracks_to_playlist(playlist_id, Addition::Tracks(tracks), cx);
+        let held = self
+            .contents
+            .get(&playlist_id)
+            .map(|held| held.tracks.clone());
+        let addition = Addition::Songs(tracks)
+            .only(|track| !held.as_ref().is_some_and(|held| held.contains(track)));
+        self.add_tracks_to_playlist(playlist_id, addition, cx);
     }
 
     /// A listed album, from the shelf's pages or its favorites.
@@ -5232,18 +5319,58 @@ where
 
 #[cfg(test)]
 mod tests {
-    use music::TrackId;
+    use music::{Track, TrackId};
 
-    use super::once;
+    use super::{Addition, bare, once, song_ids};
+
+    fn songs(names: &[&str]) -> Vec<Track> {
+        names
+            .iter()
+            .map(|&name| bare(TrackId::from(name)))
+            .collect()
+    }
 
     #[test]
     fn a_repeated_song_keeps_its_first_place_and_the_order_holds() {
-        let ids = |names: &[&str]| -> Vec<TrackId> {
-            names.iter().map(|&name| TrackId::from(name)).collect()
-        };
-        let (kept, folded) = once(ids(&["a", "b", "a", "c", "b"]));
+        let (kept, folded) = once(songs(&["a", "b", "a", "c", "b"]));
 
-        assert_eq!(kept, ids(&["a", "b", "c"]));
+        assert_eq!(song_ids(&kept), song_ids(&songs(&["a", "b", "c"])));
         assert_eq!(folded, 2);
+    }
+
+    #[test]
+    fn a_video_repeated_in_the_queue_is_folded_like_an_upload_and_never_dropped_otherwise() {
+        let video = TrackId::outside("youtube", "dQw4w9WgXcQ");
+        let mut queue = songs(&["a"]);
+        queue.push(bare(video.clone()));
+        queue.extend(songs(&["b"]));
+        queue.push(bare(video.clone()));
+        let (kept, folded) = once(queue);
+
+        assert_eq!(
+            song_ids(&kept),
+            [TrackId::from("a"), video, TrackId::from("b")]
+        );
+        assert_eq!(folded, 1);
+    }
+
+    #[test]
+    fn narrowing_songs_keeps_each_whole_and_in_order() {
+        let video = Track {
+            id: Some(TrackId::outside("youtube", "dQw4w9WgXcQ")),
+            name: "Seen title".to_owned(),
+            ..Track::default()
+        };
+        let mut picked = songs(&["a"]);
+        picked.push(video.clone());
+        picked.extend(songs(&["b"]));
+        let Addition::Songs(left) = Addition::Songs(picked).only(|id| id.provider() != Some("a"))
+        else {
+            panic!("songs stay songs");
+        };
+        assert_eq!(left.len(), 2);
+        assert_eq!(left[0].name, "Seen title");
+        assert_eq!(left[0].id, video.id);
+        assert_eq!(left[1].id, Some(TrackId::from("b")));
     }
 }

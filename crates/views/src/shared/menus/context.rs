@@ -4,7 +4,9 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Entity, Pixels, SharedString, Window, div, px};
 use i18n::t;
-use music::features::{FolderEdits, PlaylistVisibility, Radio, ServerShares, SmartPlaylists};
+use music::features::{
+    FolderEdits, OutsideInPlaylists, PlaylistVisibility, Radio, ServerShares, SmartPlaylists,
+};
 use music::{
     Album, Filed, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, SavedArtist, Track, TrackId,
 };
@@ -244,10 +246,7 @@ impl ItemMenu {
             .filter(|playlist| playlist.takes_tracks())
             .cloned()
             .collect();
-        let ids = match &addition {
-            Addition::Tracks(ids) => ids.clone(),
-            Addition::Album(_) => Vec::new(),
-        };
+        let ids = addition.ids();
         let album = matches!(addition, Addition::Album(_));
         let created = addition.clone();
         let new_playlist = MenuItem::new("new-playlist", t!("menu-new-playlist"))
@@ -320,33 +319,33 @@ impl ItemMenu {
                         false => {
                             let library = library.clone();
                             let track_ids = ids.clone();
+                            let addition = addition.clone();
                             item.on_click(move |_, _, cx| {
                                 if held {
-                                    library.update(cx, |library, cx| {
-                                        library.remove_tracks_from_playlist(
+                                    // whole songs, so the Undo puts an outside song back as it was
+                                    library.update(cx, |library, cx| match &addition {
+                                        Addition::Songs(songs) => library
+                                            .remove_songs_from_playlist(
+                                                playlist.id.clone(),
+                                                songs.clone(),
+                                                cx,
+                                            ),
+                                        _ => library.remove_tracks_from_playlist(
                                             playlist.id.clone(),
                                             track_ids.clone(),
                                             cx,
-                                        )
+                                        ),
                                     });
                                     return;
                                 }
-                                let missing: Vec<TrackId> = track_ids
-                                    .iter()
-                                    .filter(|id| {
-                                        !library.read(cx).holds(&playlist.id, id).unwrap_or(false)
-                                    })
-                                    .cloned()
-                                    .collect();
+                                let missing = addition.clone().only(|id| {
+                                    !library.read(cx).holds(&playlist.id, id).unwrap_or(false)
+                                });
                                 if missing.is_empty() {
                                     return;
                                 }
                                 library.update(cx, |library, cx| {
-                                    library.add_tracks_to_playlist(
-                                        playlist.id.clone(),
-                                        Addition::Tracks(missing),
-                                        cx,
-                                    )
+                                    library.add_tracks_to_playlist(playlist.id.clone(), missing, cx)
                                 });
                             })
                         }
@@ -414,15 +413,38 @@ impl ItemMenu {
             QueuePlacement::Last,
             cx,
         );
-        // Songs of an outside service are none of the account's: they queue and play, and
-        // nothing else here can be asked of the account about them.
+        // What goes in the account's playlists: its own songs, and the outside songs of a
+        // service its playlists hold, each whole so the playlist keeps what the listener sees.
+        let addition = (!imported)
+            .then(|| playlist_songs(tracks, cx))
+            .flatten()
+            .unwrap_or_else(|| Addition::Tracks(ids.clone()));
+        // the label counts what will go in, so a song no playlist here can hold is not promised
+        let adding = addition.ids().len();
+        let add_to_playlist = (!addition.is_empty()).then(|| {
+            MenuItem::new(
+                "add-to-playlist",
+                t!("menu-add-to-playlist", count = adding.max(1)),
+            )
+            .icon("icons/square-plus.svg")
+            .submenu(
+                self.playlist_rows(addition, shelf, Vec::new(), cx),
+                self.playlist_submenu.clone(),
+            )
+        });
+        // Songs of an outside service are none of the account's: they queue and play, and go in
+        // a playlist that holds them, and nothing else here can be asked of the account.
         if tracks
             .iter()
             .all(|track| track.id.as_ref().is_some_and(TrackId::is_outside))
         {
             return sections(
                 item_shell("track-context-menu", Vec::new()),
-                vec![vec![next, queue, last], trailing.into_iter().collect()],
+                vec![
+                    add_to_playlist.into_iter().collect(),
+                    vec![next, queue, last],
+                    trailing.into_iter().collect(),
+                ],
             );
         }
         // A provider that lists no station tracks gets no station item at all, rather than one
@@ -539,20 +561,6 @@ impl ItemMenu {
             groups.push(trailing.into_iter().collect());
             return sections(pin_shell("track-context-menu", pinnable, cx), groups);
         }
-        let add_to_playlist = match ids.is_empty() {
-            true => None,
-            false => Some(
-                MenuItem::new(
-                    "add-to-playlist",
-                    t!("menu-add-to-playlist", count = count.max(1)),
-                )
-                .icon("icons/square-plus.svg")
-                .submenu(
-                    self.playlist_rows(Addition::Tracks(ids.clone()), shelf, Vec::new(), cx),
-                    self.playlist_submenu.clone(),
-                ),
-            ),
-        };
         let tiles = track_tiles(tracks, &ids, shelf, imported, pinnable, cx);
 
         sections(
@@ -573,6 +581,35 @@ impl ItemMenu {
             ],
         )
     }
+}
+
+/// The songs of a selection the account's playlists can hold, whole, when outside songs are
+/// among them: the account's own and those of an outside service its playlists keep. `None`
+/// when there are no outside songs to carry, so the plain ids do.
+fn playlist_songs(tracks: &[Track], cx: &App) -> Option<Addition> {
+    if !tracks
+        .iter()
+        .any(|track| track.id.as_ref().is_some_and(TrackId::is_outside))
+    {
+        return None;
+    }
+    let outside = Sonora::global(cx)
+        .session
+        .read(cx)
+        .features_of(Shelf::Streaming)
+        .get::<dyn OutsideInPlaylists>();
+    let songs: Vec<Track> = tracks
+        .iter()
+        .filter(|track| match track.id.as_ref() {
+            Some(TrackId::Provider(_)) => true,
+            Some(id) => id
+                .service()
+                .is_some_and(|service| outside.as_ref().is_some_and(|it| it.takes(service))),
+            None => false,
+        })
+        .cloned()
+        .collect();
+    Some(Addition::Songs(songs))
 }
 
 /// A queue item for the playable tracks of a selection, on one placement path for one song and

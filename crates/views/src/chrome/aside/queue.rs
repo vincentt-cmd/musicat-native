@@ -12,7 +12,7 @@ use gpui::{
 };
 use i18n::t;
 use music::features::Radio;
-use music::{Contributor, RadioSeed, Shape, Track, TrackId};
+use music::{Contributor, RadioSeed, Shape, Track};
 use router::{Destination, LibraryTab, Link as _};
 use state::{
     ListenMode, Playback, Queue, QueuePosition, QueueSections as Sections, QueueSlot as Slot,
@@ -217,8 +217,9 @@ impl QueuePanel {
                     )
                 },
             )
-            // the account's songs of the queue as a new playlist; files on this computer and
-            // stations stay out, since the account cannot hold them
+            // the account's songs of the queue as a new playlist, outside songs among them;
+            // files on this computer and stations stay out, since the account cannot hold them,
+            // and the dialog says how many outside songs the account cannot hold either
             .when_some(self.lined_up(cx), |this, songs| {
                 this.child(
                     Button::new("save-queue")
@@ -259,7 +260,7 @@ impl QueuePanel {
 
     /// The account's songs from the one playing to the end of what is lined up, or `None` while
     /// no account is signed in to save them to.
-    fn lined_up(&self, cx: &App) -> Option<Vec<TrackId>> {
+    fn lined_up(&self, cx: &App) -> Option<Vec<Track>> {
         let session = Sonora::global(cx).session.read(cx);
         if !session.shelf_in_use(Shelf::Streaming) {
             return None;
@@ -268,9 +269,14 @@ impl QueuePanel {
             .queue
             .read(cx)
             .lined_up()
-            .filter_map(|track| track.id.clone())
-            // a playlist of the account holds only its songs, never a file or an outside song
-            .filter(|id| id.provider().is_some())
+            // a playlist of the account never holds a file or a station
+            .filter(|track| {
+                track
+                    .id
+                    .as_ref()
+                    .is_some_and(|id| id.provider().is_some() || id.is_outside())
+            })
+            .cloned()
             .collect();
         Some(songs)
     }

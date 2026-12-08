@@ -119,6 +119,10 @@ playlist-queue-repeats = { $count ->
     [one] A song is in the queue twice. Playlists here hold each song once, so its later place will be left out.
    *[other] Some songs are in the queue more than once. Playlists here hold each song once, so { $count } later places will be left out.
 }
+playlist-queue-outside = { $count ->
+    [one] A song from another service can't go in this account's playlists, so the playlist won't hold it.
+   *[other] { $count } songs from other services can't go in this account's playlists, so the playlist won't hold them.
+}
 playlist-create-shelf = Save to
 playlist-edit-title = Edit playlist
 playlist-cover-choose = Choose picture

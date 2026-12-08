@@ -3,14 +3,17 @@
 //! Likes are rows of `likes`, and a playlist is a row of `playlists` with its uploads in
 //! `playlist_tracks`, in `position` order. These are the rows Musicat's own apps read and write,
 //! and row-level security decides who may read or change them. A project with Musicat's playlist
-//! update also keeps songs of other services in `playlist_external_tracks`. Nothing here can
-//! play those, so they are listed as rows that do not play and are never moved or removed.
+//! update also keeps songs of other services in `playlist_external_tracks`, sharing the
+//! `position` numbering of the uploads. Each is the service's own id in `external_tracks` with
+//! the text the account that added it saw. A YouTube song is listed as an outside song by its
+//! exact video id, so it plays through the YouTube Music guest engine and can be added, moved and
+//! removed here. A song of any other service stays a row that does not play.
 
 use std::sync::atomic::Ordering;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use music::features::PlaylistOrder;
+use music::features::{OutsideInPlaylists, PlaylistOrder};
 use music::{ItemId, Playlist, PlaylistDetail, Track, TrackId};
 use reqwest::Method;
 use serde::Deserialize;
@@ -25,7 +28,15 @@ const PLAYLIST: &str = "id,name,owner_id,shared,collaborative";
 /// The longest name Musicat's apps give a playlist.
 const NAME_LENGTH: usize = 100;
 /// The columns of a song of another service, as the account that added it saw it.
-const EXTERNAL: &str = "position,added_at,title,artists,album,duration_ms,cover_url,explicit";
+const EXTERNAL: &str = "external_track_id,position,added_at,title,artists,album,duration_ms,\
+                        cover_url,explicit,external_tracks(provider,provider_id)";
+/// The outside service whose songs a playlist can hold and play, by the name both Musicat's
+/// `external_tracks.provider` and the app's YouTube Music provider give it.
+const YOUTUBE: &str = "youtube";
+/// The longest text Musicat keeps for a title, an artist line or an album of an outside song.
+const TEXT_LENGTH: usize = 300;
+/// The longest song Musicat keeps a duration for, a day in milliseconds.
+const LONGEST_MS: u128 = 86_400_000;
 
 #[derive(Deserialize)]
 struct Liked {
@@ -67,6 +78,12 @@ struct Entry {
 /// One song of another service in a playlist.
 #[derive(Deserialize)]
 struct External {
+    /// The song's row in `external_tracks`, which a reorder names it by.
+    #[serde(default)]
+    external_track_id: Option<String>,
+    /// The service and its own id for the song. `None` where the project hides the row.
+    #[serde(default)]
+    external_tracks: Option<Identity>,
     position: i64,
     added_at: String,
     #[serde(default)]
@@ -83,9 +100,52 @@ struct External {
     explicit: bool,
 }
 
+/// Which service an outside song belongs to, and that service's own id for it.
+#[derive(Deserialize)]
+struct Identity {
+    provider: String,
+    provider_id: String,
+}
+
+impl Identity {
+    /// The app's id for the song: an outside song of the service, by its exact id. Only a
+    /// YouTube video id of the form Musicat checks is read as one.
+    fn track_id(&self) -> Option<TrackId> {
+        (self.provider == YOUTUBE && video_id(&self.provider_id))
+            .then(|| TrackId::outside(YOUTUBE, &self.provider_id))
+    }
+}
+
 #[derive(Deserialize)]
 struct Identified {
     id: String,
+}
+
+/// One row of a playlist, an upload or a song of another service, in the playlist's order.
+struct Item {
+    position: i64,
+    /// Whether it is a song of another service, which comes after an upload of the same place.
+    external: bool,
+    added_at: String,
+    /// What a reorder names it by: the upload's id or the `external_tracks` row.
+    key: Option<Key>,
+    track: Track,
+}
+
+/// What `reorder_playlist_items` names one row by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Key {
+    Upload(String),
+    External(String),
+}
+
+impl Key {
+    fn json(&self) -> serde_json::Value {
+        match self {
+            Self::Upload(id) => serde_json::json!({ "kind": "upload", "id": id }),
+            Self::External(id) => serde_json::json!({ "kind": "external", "id": id }),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -141,6 +201,7 @@ impl MusicatClient {
     /// Likes or unlikes a track for the account. A track the account may not see is refused
     /// before anything is written, and liking one already liked changes nothing.
     pub(crate) async fn set_liked(&self, track_id: &str, liked: bool) -> Result<()> {
+        upload_id(track_id)?;
         if !liked {
             let query = [
                 ("user_id", format!("eq.{}", self.user_id())),
@@ -285,9 +346,25 @@ impl MusicatClient {
             tokio::join!(self.entries(playlist_id), self.externals(playlist_id));
         let entries = entries.context("cannot load the musicat playlist's tracks")?;
         let externals = externals.context("cannot load the musicat playlist's other songs")?;
+        let tracks: Vec<Track> = self
+            .ordered(entries, externals)
+            .into_iter()
+            .map(|item| item.track)
+            .collect();
+        let label = self.label().await;
+        let count = u32::try_from(tracks.len()).unwrap_or(u32::MAX);
+        Ok(PlaylistDetail {
+            playlist: self.playlist_of(row, count, &label),
+            tracks,
+            continuation: None,
+        })
+    }
 
-        // uploads come first on a tie, as Musicat Desktop orders them
-        let mut ordered: Vec<(i64, bool, String, Track)> = Vec::new();
+    /// The rows of a playlist in its order. Uploads come first on a tie, as Musicat Desktop
+    /// orders them. An upload made private since it was added keeps only its id, and a YouTube
+    /// song plays by its exact video id.
+    fn ordered(&self, entries: Vec<Entry>, externals: Vec<External>) -> Vec<Item> {
+        let mut items: Vec<Item> = Vec::with_capacity(entries.len() + externals.len());
         for entry in entries {
             let mut track = match &entry.tracks {
                 Some(row) => self.track_of(row),
@@ -297,30 +374,16 @@ impl MusicatClient {
                 },
             };
             track.added_at = music::iso_8601_to_epoch(Some(&entry.added_at));
-            ordered.push((entry.position, false, entry.added_at, track));
+            items.push(Item {
+                position: entry.position,
+                external: false,
+                added_at: entry.added_at,
+                key: Some(Key::Upload(entry.track_id)),
+                track,
+            });
         }
-        for external in externals {
-            let track = Track {
-                name: external.title,
-                artists: external.artists.into(),
-                album: external.album.unwrap_or_default().into(),
-                cover: external.cover_url.map(Into::into),
-                duration: std::time::Duration::from_millis(external.duration_ms.unwrap_or(0)),
-                explicit: external.explicit,
-                added_at: music::iso_8601_to_epoch(Some(&external.added_at)),
-                ..Track::default()
-            };
-            ordered.push((external.position, true, external.added_at, track));
-        }
-        ordered.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
-        let tracks: Vec<Track> = ordered.into_iter().map(|(.., track)| track).collect();
-        let label = self.label().await;
-        let count = u32::try_from(tracks.len()).unwrap_or(u32::MAX);
-        Ok(PlaylistDetail {
-            playlist: self.playlist_of(row, count, &label),
-            tracks,
-            continuation: None,
-        })
+        items.extend(externals.into_iter().map(outside_item));
+        in_order(items)
     }
 
     /// Makes a new, private playlist of the account and answers its id.
@@ -407,6 +470,7 @@ impl MusicatClient {
     /// before anything is written, and one already in the playlist stays where it is, since a
     /// Musicat playlist holds a track once.
     pub(crate) async fn add_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
+        upload_id(track_id)?;
         self.row(track_id)
             .await
             .context("the track is not in this account's musicat library")?;
@@ -465,6 +529,9 @@ impl MusicatClient {
     /// Takes one upload out of a playlist. On a collaborative playlist of someone else only
     /// what the account added itself comes out.
     pub(crate) async fn take_from_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
+        if let TrackId::Outside(song) = TrackId::from(track_id) {
+            return self.take_outside(playlist_id, &song).await;
+        }
         let query = [
             ("playlist_id", format!("eq.{playlist_id}")),
             ("track_id", format!("eq.{track_id}")),
@@ -490,11 +557,126 @@ impl MusicatClient {
     }
 }
 
+impl MusicatClient {
+    /// Takes one outside song out of a playlist, found by the service's own id. On a
+    /// collaborative playlist of someone else only a song the account added itself comes out.
+    async fn take_outside(&self, playlist_id: &str, song: &music::OutsideSong) -> Result<()> {
+        if song.service != YOUTUBE {
+            anyhow::bail!("a musicat playlist holds no {} songs", song.service);
+        }
+        let known: Vec<Identified> = self
+            .rows(
+                "external_tracks",
+                &[
+                    ("select", "id".to_owned()),
+                    ("provider", format!("eq.{YOUTUBE}")),
+                    ("provider_id", format!("eq.{}", song.id)),
+                ],
+            )
+            .await
+            .context("cannot read the musicat playlist's other songs")?;
+        let Some(known) = known.into_iter().next() else {
+            anyhow::bail!("the musicat playlist does not hold that song");
+        };
+        let query = [
+            ("playlist_id", format!("eq.{playlist_id}")),
+            ("external_track_id", format!("eq.{}", known.id)),
+            ("select", "external_track_id".to_owned()),
+        ];
+        let removed: Vec<serde_json::Value> = self
+            .send(
+                Method::DELETE,
+                "playlist_external_tracks",
+                &query,
+                None,
+                Some("return=representation"),
+            )
+            .await
+            .context("musicat did not remove the song")?
+            .json()
+            .await
+            .context("cannot read what musicat removed")?;
+        match removed.is_empty() {
+            false => Ok(()),
+            true => anyhow::bail!("this account cannot remove that song from the playlist"),
+        }
+    }
+
+    /// Adds one outside song to the end of a playlist with the text the listener sees, through
+    /// `add_playlist_item`, which takes the playlist's lock. A song already there stays put.
+    async fn add_outside(&self, playlist_id: &str, track: &Track) -> Result<()> {
+        let body = serde_json::json!({
+            "p_playlist": playlist_id,
+            "p_item": outside_item_json(track)?,
+        });
+        match self
+            .send(Method::POST, "rpc/add_playlist_item", &[], Some(body), None)
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(error) if Refused::of(&error).is_some_and(Refused::missing) => {
+                self.item_call_missing().store(true, Ordering::Relaxed);
+                Err(error.context("this musicat project cannot keep songs of other services yet"))
+            }
+            Err(error) => Err(refused_add(error)),
+        }
+    }
+
+    /// Writes a whole playlist's order in one step through `reorder_playlist_items`, which
+    /// refuses a list that is not the playlist as it is now.
+    async fn reorder_items(&self, playlist_id: &str, keys: &[Key]) -> Result<()> {
+        let body = serde_json::json!({
+            "p_playlist": playlist_id,
+            "p_items": keys.iter().map(Key::json).collect::<Vec<_>>(),
+        });
+        match self
+            .send(
+                Method::POST,
+                "rpc/reorder_playlist_items",
+                &[],
+                Some(body),
+                None,
+            )
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(error) if Refused::of(&error).is_some_and(Refused::missing) => {
+                self.item_call_missing().store(true, Ordering::Relaxed);
+                Err(error.context("this musicat project cannot reorder songs of other services"))
+            }
+            Err(error) => Err(error.context("musicat did not keep the order")),
+        }
+    }
+}
+
+#[async_trait]
+impl OutsideInPlaylists for MusicatClient {
+    /// YouTube songs, on a project with Musicat's playlist update, which is asked the first time
+    /// and remembered once it is found missing.
+    fn takes(&self, service: &str) -> bool {
+        service == YOUTUBE && self.has_externals() && self.has_item_call()
+    }
+
+    async fn add_songs(&self, playlist_id: &str, tracks: &[Track]) -> Result<()> {
+        for track in tracks {
+            match &track.id {
+                Some(TrackId::Outside(_)) => self.add_outside(playlist_id, track).await?,
+                Some(TrackId::Provider(id)) => self.add_to_playlist(playlist_id, id).await?,
+                Some(TrackId::Local(_) | TrackId::Station(_)) | None => {
+                    anyhow::bail!("a musicat playlist holds only uploads and youtube songs")
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl PlaylistOrder for MusicatClient {
-    /// Numbers the playlist's uploads in the order `wanted`. It refuses when the playlist no
-    /// longer lists exactly `seen`, and when it holds songs of other services, whose places
-    /// among the uploads this cannot keep.
+    /// Numbers the playlist's rows in the order `wanted`. It refuses when the playlist no
+    /// longer lists exactly `seen`. A playlist with songs of other services is written in one
+    /// step that numbers both tables, and is refused while one of them is a song of a service
+    /// this cannot name, whose place would be lost.
     async fn reorder_playlist(
         &self,
         playlist_id: &str,
@@ -503,17 +685,21 @@ impl PlaylistOrder for MusicatClient {
     ) -> Result<()> {
         let (entries, externals) =
             tokio::join!(self.entries(playlist_id), self.externals(playlist_id));
-        if !externals?.is_empty() {
-            anyhow::bail!(
-                "a musicat playlist with songs of other services cannot be reordered here"
-            );
-        }
         let entries = entries.context("cannot read the musicat playlist")?;
-        let listed: Vec<&str> = entries
+        let externals = externals.context("cannot read the musicat playlist's other songs")?;
+        let mixed = !externals.is_empty();
+        let items = self.ordered(entries, externals);
+        let listed: Vec<String> = items
             .iter()
-            .map(|entry| entry.track_id.as_str())
+            .map(|item| {
+                item.track
+                    .id
+                    .as_ref()
+                    .map(TrackId::to_string)
+                    .unwrap_or_default()
+            })
             .collect();
-        if listed != seen.iter().map(String::as_str).collect::<Vec<_>>() {
+        if listed != seen {
             anyhow::bail!(
                 "the musicat playlist changed somewhere else, so the order was not saved"
             );
@@ -524,6 +710,10 @@ impl PlaylistOrder for MusicatClient {
         sorted.1.sort();
         if sorted.0 != sorted.1 {
             anyhow::bail!("the new order does not name the playlist's tracks");
+        }
+        if mixed {
+            let keys = keys_in_order(&items, wanted)?;
+            return self.reorder_items(playlist_id, &keys).await;
         }
         let rows: Vec<serde_json::Value> = wanted
             .iter()
@@ -558,6 +748,157 @@ fn named(name: &str) -> Result<String> {
     match name.is_empty() {
         true => anyhow::bail!("the playlist needs a name"),
         false => Ok(name),
+    }
+}
+
+/// A song of another service as a row of the playlist. Only a YouTube song has an id the app
+/// plays it by, and a row the project hides the identity of keeps none.
+fn outside_item(external: External) -> Item {
+    let id = external
+        .external_tracks
+        .as_ref()
+        .and_then(Identity::track_id);
+    let track = Track {
+        playable: id.is_some(),
+        id,
+        name: external.title,
+        artists: external.artists.into(),
+        album: external.album.unwrap_or_default().into(),
+        cover: external.cover_url.map(Into::into),
+        duration: std::time::Duration::from_millis(external.duration_ms.unwrap_or(0)),
+        explicit: external.explicit,
+        added_at: music::iso_8601_to_epoch(Some(&external.added_at)),
+        ..Track::default()
+    };
+    Item {
+        position: external.position,
+        external: true,
+        added_at: external.added_at,
+        key: external.external_track_id.map(Key::External),
+        track,
+    }
+}
+
+/// `items` in the playlist's order: by place, an upload before a song of another service at
+/// the same place, then by when each went in. The sort is stable, so equal rows keep the order
+/// the project listed them in.
+fn in_order(mut items: Vec<Item>) -> Vec<Item> {
+    items.sort_by(|a, b| {
+        (a.position, a.external, &a.added_at).cmp(&(b.position, b.external, &b.added_at))
+    });
+    items
+}
+
+/// The keys of `items` in the order `wanted` names their ids. Every row needs a key and an id
+/// of its own, or its place could not be written, so a playlist with a row of an unknown
+/// service is refused rather than reordered without it.
+fn keys_in_order(items: &[Item], wanted: &[String]) -> Result<Vec<Key>> {
+    let mut keyed: Vec<(String, Key)> = Vec::with_capacity(items.len());
+    for item in items {
+        let (Some(id), Some(key)) = (&item.track.id, &item.key) else {
+            anyhow::bail!(
+                "a musicat playlist with a song of an unknown service cannot be reordered"
+            );
+        };
+        keyed.push((id.to_string(), key.clone()));
+    }
+    wanted
+        .iter()
+        .map(|id| {
+            keyed
+                .iter()
+                .find(|(listed, _)| listed == id)
+                .map(|(_, key)| key.clone())
+                .context("the new order does not name the playlist's tracks")
+        })
+        .collect()
+}
+
+/// What `add_playlist_item` takes for an outside song: the service's own id with the text the
+/// listener sees, cut to what Musicat keeps. A cover from a host Musicat does not load covers
+/// from is left out rather than refused with the song.
+fn outside_item_json(track: &Track) -> Result<serde_json::Value> {
+    let Some(TrackId::Outside(song)) = &track.id else {
+        anyhow::bail!("only an outside song is added this way");
+    };
+    if song.service != YOUTUBE || !video_id(&song.id) {
+        anyhow::bail!("a musicat playlist takes only youtube songs by their video id");
+    }
+    let title = plain(&track.name);
+    if title.is_empty() {
+        anyhow::bail!("an outside song needs its title to go in a musicat playlist");
+    }
+    let artist_list: Vec<serde_json::Value> = track
+        .artist_refs
+        .iter()
+        .map(|artist| serde_json::json!({ "id": null, "name": plain(&artist.name) }))
+        .collect();
+    let album = plain(&track.album);
+    let duration = track.duration.as_millis();
+    Ok(serde_json::json!({
+        "kind": "external",
+        "provider": YOUTUBE,
+        "provider_id": song.id,
+        "title": title,
+        "artists": plain(&track.artists),
+        "artist_list": artist_list,
+        "album": (!album.is_empty()).then_some(album),
+        "duration_ms": (duration > 0 && duration <= LONGEST_MS).then_some(duration),
+        "cover_url": track.cover.as_deref().filter(|cover| cover_host(cover)),
+        "explicit": track.explicit,
+    }))
+}
+
+/// Text as Musicat keeps it for an outside song: no control characters, trimmed, cut to
+/// [`TEXT_LENGTH`] characters.
+fn plain(text: &str) -> String {
+    let text: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    text.trim().chars().take(TEXT_LENGTH).collect()
+}
+
+/// Whether `id` has the form of a YouTube video id, the one form Musicat keeps.
+fn video_id(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Whether a cover comes from one of the YouTube image hosts Musicat accepts for a playlist.
+fn cover_host(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let Some((host, path)) = rest.split_once('/') else {
+        return false;
+    };
+    let numbered = |prefix: &str, suffix: &str| {
+        host.strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+            .is_some_and(|digit| digit.len() == 1 && digit.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let known = host == "i.ytimg.com"
+        || numbered("i", ".ytimg.com")
+        || numbered("lh", ".googleusercontent.com")
+        || numbered("yt", ".googleusercontent.com")
+        || numbered("yt", ".ggpht.com");
+    known
+        && url.len() <= 1000
+        && !path.is_empty()
+        && !path
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '\\'))
+}
+
+/// Refuses an id that is not an upload's, so an outside song or a file never reaches an upload
+/// table or a like.
+fn upload_id(track_id: &str) -> Result<()> {
+    match TrackId::from(track_id) {
+        TrackId::Provider(_) => Ok(()),
+        _ => anyhow::bail!("only a musicat upload can be liked or added as an upload"),
     }
 }
 
@@ -599,6 +940,164 @@ mod tests {
         )
         .unwrap();
         assert!(without.playlist_external_tracks.is_empty() && !without.shared);
+    }
+
+    fn external(json: &str) -> External {
+        serde_json::from_str(json).unwrap()
+    }
+
+    fn upload(id: &str, position: i64) -> Item {
+        Item {
+            position,
+            external: false,
+            added_at: "2026-12-01T10:00:00+00:00".to_owned(),
+            key: Some(Key::Upload(id.to_owned())),
+            track: Track {
+                id: Some(TrackId::Provider(id.to_owned())),
+                playable: true,
+                ..Track::default()
+            },
+        }
+    }
+
+    const VIDEO: &str = r#"{"external_track_id":"e1","position":1,
+        "added_at":"2026-12-02T10:00:00+00:00","title":"Song","artists":"Someone",
+        "external_tracks":{"provider":"youtube","provider_id":"dQw4w9WgXcQ"}}"#;
+
+    #[test]
+    fn a_youtube_row_plays_by_its_exact_video_id() {
+        let item = outside_item(external(VIDEO));
+        assert_eq!(
+            item.track.id,
+            Some(TrackId::outside("youtube", "dQw4w9WgXcQ"))
+        );
+        assert!(item.track.playable);
+        assert_eq!(item.key, Some(Key::External("e1".to_owned())));
+        assert_eq!(item.track.name, "Song");
+    }
+
+    #[test]
+    fn a_row_of_another_service_or_a_hidden_identity_stays_listed_without_playing() {
+        let cloud = outside_item(external(
+            r#"{"external_track_id":"e2","position":0,"added_at":"2026-12-02T10:00:00+00:00",
+                "title":"Cloud","external_tracks":{"provider":"soundcloud","provider_id":"123"}}"#,
+        ));
+        assert!(cloud.track.id.is_none() && !cloud.track.playable);
+        assert_eq!(cloud.track.name, "Cloud");
+        // a project before the identity was readable answers the row without it
+        let hidden = outside_item(external(
+            r#"{"position":0,"added_at":"2026-12-02T10:00:00+00:00","title":"Hidden"}"#,
+        ));
+        assert!(hidden.track.id.is_none() && hidden.key.is_none());
+        // an id Musicat would not have kept for a video is not played as one
+        let odd = outside_item(external(
+            r#"{"position":0,"added_at":"x","title":"Odd",
+                "external_tracks":{"provider":"youtube","provider_id":"short"}}"#,
+        ));
+        assert!(odd.track.id.is_none());
+    }
+
+    #[test]
+    fn uploads_and_videos_keep_one_order_with_uploads_first_on_a_tie() {
+        let items = in_order(vec![
+            outside_item(external(VIDEO)),
+            upload("u2", 2),
+            upload("u1", 1),
+            upload("u0", 0),
+        ]);
+        let order: Vec<String> = items
+            .iter()
+            .map(|item| item.track.id.as_ref().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "u0".to_owned(),
+                "u1".to_owned(),
+                TrackId::outside("youtube", "dQw4w9WgXcQ").to_string(),
+                "u2".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_reorder_names_every_row_by_its_key_and_refuses_an_unnamed_one() {
+        let items = in_order(vec![upload("u0", 0), outside_item(external(VIDEO))]);
+        let video = TrackId::outside("youtube", "dQw4w9WgXcQ").to_string();
+        let keys = keys_in_order(&items, &[video, "u0".to_owned()]).unwrap();
+        assert_eq!(
+            keys,
+            [Key::External("e1".to_owned()), Key::Upload("u0".to_owned())]
+        );
+        assert_eq!(
+            keys[0].json(),
+            serde_json::json!({ "kind": "external", "id": "e1" })
+        );
+
+        let mut cloudy = items;
+        cloudy.push(outside_item(external(
+            r#"{"external_track_id":"e2","position":5,"added_at":"x","title":"Cloud",
+                "external_tracks":{"provider":"soundcloud","provider_id":"1"}}"#,
+        )));
+        assert!(keys_in_order(&cloudy, &["u0".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn an_added_video_carries_its_id_and_only_text_musicat_keeps() {
+        let track = Track {
+            id: Some(TrackId::outside("youtube", "dQw4w9WgXcQ")),
+            name: format!(" Song\n{} ", "x".repeat(400)),
+            artists: "Someone".into(),
+            artist_refs: vec![music::ArtistRef {
+                id: Some(ItemId::provider("UCartist")),
+                name: "Someone".into(),
+                ..music::ArtistRef::default()
+            }]
+            .into(),
+            cover: Some("https://lh3.googleusercontent.com/abc=w120".into()),
+            duration: std::time::Duration::from_secs(200),
+            ..Track::default()
+        };
+        let item = outside_item_json(&track).unwrap();
+        assert_eq!(item["kind"], "external");
+        assert_eq!(item["provider"], "youtube");
+        assert_eq!(item["provider_id"], "dQw4w9WgXcQ");
+        let title = item["title"].as_str().unwrap();
+        assert!(title.starts_with("Song ") && title.chars().count() == TEXT_LENGTH);
+        assert_eq!(item["duration_ms"], 200_000);
+        assert_eq!(
+            item["cover_url"],
+            "https://lh3.googleusercontent.com/abc=w120"
+        );
+        // the outside service's own artist ids never reach Musicat
+        assert_eq!(item["artist_list"][0]["id"], serde_json::Value::Null);
+        assert_eq!(item["album"], serde_json::Value::Null);
+
+        let elsewhere = Track {
+            cover: Some("https://example.com/cover.jpg".into()),
+            ..track.clone()
+        };
+        assert_eq!(
+            outside_item_json(&elsewhere).unwrap()["cover_url"],
+            serde_json::Value::Null
+        );
+        let untitled = Track {
+            name: "  ".to_owned(),
+            ..track.clone()
+        };
+        assert!(outside_item_json(&untitled).is_err());
+        let upload = Track {
+            id: Some(TrackId::Provider("u".to_owned())),
+            ..track
+        };
+        assert!(outside_item_json(&upload).is_err());
+    }
+
+    #[test]
+    fn only_an_upload_reaches_a_like_or_the_upload_table() {
+        assert!(upload_id("6b1f5c4e-0000-4000-8000-000000000000").is_ok());
+        let video = TrackId::outside("youtube", "dQw4w9WgXcQ").to_string();
+        assert!(upload_id(&video).is_err());
     }
 
     #[test]

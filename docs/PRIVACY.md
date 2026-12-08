@@ -29,11 +29,14 @@ While "Search and play from YouTube Music" is on, which it is by default, what t
 in search is also sent to YouTube Music as a guest, without any account, and its results are shown
 under Musicat's. Nothing from the library is sent with it. Playing or queueing one of those results
 asks YouTube Music, again as a guest, for that one song's stream, just before it plays or is
-fetched ahead. Such a song is never sent to Musicat: it is not saved to favorites or playlists,
-reported as played or used to start a radio. The switch is under Settings, General, Search.
-Turning it off keeps search inside Musicat and stops any new request for a YouTube Music song,
-including one that was about to load or was fetched ahead, and after a restart; a song already
-playing finishes.
+fetched ahead. Such a song is not saved to favorites, reported as played or used to start a
+radio. Only when the listener puts one in a Musicat playlist does Musicat receive it: its YouTube
+video id with the title, artists, album, length, cover address and explicit mark the listener
+saw, kept on that playlist's row and shown to whoever may open the playlist. The switch is under
+Settings, General, Search. Turning it off keeps search inside Musicat and stops any new request
+for a YouTube Music song, including one that was about to load or was fetched ahead, one in a
+playlist, and after a restart; a song already playing finishes. Songs already in playlists stay
+listed.
 
 ## Updates and the installation count
 

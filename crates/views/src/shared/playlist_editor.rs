@@ -4,8 +4,8 @@ use gpui::{
     Task, Window, div,
 };
 use i18n::t;
-use music::features::{FolderEdits, PlaylistCovers};
-use music::{Filed, ItemId, Playlist, TrackId};
+use music::features::{FolderEdits, OutsideInPlaylists, PlaylistCovers};
+use music::{Filed, ItemId, Playlist, Track, TrackId};
 use state::{Addition, CoverEdit, Leaving, Outcome, Shelf, Sonora, Toasts, cover_problem};
 use ui::{
     ActiveTheme as _, Artwork, Button, Field, Form, Input, Modal, ModalFocus, PinKind, TabBar,
@@ -17,8 +17,9 @@ pub(crate) enum Edit {
         addition: Addition,
         shelf: Shelf,
     },
-    /// A new playlist on the account from the queue's songs, in their order.
-    SaveQueue(Vec<TrackId>),
+    /// A new playlist on the account from the queue's songs, in their order. Each is whole, so
+    /// an outside song goes in with what the listener sees of it.
+    SaveQueue(Vec<Track>),
     /// The name and the cover of an owned playlist.
     Details(Playlist),
     Delete(Playlist),
@@ -279,14 +280,37 @@ impl PlaylistEditor {
 /// How many places of songs the queue holds more than once a playlist of the account leaves out,
 /// keeping each song at its first place. `None` when there are none, or the account's playlists
 /// take a song twice.
-fn left_out(songs: &[TrackId], cx: &App) -> Option<usize> {
+fn left_out(songs: &[Track], cx: &App) -> Option<usize> {
     let client = Sonora::global(cx).session.read(cx).client()?;
     if client.playlist_repeats() {
         return None;
     }
-    let distinct = songs.iter().collect::<std::collections::HashSet<_>>().len();
+    let distinct = songs
+        .iter()
+        .filter_map(|song| song.id.as_ref())
+        .collect::<std::collections::HashSet<_>>()
+        .len();
     let repeats = songs.len() - distinct;
     (repeats > 0).then_some(repeats)
+}
+
+/// How many outside songs of the queue the account's playlists cannot hold, said before the
+/// playlist is made rather than lost on the way.
+fn kept_out(songs: &[Track], cx: &App) -> Option<usize> {
+    let session = Sonora::global(cx).session.read(cx);
+    let outside = session
+        .features_of(Shelf::Streaming)
+        .get::<dyn OutsideInPlaylists>();
+    let count = songs
+        .iter()
+        .filter_map(|song| song.id.as_ref()?.service())
+        .filter(|service| {
+            !outside
+                .as_ref()
+                .is_some_and(|outside| outside.takes(service))
+        })
+        .count();
+    (count > 0).then_some(count)
 }
 
 impl PlaylistEditor {
@@ -456,7 +480,14 @@ impl Render for PlaylistEditor {
         let imports = self.imports(&edit, shelves.is_some(), cx);
         let detail = match &edit {
             Edit::SaveQueue(songs) => {
-                left_out(songs, cx).map(|count| t!("playlist-queue-repeats", count = count))
+                let repeats =
+                    left_out(songs, cx).map(|count| t!("playlist-queue-repeats", count = count));
+                let outside =
+                    kept_out(songs, cx).map(|count| t!("playlist-queue-outside", count = count));
+                match (repeats, outside) {
+                    (Some(repeats), Some(outside)) => Some(format!("{repeats} {outside}").into()),
+                    (repeats, outside) => repeats.or(outside),
+                }
             }
             _ => edit.detail(),
         };
