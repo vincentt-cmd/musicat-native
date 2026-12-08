@@ -116,6 +116,11 @@ $script:ForbiddenPatterns = [ordered]@{
 }
 # The instance pipe's protocol version (crates/cli/src/wire.rs VERSION).
 $script:WireVersion = 2
+# Written before closing a connection the helper refuses. Musicat reads a connection that closes
+# without a line as an empty launch handover and shows its window (single.rs serve, main.rs
+# follow); this line is an envelope of protocol version 0, which it answers with a version
+# failure and nothing else. Pinned by a test in crates/cli/src/wire.rs.
+$script:AbandonLine = '{"v":0,"body":null}'
 $script:Launched = @{}
 # Patterns verified not to raise the Musicat window, which may run on the normal desktop. Empty
 # until a GPUI build passes Test-BackgroundSafety.ps1 for a pattern; add it here only then.
@@ -416,17 +421,28 @@ function Send-MusicatPipeRequest {
     that the server end of this very connection is $ExpectedPid. The check and the request share
     one connection, so a reconnect to another server cannot slip between them. When the server
     pid differs, cannot be read, or the connection drops before the request is written, the result
-    is Blocked and nothing is sent. -ServerPidOf replaces the pid lookup in tests.
+    is Blocked and no request is sent; a refused connection that is still open gets the inert
+    $AbandonLine, so the server does not take the empty close for a launch handover and raise its
+    window. -ServerPidOf replaces the pid lookup in tests.
     #>
     param([Parameter(Mandatory)][string]$PipeName, [Parameter(Mandatory)][int]$ExpectedPid,
         [Parameter(Mandatory)][string]$Body, [int]$TimeoutMs = 3000, [scriptblock]$ServerPidOf)
     $result = { param($status, $detail, $server, $reply) [pscustomobject]@{ Status = $status; Detail = $detail; ServerPid = $server; Reply = $reply } }
+    $abandon = { param($status, $detail, $server)
+        try {
+            $line = [System.Text.Encoding]::UTF8.GetBytes($script:AbandonLine + "`n")
+            $pipe.Write($line, 0, $line.Length); $pipe.Flush()
+            $answer = [System.IO.StreamReader]::new($pipe, [System.Text.Encoding]::UTF8, $false, 1024, $true).ReadLineAsync()
+            $null = $answer.Wait(1000)
+        } catch { $detail += '; the inert closing line could not be written' }
+        & $result $status $detail $server $null
+    }
     $pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', $PipeName, [System.IO.Pipes.PipeDirection]::InOut)
     try {
         try { $pipe.Connect($TimeoutMs) } catch { return & $result 'Blocked' "cannot connect to pipe '$PipeName': $($_.Exception.Message); nothing sent" 0 $null }
         $server = try { if ($ServerPidOf) { [int](& $ServerPidOf $pipe) } else { [int][MusicatGui.Native]::ServerPidOf($pipe.SafePipeHandle) } } catch { 0 }
-        if (-not $server) { return & $result 'Blocked' "the server pid of pipe '$PipeName' could not be verified; nothing sent" 0 $null }
-        if ($server -ne $ExpectedPid) { return & $result 'Blocked' "pipe '$PipeName' is served by pid $server, not the selected test pid $ExpectedPid; nothing sent" $server $null }
+        if (-not $server) { return & $abandon 'Blocked' "the server pid of pipe '$PipeName' could not be verified; nothing sent" 0 }
+        if ($server -ne $ExpectedPid) { return & $abandon 'Blocked' "pipe '$PipeName' is served by pid $server, not the selected test pid $ExpectedPid; nothing sent" $server }
         if (-not $pipe.IsConnected) { return & $result 'Blocked' "the connection dropped after the pid check; nothing sent" $server $null }
         $bytes = [System.Text.Encoding]::UTF8.GetBytes('{"v":' + $script:WireVersion + ',"body":' + $Body + "}`n")
         try { $pipe.Write($bytes, 0, $bytes.Length); $pipe.Flush() }

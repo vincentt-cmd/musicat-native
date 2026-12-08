@@ -707,5 +707,9 @@ mod tests {
             serde_json::to_string(&Reply::Value(Value::Volume(33))).unwrap(),
             r#"{"value":{"volume":33}}"#
         );
+        // The line the helper writes before closing a connection it refuses: never a request, so
+        // the server answers a version failure instead of taking the close for a launch handover.
+        let abandon = receive::<Request>(&mut r#"{"v":0,"body":null}"#.as_bytes());
+        assert!(matches!(abandon, Err(Error::Version(0))), "{abandon:?}");
     }
 }

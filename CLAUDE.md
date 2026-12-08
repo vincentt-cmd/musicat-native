@@ -11,7 +11,7 @@ The person at the desktop keeps using VS Code, a browser and other apps while te
 - On the normal desktop a test may only do three things, all through `scripts/windows-gui/MusicatGuiTest.psm1`:
   - Inspect the UI read-only: `Find-MusicatElement`.
   - Run remote CLI commands with `Invoke-MusicatCli`. It never launches `sonora.exe`, because that executable connects to whichever process owns the shared pipe name. Instead it speaks the instance pipe itself:
-    - It asks Windows for the server PID of the connection and sends the request on that same connection only when the PID is the selected test instance's. A different PID, one that cannot be read, or a dropped connection gives `Blocked` with nothing sent.
+    - It asks Windows for the server PID of the connection and sends the request on that same connection only when the PID is the selected test instance's. A different PID, one that cannot be read, or a dropped connection gives `Blocked` with nothing sent. Before closing a refused connection it writes the inert line `{"v":0,"body":null}`, because Musicat reads a connection closed without a line as a launch handover and shows its window.
     - It speaks only `current`, `play`, `pause`, `toggle`, `next`, `prev`, `seek N`, `volume`, `mute`, `shuffle` and `repeat`. Every other command (queue, playlists, search, provider, like, lyrics) is `Blocked` and unsent.
     - A command that changes state needs `-Verify`.
     - The JSON lines it writes are pinned by `the_windows_test_helper_lines_hold` in `crates/cli/src/wire.rs`.
@@ -27,5 +27,5 @@ The person at the desktop keeps using VS Code, a browser and other apps while te
   - The test and Musicat must run in the same session.
   - When the check fails, the action is Blocked before anything is sent. Report the case as blocked and carry on with the other tests.
 - `Connect-MusicatTest` lints the calling script and refuses one that names a forbidden API. It is a lint against accidents, not a security boundary. Lint new test scripts with `pwsh scripts/windows-gui/Test-GuiSafety.ps1 <paths>`.
-- After changing the pipe client, run `pwsh scripts/windows-gui/Test-CliPipeTargeting.ps1`. It needs no Musicat: disposable pipe servers cover a matching PID, a mismatched one, an unverifiable one and a dropped connection.
+- After changing the pipe client, run `pwsh scripts/windows-gui/Test-CliPipeTargeting.ps1`. It needs no Musicat: disposable pipe servers that treat an empty close the way Musicat does cover a matching PID, a mismatched one, an unverifiable one and a dropped connection.
 - After changing the helpers or moving GPUI, rerun `pwsh scripts/windows-gui/Test-BackgroundSafety.ps1 -ProcessId <pid>`. It puts a disposable window over Musicat and checks that the window keeps focus and receives no input, and that the screenshot shows Musicat only. It also checks that an isolation flag or a copied configuration cannot unlock UI actions. Only add a pattern to `$BackgroundSafePatterns` after it is shown, in an isolated environment, to leave Musicat in the background.
