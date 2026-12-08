@@ -39,7 +39,8 @@ $box = New-Object Windows.Forms.TextBox; $box.Width = 300; $box.Location = New-O
 function Note($what) { Add-Content -LiteralPath $Log ('{0:o} {1}' -f (Get-Date), $what) }
 $f.Add_Shown({ Note "shown hwnd=$($f.Handle)" })
 $f.Add_Activated({ Note 'activated' }); $f.Add_Deactivate({ Note 'deactivated' })
-$f.Add_KeyDown({ Note "input key $($_.KeyCode)" }); $box.Add_TextChanged({ Note "input text '$($box.Text)'" })
+# whether input arrived is all the test needs, never which keys or what text
+$f.Add_KeyDown({ Note 'input key' }); $box.Add_TextChanged({ Note 'input text' })
 foreach ($c in $f, $box) { $c.Add_MouseDown({ Note 'input mousedown' }); $c.Add_MouseWheel({ Note 'input wheel' }) }
 $timer = New-Object Windows.Forms.Timer; $timer.Interval = 200; $started = Get-Date
 $timer.Add_Tick({ if ((Test-Path $Stop) -or ((Get-Date) - $started).TotalSeconds -gt 180) { Note 'stopping'; $f.Close() } }); $timer.Start()
@@ -48,7 +49,13 @@ Note 'closed'
 '@ | Set-Content -LiteralPath $fixture
 $cover = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-File', $fixture,
     $r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top), $log, $stop
-trap { New-Item -ItemType File $stop -Force | Out-Null; break }
+# On any failure: close the cover, and put back a volume this run changed.
+$v0 = $null
+trap {
+    New-Item -ItemType File $stop -Force | Out-Null
+    if ($null -ne $v0) { try { Invoke-MusicatCli -Test $t -Command volume -Arguments "$v0" -Verify { param($x) $now = Invoke-MusicatCli -Test $x -Command volume; $now.Status -eq 'Passed' -and $null -ne $now.Value -and [int]$now.Value -eq $v0 } | Out-Null } catch {} }
+    break
+}
 $deadline = (Get-Date).AddSeconds(20)
 while ((Get-Date) -lt $deadline -and -not ((Test-Path $log) -and (Select-String -LiteralPath $log -Pattern 'shown' -Quiet))) { Start-Sleep -Milliseconds 200 }
 Start-Sleep -Milliseconds 800
