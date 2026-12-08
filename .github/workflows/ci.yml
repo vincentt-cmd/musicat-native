@@ -53,7 +53,8 @@ jobs:
 
       # A diff that fails must fail this job, and with it `ci passed`. Read as an empty list of
       # files, it would skip every build and report green. grep exits 1 only when it selects no
-      # file, and anything above 1 is an error of its own.
+      # file, and anything above 1 is an error of its own. --no-renames lists a moved file under
+      # both its old and its new path, so moving source to a .md path still counts as source.
       #
       # A release branch skips the builds only when it bumps the version and nothing else, never
       # for its name alone. The release process moves the workspace version in Cargo.toml, every
@@ -71,7 +72,7 @@ jobs:
           why="not a pull request"
           files=""
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
-            files=$(git diff --name-only HEAD^1 HEAD)
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
             status=0
             rest=$(grep -vE "$prose" <<< "$files") || status=$?
             case $status in
