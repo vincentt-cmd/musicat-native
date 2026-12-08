@@ -80,6 +80,8 @@ pub(super) struct Account {
 /// One card of the streaming services page, in the order `Session::sources` lists them.
 pub(super) enum Card {
     Account(Box<Account>),
+    /// A selectable source with no connector or account yet.
+    SoundCloud,
     /// The offline card, with whether it is in use or the one just picked while it loads.
     Offline {
         active: bool,
@@ -171,6 +173,7 @@ impl SettingsView {
         let marks = cards
             .iter()
             .map(|card| match card {
+                Card::SoundCloud => (ProviderMark::Other.logo(), faint),
                 Card::Account(account) => {
                     let color = match (account.active, account.stored) {
                         (true, _) => ProviderMark::of(account.slug).brand(cx),
@@ -848,6 +851,9 @@ impl SettingsView {
         for source in session.sources() {
             match source {
                 Source::Account(info) => {
+                    if matches!(info.kind, "jellyfin" | "plex") {
+                        continue;
+                    }
                     match groups.iter_mut().find(|group| group[0].kind == info.kind) {
                         Some(group) => group.push(info),
                         None => groups.push(vec![info]),
@@ -906,6 +912,7 @@ impl SettingsView {
                     error,
                 })))
             })
+            .chain([Card::SoundCloud])
             .chain(local)
             .collect()
     }
@@ -918,6 +925,7 @@ impl SettingsView {
             .iter()
             .map(|card| match card {
                 Card::Account(account) => account.name.to_string(),
+                Card::SoundCloud => t!("settings-source-soundcloud").to_string(),
                 Card::Offline { .. } => t!("login-offline-title").to_string(),
             })
             .collect();
@@ -936,6 +944,13 @@ impl SettingsView {
             .enumerate()
             .map(|(place, card)| match card {
                 Card::Account(account) => self.account_card(*account, pending, (place, count), cx),
+                Card::SoundCloud => self.source_card(
+                    "soundcloud",
+                    t!("settings-source-soundcloud"),
+                    Vec::new(),
+                    (place, count),
+                    cx,
+                ),
                 Card::Offline { active } => self.offline_card(active, pending, (place, count), cx),
             })
             .collect();
@@ -945,10 +960,16 @@ impl SettingsView {
         };
 
         div()
-            .grid()
-            .grid_cols(columns)
-            .gap_2()
-            .children(cards)
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .text_size(cx.theme().text(Text::Label))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t!("settings-source-disclosure")),
+            )
+            .child(div().grid().grid_cols(columns).gap_2().children(cards))
             .into_any_element()
     }
 
@@ -982,7 +1003,30 @@ impl SettingsView {
         // every other service is only picked as a source here: no sign-in, no switch, nothing
         // fetched, unless the session already plays from it
         if kind != MUSICAT_SOURCE && !active {
-            return self.source_card(slug, name, place, cx);
+            let tools = (!kept.is_empty())
+                .then(|| {
+                    let items = kept.into_iter().map(|account| {
+                        let slug = account.slug;
+                        MenuItem::new(
+                            SharedString::from(format!("forget-{slug}")),
+                            t!("settings-source-forget-account", account = &account.label),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.popovers.close();
+                            this.session
+                                .update(cx, |session, cx| session.forget(slug, cx));
+                        }))
+                    });
+                    Picker::icon(kind, &self.popovers, "icons/chevron-down.svg")
+                        .tooltip("settings-provider-accounts")
+                        .name(t!("settings-provider-accounts"))
+                        .disabled(pending)
+                        .items(items)
+                        .into_any_element()
+                })
+                .into_iter()
+                .collect();
+            return self.source_card(slug, name.into(), tools, place, cx);
         }
         let several = kept.len() > 1;
         // the account in use whose plan streams nothing says so in red
@@ -1059,7 +1103,8 @@ impl SettingsView {
     fn source_card(
         &self,
         slug: &'static str,
-        name: &'static str,
+        name: SharedString,
+        tools: Vec<AnyElement>,
         place: (usize, usize),
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1086,13 +1131,10 @@ impl SettingsView {
             // only YouTube Music plays today, as a guest; a picked service is outlined, never
             // filled like one that works
             stored: locked,
-            name: name.into(),
+            name,
             status: (!locked).then_some(status),
             alert: false,
-            offer: Offer::Choice {
-                tools: Vec::new(),
-                leave: None,
-            },
+            offer: Offer::Choice { tools, leave: None },
             press,
             error: None,
             pick: Some(picked),
@@ -1804,6 +1846,9 @@ impl RenderOnce for ProviderCard {
             })
             .when_some(press, |this, press| {
                 this.cursor_pointer()
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|style| style.border_color(theme.primary))
                     .on_click(move |event, window, cx| press(event, window, cx))
             })
             .child(
