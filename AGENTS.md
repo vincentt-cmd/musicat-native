@@ -194,12 +194,12 @@ module-local `type` alias rather than a `type_complexity` warning. The one `#[al
 
 ## Patching gpui
 
-`gpui` comes from the `sonorahq/gpui` fork, pinned by `rev`. To change it, clone the fork into
-the ignored `vendor/gpui` (never a submodule), branch off `master`, and point Cargo at it while
-you work:
+`gpui` comes from the `vincentt-cmd/gpui-musicat` fork, pinned by `rev`. To change it, clone the
+fork into the ignored `vendor/gpui` (never a submodule), branch off `master`, and point Cargo at it
+while you work:
 
 ```toml
-[patch."https://github.com/sonorahq/gpui"]
+[patch."https://github.com/vincentt-cmd/gpui-musicat"]
 gpui = { path = "vendor/gpui/crates/gpui" }
 gpui_platform = { path = "vendor/gpui/crates/gpui_platform" }
 ```
