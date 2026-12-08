@@ -26,8 +26,8 @@ reviews:
     # Most work here is opened as a draft and stacked on another branch, so both are reviewed.
     drafts: true
     base_branches: [".*"]
-    # An upstream Sonora merge is thousands of lines of someone else's reviewed code.
-    ignore_title_keywords: ["merge sonora", "wip"]
+    # Upstream Sonora merges are reviewed too, for the Musicat side only: see the "**" instructions.
+    ignore_title_keywords: ["wip"]
 
   pre_merge_checks:
     title:
@@ -67,6 +67,19 @@ reviews:
         covering the case it fixes.
         Musicat is a fork of Sonora. Code outside `crates/musicat` is mostly upstream Sonora:
         review what the pull request changes, not upstream code it merely touches.
+        A pull request that merges upstream Sonora (its title says so, e.g. "merge sonora main at
+        <sha>") brings in a large amount of upstream code that Sonora has already reviewed. On such a
+        pull request, comment only on:
+        - conflict resolutions: the files its description lists as resolved, and any hunk where
+          Musicat's side and upstream's side were combined;
+        - Musicat's own code and adaptations: `crates/musicat/**`, Musicat's gating in `.github/`,
+          and anything named `musicat` elsewhere;
+        - places where an upstream change silently breaks a Musicat assumption, such as a renamed
+          trait method a Musicat provider implements, a moved registration, a changed default that
+          re-enables a Sonora service Musicat turned off (updater, install counter, hosted
+          sessions), or a dropped Fluent key Musicat uses.
+        Do not comment on upstream code that arrives unchanged by Musicat. Summarise the merge in
+        the walkthrough instead of reviewing each upstream file.
     - path: "crates/musicat/**"
       instructions: |
         Musicat's own provider: Supabase auth, the library and collection calls, playback through
