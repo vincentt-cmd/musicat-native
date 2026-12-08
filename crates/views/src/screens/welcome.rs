@@ -35,10 +35,9 @@ pub struct WelcomeView {
     /// The provider the form signs in to and makes accounts on: the first that takes invites.
     /// With none, the welcome is Sonora's own sign-in screen.
     slug: Option<&'static str>,
-    /// Sonora's own sign-in screen, with every other provider and the music folders, for
-    /// someone who asks for another way to listen.
+    /// Sonora's own sign-in screen, shown only when no provider takes invites. With Musicat
+    /// there, no other provider or the music folders open the app without its account.
     others: Entity<LoginView>,
-    showing_others: bool,
     /// Whether the form asks for an invite code to make an account, rather than signing in.
     joining: bool,
     email: Entity<Input>,
@@ -90,7 +89,6 @@ impl WelcomeView {
             session,
             slug,
             others,
-            showing_others: false,
             joining: false,
             email,
             password,
@@ -309,40 +307,22 @@ impl WelcomeView {
             )
     }
 
-    /// The links under the form: the other form, and every other way to listen.
+    /// The link under the form to the other form, signing in or joining with an invite.
     fn links(&self, busy: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let tint = cx.theme().muted_foreground;
         let switch = match self.joining {
             true => t!("welcome-have-account"),
             false => t!("welcome-have-invite"),
         };
-        div()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap_1()
-            .mt_3()
-            .child(
-                Button::new("welcome-switch")
-                    .ghost()
-                    .small()
-                    .tint(tint)
-                    .label(switch)
-                    .disabled(busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.switch(cx))),
-            )
-            .child(
-                Button::new("welcome-others")
-                    .ghost()
-                    .small()
-                    .tint(tint)
-                    .label(t!("welcome-other-ways"))
-                    .disabled(busy)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.showing_others = true;
-                        cx.notify();
-                    })),
-            )
+        div().flex().flex_col().items_start().gap_1().mt_3().child(
+            Button::new("welcome-switch")
+                .ghost()
+                .small()
+                .tint(tint)
+                .label(switch)
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, _, cx| this.switch(cx))),
+        )
     }
 }
 
@@ -351,31 +331,6 @@ impl Render for WelcomeView {
         let theme = *cx.theme();
         if self.slug.is_none() {
             return self.others.clone().into_any_element();
-        }
-        if self.showing_others {
-            return div()
-                .id("welcome")
-                .relative()
-                .size_full()
-                .child(self.others.clone())
-                .child(
-                    div()
-                        .absolute()
-                        .top(theme.metrics.title_bar)
-                        .left(theme.metrics.inset)
-                        .child(
-                            Button::new("welcome-back")
-                                .ghost()
-                                .small()
-                                .icon("icons/chevron-left.svg")
-                                .label(t!("welcome-back"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.showing_others = false;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .into_any_element();
         }
         let busy = self.busy(cx);
         // on a narrow window the artwork steps aside and the form has the window alone
