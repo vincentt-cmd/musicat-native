@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.52.1] - throwaway CI check
+
 ### Added
 
 - Musicat opens on a welcome screen: sign in with your email and password, or join with an invite code.
