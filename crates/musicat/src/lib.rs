@@ -15,8 +15,8 @@ use anyhow::Result;
 use async_trait::async_trait;
 use music::features::{Invites, PlaylistOrder};
 use music::{
-    Catalog, Features, MusicApi as _, MusicProvider, PromptSink, ProviderSession, Shape, SignIn,
-    SignInFailure, SignInProblem,
+    Catalog, Features, MediaKind, MusicApi as _, MusicProvider, PromptSink, ProviderSession, Shape,
+    SignIn, SignInFailure, SignInProblem,
 };
 
 pub use client::MusicatClient;
@@ -63,6 +63,12 @@ impl MusicProvider for MusicatProvider {
 
     fn stored(&self) -> bool {
         auth::load(SLUG).is_some()
+    }
+
+    /// Only songs can be liked. Musicat keeps no liked albums or artists, and a playlist someone
+    /// shared is in every listener's library already, with nothing to keep or let go.
+    fn saves(&self, kind: MediaKind) -> bool {
+        kind == MediaKind::Track
     }
 
     /// A new listener joins with an invite code an owner sent them.

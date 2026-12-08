@@ -56,6 +56,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Musicat albums, artists and playlists you don't own no longer show a heart or a Save button that did nothing, until Musicat can save them.
+- The message for a song that could not be played stays up while it offers Find another version, until you close it or another song fails.
+- Search says Searching… while results are on their way instead of No matches, and no longer shows an empty Browse heading when there are no genres to browse.
+- Home no longer asks for an empty feed again and again.
 - Musicat search finds a song by words from its title and artist together, such as "coffee beabadoobee".
 - Spotify playlists keep their queue when Soloist moves to the next queued song a few seconds early.
 - Lyrics from LRCLIB no longer run seconds behind the song on tracks where its word timing is off.

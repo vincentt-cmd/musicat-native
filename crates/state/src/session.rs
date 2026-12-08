@@ -10,9 +10,9 @@ use i18n::t;
 use music::features::{Downloads, Qualities};
 use music::link::Linked;
 use music::{
-    Catalog, Declined, Features, Invite, ItemId, Libraries, Library, MusicApi, MusicProvider,
-    Offer, PlaybackFactory, PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn,
-    SignInFailure, SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
+    Catalog, Declined, Features, Invite, ItemId, Libraries, Library, MediaKind, MusicApi,
+    MusicProvider, Offer, PlaybackFactory, PromptSink, ProviderSession, ScanDepth, ScanReport,
+    Shape, SignIn, SignInFailure, SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
 };
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
@@ -389,6 +389,17 @@ impl Session {
         match shelf {
             Shelf::Streaming => self.client.clone(),
             Shelf::Local => self.local_client.clone(),
+        }
+    }
+
+    /// Whether the provider holding `shelf` lets the listener heart a `kind`, so the heart and
+    /// its menu entry show only where they do something.
+    pub fn saves(&self, shelf: Shelf, kind: MediaKind) -> bool {
+        match shelf {
+            Shelf::Streaming => self
+                .active
+                .is_some_and(|index| self.providers[index].saves(kind)),
+            Shelf::Local => self.local_provider.saves(kind),
         }
     }
 

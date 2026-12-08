@@ -1482,6 +1482,11 @@ pub trait MusicProvider: Send + Sync {
     fn public_art(&self) -> bool {
         false
     }
+    /// Whether the listener can heart a `kind` here: favorite a track, album or artist, or keep
+    /// someone else's playlist in the library. A heart shows only where it does something.
+    fn saves(&self, _kind: MediaKind) -> bool {
+        true
+    }
     /// A playback factory built from the stored sign-in alone, with no network, for a provider
     /// whose downloads play offline. The session starts it when the account cannot be reached,
     /// inside the app's tokio runtime.

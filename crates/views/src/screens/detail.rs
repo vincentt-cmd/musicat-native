@@ -7,7 +7,7 @@ use gpui::{
 
 use i18n::t;
 use music::features::PlaylistArrival;
-use music::{Album, AlbumDetail, Arrival, ItemId, Playlist, ReleaseType, Track};
+use music::{Album, AlbumDetail, Arrival, ItemId, MediaKind, Playlist, ReleaseType, Track};
 use router::{Destination, navigate};
 use state::{
     AppSettings, Collection, Detail, DownloadsChanged, LibraryEvent, Origin, Outcome, Playback,
@@ -588,9 +588,13 @@ impl DetailView {
         let detail = self.detail.read(cx);
         let id = detail.id()?.to_owned();
 
+        let session = Sonora::global(cx).session.read(cx);
         let (target, saved, busy) = match detail.header()?.kind {
             Collection::Album => {
                 let album = detail.album()?.clone();
+                if !session.saves(Shelf::of(&album.id), MediaKind::Album) {
+                    return None;
+                }
                 let saved = library.read(cx).saved_album(&album.id);
                 let busy = library.read(cx).pending_album(&album.id);
                 (Saveable::Album(album), saved, busy)
@@ -598,7 +602,7 @@ impl DetailView {
             Collection::Playlist => {
                 let known = library.read(cx).playlist(&id).cloned();
                 let playlist = known.clone().or_else(|| detail.playlist().cloned())?;
-                if playlist.owned {
+                if playlist.owned || !session.saves(Shelf::of(&playlist.id), MediaKind::Playlist) {
                     return None;
                 }
                 (Saveable::Playlist(playlist), known.is_some(), false)
