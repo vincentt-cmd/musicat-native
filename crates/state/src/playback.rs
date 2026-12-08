@@ -4087,7 +4087,7 @@ impl Playback {
             self.preloaded = None;
         }
         // the song playing is reloaded by its own engine alone
-        let outside = self.lane() == Some(Lane::Outside);
+        let reload = reloads_after_retune(refetch, self.lane() == Some(Lane::Outside));
         if self
             .local_engine
             .as_ref()
@@ -4102,12 +4102,16 @@ impl Playback {
         {
             Some(false) => self.restart_output(Lane::Outside, None, cx),
             // the new ask dropped its fetch, so a song still loading would never arrive
-            Some(true) if refetch && outside => self.reopen(Lane::Outside, None, false, cx),
+            Some(true) if reload == Some(Lane::Outside) => {
+                self.reopen(Lane::Outside, None, false, cx)
+            }
             _ => {}
         }
         match self.engine.as_ref().map(|engine| engine.retune(tuning)) {
             Some(false) => self.restart_output(Lane::Account, None, cx),
-            Some(true) if refetch && !outside => self.reopen(Lane::Account, None, false, cx),
+            Some(true) if reload == Some(Lane::Account) => {
+                self.reopen(Lane::Account, None, false, cx)
+            }
             _ => {}
         }
         cx.notify();
@@ -5117,6 +5121,18 @@ fn seek_target(at: Duration, total: Duration, forward: bool) -> Duration {
     }
 }
 
+/// Which engine reloads the current song after the engines took new settings: none unless the
+/// new ask dropped what they fetched, the guest engine for an outside song, since its fetch went
+/// too, and the account's engine otherwise, as it always has. Never both, or one song is fetched
+/// twice.
+fn reloads_after_retune(refetch: bool, outside: bool) -> Option<Lane> {
+    match (refetch, outside) {
+        (false, _) => None,
+        (true, true) => Some(Lane::Outside),
+        (true, false) => Some(Lane::Account),
+    }
+}
+
 /// What turning the outside switch off does to the guest engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SwitchedOff {
@@ -5153,8 +5169,18 @@ mod tests {
 
     use super::{
         DEFAULT_UNMUTE_VOLUME, Lane, LiveClock, MuteMemory, SwitchedOff, VOLUME_STEP, gain,
-        may_request, seek_target, switched_off, volume_after,
+        may_request, reloads_after_retune, seek_target, switched_off, volume_after,
     };
+
+    /// A quality change reloads a YouTube Music song through the guest engine, whose pending
+    /// fetch the new ask dropped, and through that engine alone.
+    #[test]
+    fn a_retune_reloads_the_song_through_its_own_engine() {
+        assert_eq!(reloads_after_retune(true, true), Some(Lane::Outside));
+        assert_eq!(reloads_after_retune(true, false), Some(Lane::Account));
+        assert_eq!(reloads_after_retune(false, true), None);
+        assert_eq!(reloads_after_retune(false, false), None);
+    }
 
     /// Turning the outside switch off never lets a song start that was not yet heard: one still
     /// loading is stopped before its fetch can land and passed over, one heard plays on with
