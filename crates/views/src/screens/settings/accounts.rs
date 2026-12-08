@@ -1041,7 +1041,7 @@ impl SettingsView {
             active,
             stored,
             name: name.into(),
-            status,
+            status: status.filter(|_| kind != MUSICAT_SOURCE && kind != YOUTUBE_SOURCE),
             alert: unplayable,
             offer,
             press: press.filter(|_| !pending),
@@ -1087,7 +1087,7 @@ impl SettingsView {
             // filled like one that works
             stored: locked,
             name: name.into(),
-            status: Some(status),
+            status: (!locked).then_some(status),
             alert: false,
             offer: Offer::Choice {
                 tools: Vec::new(),
