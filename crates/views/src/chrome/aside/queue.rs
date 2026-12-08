@@ -12,7 +12,7 @@ use gpui::{
 };
 use i18n::t;
 use music::features::Radio;
-use music::{Contributor, RadioSeed, Shape, Track};
+use music::{Contributor, RadioSeed, Shape, Track, TrackId};
 use router::{Destination, LibraryTab, Link as _};
 use state::{
     ListenMode, Playback, Queue, QueuePosition, QueueSections as Sections, QueueSlot as Slot,
@@ -29,6 +29,7 @@ use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::effects;
 use crate::shared::menus::ItemMenu;
 use crate::shared::pins::Pinned as _;
+use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 
 use super::sheet::FADE;
 use super::{PanelFrame, PanelHeader};
@@ -216,6 +217,22 @@ impl QueuePanel {
                     )
                 },
             )
+            // the account's songs of the queue as a new playlist; files on this computer and
+            // stations stay out, since the account cannot hold them
+            .when_some(self.lined_up(cx), |this, songs| {
+                this.child(
+                    Button::new("save-queue")
+                        .ghost()
+                        .small()
+                        .icon("icons/list-plus.svg")
+                        .tooltip("queue-save")
+                        .tint(theme.muted_foreground)
+                        .disabled(songs.is_empty())
+                        .on_click(move |_, window, cx| {
+                            PlaylistEditor::open(Edit::SaveQueue(songs.clone()), window, cx);
+                        }),
+                )
+            })
             .child(
                 Button::new("reset-queue")
                     .ghost()
@@ -238,6 +255,23 @@ impl QueuePanel {
                         this.queue.update(cx, |queue, cx| queue.clear_upcoming(cx));
                     })),
             )
+    }
+
+    /// The account's songs from the one playing to the end of what is lined up, or `None` while
+    /// no account is signed in to save them to.
+    fn lined_up(&self, cx: &App) -> Option<Vec<TrackId>> {
+        let session = Sonora::global(cx).session.read(cx);
+        if !session.shelf_in_use(Shelf::Streaming) {
+            return None;
+        }
+        let songs = self
+            .queue
+            .read(cx)
+            .lined_up()
+            .filter_map(|track| track.id.clone())
+            .filter(|id| !id.plays_locally())
+            .collect();
+        Some(songs)
     }
 
     fn set_gap(

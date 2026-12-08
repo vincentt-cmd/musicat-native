@@ -29,6 +29,10 @@ const KEPT_UPCOMING: usize = 200;
 )]
 pub struct Resume<O> {
     pub provider: String,
+    /// The account of the provider the queue belongs to. A queue saved before queues named
+    /// their account has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     pub position: f32,
     /// The one origin older versions saved for the whole queue, read only to restore such a queue.
     #[serde(skip_serializing)]
@@ -87,10 +91,33 @@ pub struct Stub {
     pub ai: bool,
 }
 
+impl<O> Resume<O> {
+    /// Leaves out every saved track `keep` turns down. A current track that goes takes its
+    /// position with it.
+    pub fn keep(&mut self, keep: impl Fn(&TrackId) -> bool) {
+        self.past.retain(|stub| keep(&stub.id));
+        self.upcoming.retain(|stub| keep(&stub.id));
+        if self.current.as_ref().is_some_and(|stub| !keep(&stub.id)) {
+            self.current = None;
+            self.position = 0.;
+        }
+    }
+
+    /// Every saved track, oldest first, for asking the provider about them.
+    pub fn ids(&self) -> impl Iterator<Item = &TrackId> {
+        self.past
+            .iter()
+            .chain(self.current.as_ref())
+            .chain(self.upcoming.iter())
+            .map(|stub| &stub.id)
+    }
+}
+
 impl<O> Default for Resume<O> {
     fn default() -> Self {
         Self {
             provider: String::new(),
+            account: None,
             position: 0.,
             origin: None,
             origins: Vec::new(),
@@ -302,6 +329,7 @@ fn record<'a, O: Clone + PartialEq + 'a>(
         .collect();
     Resume {
         provider: provider.to_owned(),
+        account: None,
         position: 0.,
         origin: None,
         origins,
@@ -634,6 +662,21 @@ impl<O: Clone + PartialEq> Order<O> {
 
     /// Drops everything but the listener's own files and radio stations, as when the account
     /// signs out.
+    /// Drops everything, local files and stations too, for a queue whose account is signing out:
+    /// the next account starts with none of it.
+    pub fn empty(&mut self) {
+        self.suggested += 1;
+        if sift(
+            &mut self.past,
+            &mut self.current,
+            &mut self.upcoming,
+            &mut self.source,
+            |_| false,
+        ) {
+            self.changed();
+        }
+    }
+
     pub fn purge(&mut self) {
         let suggested = self.drop_suggested();
         self.suggested += 1;
@@ -738,6 +781,19 @@ impl<O: Clone + PartialEq> Order<O> {
         self.source
             .iter()
             .position(|entry| entry.uid == current.uid)
+    }
+
+    /// The song playing and what is lined up after it, without the suggestions at the end:
+    /// what a playlist made from the queue holds.
+    pub fn lined_up(&self) -> impl Iterator<Item = &Track> {
+        self.current
+            .iter()
+            .chain(
+                self.upcoming
+                    .iter()
+                    .filter(|entry| entry.kind != QueueKind::Suggested),
+            )
+            .map(|entry| entry.track.as_ref())
     }
 
     /// The full upcoming play order, including recommendations.
@@ -1911,5 +1967,53 @@ mod tests {
 
         trim(&mut past, 0);
         assert!(past.is_empty());
+    }
+
+    #[test]
+    fn a_playlist_from_the_queue_starts_at_the_song_playing_and_leaves_suggestions_out() {
+        let mut order = super::Order::new(false);
+        order.start(vec![track("a"), track("b"), track("c")], 1, Some(()));
+        order.suggest(vec![track("similar")], ());
+
+        let names: Vec<_> = order.lined_up().map(|track| track.name.clone()).collect();
+
+        assert_eq!(names, ["b", "c"]);
+    }
+
+    #[test]
+    fn a_saved_queue_drops_what_the_account_turned_down() {
+        let stub = |id: &str| super::Stub {
+            id: id.into(),
+            ..Default::default()
+        };
+        let mut resume = super::Resume::<()> {
+            position: 42.,
+            past: vec![stub("gone"), stub("a")],
+            current: Some(stub("gone")),
+            upcoming: vec![stub("b"), stub("gone"), stub("b")],
+            ..Default::default()
+        };
+
+        resume.keep(|id| id != "gone");
+
+        let ids: Vec<String> = resume.ids().map(ToString::to_string).collect();
+        assert_eq!(ids, ["a", "b", "b"]);
+        assert!(resume.current.is_none());
+        assert_eq!(resume.position, 0.);
+    }
+
+    #[test]
+    fn emptying_drops_local_files_too() {
+        let mut order = super::Order::new(false);
+        let file = Track {
+            id: Some(TrackId::Local("C:/music/song.flac".into())),
+            ..track("file")
+        };
+        order.start(vec![track("a"), file], 0, Some(()));
+
+        order.empty();
+
+        assert!(order.is_empty());
+        assert_eq!(order.tracks().count(), 0);
     }
 }

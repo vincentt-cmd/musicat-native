@@ -336,6 +336,12 @@ pub trait MusicApi: Send + Sync {
 
     async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()>;
 
+    /// Whether a playlist may hold the same track more than once. One that holds each track once
+    /// keeps a repeated track at its first place.
+    fn playlist_repeats(&self) -> bool {
+        true
+    }
+
     /// Adds tracks to the end of a playlist in order, and a track named twice goes in twice. A
     /// provider that takes many at once does it in one write. The default adds them one by one
     /// and stops at the first that fails, leaving the ones before it in.

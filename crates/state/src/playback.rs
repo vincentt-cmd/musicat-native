@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -64,7 +64,7 @@ enum Intent {
 }
 
 use crate::on_air::OnAir;
-use crate::queue::{Queue, QueuePlacement};
+use crate::queue::{Queue, QueuePlacement, Resume};
 use serde::{Deserialize, Serialize};
 
 use crate::devices::{collection_of, lined_up};
@@ -795,6 +795,8 @@ pub struct Playback {
     awaiting_reconnect: bool,
     /// The position last written to settings for resuming.
     stored: Duration,
+    /// The account being asked about the songs of the saved queue before it is restored.
+    vetting: Option<Task<()>>,
     sleep: Option<Sleep>,
     sleep_task: Option<Task<()>>,
     /// The task still reading files, which the next batch waits for.
@@ -974,6 +976,7 @@ impl Playback {
             resume_ready: false,
             awaiting_reconnect: false,
             stored: Duration::ZERO,
+            vetting: None,
             sleep: None,
             sleep_task: None,
             pending_open: None,
@@ -3096,18 +3099,64 @@ impl Playback {
         let Some(slug) = session.playback_slug() else {
             return;
         };
-        let Some(resume) = self
-            .settings
-            .read(cx)
-            .resume()
-            .filter(|resume| resume.provider == slug)
-            .cloned()
-        else {
+        let account = session.account_id().map(str::to_owned);
+        let reopened = session.reopened();
+        let client = session.client();
+        let Some(resume) = self.settings.update(cx, |settings, cx| {
+            settings.resume_for(slug, account.as_deref(), reopened, cx)
+        }) else {
             return;
         };
+        let asked: Vec<String> = resume
+            .ids()
+            .filter(|id| !id.plays_locally())
+            .map(TrackId::to_string)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let Some(client) = client.filter(|_| !asked.is_empty()) else {
+            return self.take_up(resume, HashMap::new(), cx);
+        };
+        // The account answers only for the songs it may still play, so a song it lost goes
+        // before any of the queue shows, and the rest show as the account has them now.
+        self.vetting = Some(Io::global(cx).load(
+            async move { client.tracks_by_id(&asked).await },
+            move |this: &mut Self, read, cx| {
+                this.vetting = None;
+                let session = this.session.read(cx);
+                let same = session.account_id().map(str::to_owned) == account;
+                if !same || this.track.is_some() || !this.queue.read(cx).is_empty() {
+                    return;
+                }
+                match read {
+                    Ok(read) if !read.is_empty() => {
+                        let mut resume = resume;
+                        resume.keep(|id| id.plays_locally() || read.contains_key(&id.to_string()));
+                        this.take_up(resume, read, cx);
+                    }
+                    // unchecked, the queue is kept for a run that can ask, but not shown
+                    answered => {
+                        if let Err(error) = answered {
+                            log::warn!("playback: cannot check the saved queue: {error:#}");
+                        }
+                        this.settings
+                            .update(cx, |settings, cx| settings.set_resume(Some(resume), cx));
+                    }
+                }
+            },
+            cx,
+        ));
+    }
 
+    /// Restores a saved queue the account was asked about, its songs as `read` has them now.
+    fn take_up(&mut self, resume: Resume, read: HashMap<String, Track>, cx: &mut Context<Self>) {
         let at = Duration::from_secs_f32(resume.position.max(0.));
-        let Some(track) = self.queue.update(cx, |queue, cx| queue.revive(resume, cx)) else {
+        let revived = self.queue.update(cx, |queue, cx| {
+            let revived = queue.revive(resume, cx);
+            queue.refresh(|id| read.get(&id.to_string()), cx);
+            revived.and_then(|_| queue.current().cloned())
+        });
+        let Some(track) = revived else {
             return;
         };
         self.track = Some(track);
@@ -4460,6 +4509,8 @@ impl Playback {
     /// track keeps playing.
     fn teardown(&mut self, cx: &mut Context<Self>) {
         self.task = None;
+        // a check of the saved queue still out belongs to the account going
+        self.vetting = None;
         self.engine = None;
         self.signals.retain(|(id, _)| id.plays_locally());
         self.on_air.forget_covers();

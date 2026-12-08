@@ -682,6 +682,11 @@ impl MusicApi for MusicatClient {
         self.new_playlist(name).await
     }
 
+    /// `playlist_tracks` is keyed by the playlist and the track, so a track is in a playlist once.
+    fn playlist_repeats(&self) -> bool {
+        false
+    }
+
     async fn rename_playlist(&self, playlist_id: &str, name: &str) -> Result<()> {
         self.name_playlist(playlist_id, name).await
     }

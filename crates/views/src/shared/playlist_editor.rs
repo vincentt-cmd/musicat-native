@@ -17,6 +17,8 @@ pub(crate) enum Edit {
         addition: Addition,
         shelf: Shelf,
     },
+    /// A new playlist on the account from the queue's songs, in their order.
+    SaveQueue(Vec<TrackId>),
     /// The name and the cover of an owned playlist.
     Details(Playlist),
     Delete(Playlist),
@@ -45,7 +47,7 @@ pub(crate) enum Edit {
 impl Edit {
     fn title(&self) -> SharedString {
         match self {
-            Self::Create { .. } => t!("playlist-create-title"),
+            Self::Create { .. } | Self::SaveQueue(_) => t!("playlist-create-title"),
             Self::Details(_) => t!("playlist-edit-title"),
             Self::Delete(_) => t!("playlist-delete-title"),
             Self::Again { .. } => t!("playlist-again-title"),
@@ -234,6 +236,9 @@ impl PlaylistEditor {
                     library.create_playlist(name, addition, shelf, cx);
                 })
             }
+            Edit::SaveQueue(tracks) if !name.is_empty() => {
+                library.update(cx, |library, cx| library.save_queue(name, tracks, cx))
+            }
             Edit::Details(playlist) => {
                 let renamed = (!name.is_empty() && name != playlist.name).then_some(name);
                 let cover = std::mem::replace(&mut self.cover, CoverEdit::Keep);
@@ -269,6 +274,19 @@ impl PlaylistEditor {
         }
         cx.notify();
     }
+}
+
+/// How many places of songs the queue holds more than once a playlist of the account leaves out,
+/// keeping each song at its first place. `None` when there are none, or the account's playlists
+/// take a song twice.
+fn left_out(songs: &[TrackId], cx: &App) -> Option<usize> {
+    let client = Sonora::global(cx).session.read(cx).client()?;
+    if client.playlist_repeats() {
+        return None;
+    }
+    let distinct = songs.iter().collect::<std::collections::HashSet<_>>().len();
+    let repeats = songs.len() - distinct;
+    (repeats > 0).then_some(repeats)
 }
 
 impl PlaylistEditor {
@@ -436,11 +454,17 @@ impl Render for PlaylistEditor {
         let theme = *cx.theme();
         let shelves = self.shelves(&edit, cx);
         let imports = self.imports(&edit, shelves.is_some(), cx);
+        let detail = match &edit {
+            Edit::SaveQueue(songs) => {
+                left_out(songs, cx).map(|count| t!("playlist-queue-repeats", count = count))
+            }
+            _ => edit.detail(),
+        };
 
         Modal::new("playlist-editor", edit.title())
             .focus(self.focus.handle())
             .w(theme.metrics.cover * 2.8)
-            .when_some(edit.detail(), Modal::detail)
+            .when_some(detail, Modal::detail)
             .when_some(shelves, Modal::child)
             .map(|modal| match &edit {
                 Edit::Details(playlist) => modal.child(self.details(playlist, cx)),

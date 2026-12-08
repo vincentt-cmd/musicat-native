@@ -12,6 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Musicat opens on a welcome screen: sign in with your email and password, or join with an invite code.
 - Search lists your Musicat results first and YouTube Music's in a section of its own below, each section loading on its own.
 - Search results name the version of a song, such as Live, Session, Acoustic, Edit or Remaster, and songs with the same name show their album.
+- Save the queue as a playlist with the button at the top of the queue: the song playing and everything lined up after it, in order, without the suggested songs. The message says how many songs the playlist holds, and stays up when some could not be added. A song in the queue twice goes into a Musicat playlist once, at its first place.
+- Each Musicat account keeps its own queue on this computer: signing out puts it aside, and signing back in brings it back where you left it, while another account starts with an empty queue. A saved queue is checked with your account before it shows, and songs you can no longer play are left out.
 - When a song cannot be played, the message offers Find another version, which searches for the song so you can pick another recording.
 - Turn off Also search YouTube Music under Settings → General to keep what you type in search inside Musicat. It is on by default, and the setting says that your searches go to YouTube Music.
 - Put a `banner.jpg`, `banner.jpeg`, `banner.png` or `banner.webp` file in a local artist's folder to set the banner on their artist page.
