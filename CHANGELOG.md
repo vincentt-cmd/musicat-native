@@ -14,6 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Search results name the version of a song, such as Live, Session, Acoustic, Edit or Remaster, and songs with the same name show their album.
 - Save the queue as a playlist with the button at the top of the queue: the song playing and everything lined up after it, in order, without the suggested songs. The message says how many songs the playlist holds, and stays up when some could not be added. A song in the queue twice goes into a Musicat playlist once, at its first place.
 - Each Musicat account keeps its own queue on this computer: signing out puts it aside, and signing back in brings it back where you left it, while another account starts with an empty queue. A saved queue is checked with your account before it shows, and songs you can no longer play are left out.
+- Settings → Accounts has a Your account section for Musicat: the email you sign in with, and Change password, which asks for your current password first.
 - When a song cannot be played, the message offers Find another version, which searches for the song so you can pick another recording.
 - Turn off Also search YouTube Music under Settings → General to keep what you type in search inside Musicat. It is on by default, and the setting says that your searches go to YouTube Music.
 - Put a `banner.jpg`, `banner.jpeg`, `banner.png` or `banner.webp` file in a local artist's folder to set the banner on their artist page.
@@ -48,6 +49,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Your Discord status no longer carries a Get Sonora button, is named after the service you listen on, and leaves out a link that only Musicat can open.
 - Your Discord status finds a cover online or uploads one only when you turn on Find covers online or Upload covers, and uploads go to Sonora's cover server only if you turn that on.
 - The window, taskbar, tray and system media controls say Musicat, and so do the app's messages.
+- Signing out of Musicat signs you out on this computer at once, even when Musicat is out of reach, and then asks Musicat's server to end the session so it cannot be renewed from a copy. Ending it on the server is best effort: if Musicat cannot be reached or the app quits first, the session runs out on the server by itself. Your other devices stay signed in.
 - Throttle inactive window moved out of Settings into settings.json, where `battery_saver` now takes a frame rate, such as `"battery_saver": 30`.
 - Clearing the search in a song list scrolls back to the song you picked.
 - Local artist pages and the More by row of local albums list releases newest first instead of by name.

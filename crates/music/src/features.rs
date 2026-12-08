@@ -361,6 +361,19 @@ pub trait Invites: Send + Sync {
     async fn redeem(&self, invite: &Invite) -> Result<()>;
 }
 
+/// The signed-in account's own sign-in, which settings shows, changes and ends.
+#[async_trait]
+pub trait AccountSecurity: Send + Sync {
+    /// The email the account signs in with.
+    fn email(&self) -> String;
+    /// Sets `new` as the account's password once `current` proves it is the account's owner.
+    /// A wrong `current` is a [`crate::SignInFailure`] in the error's chain, and a new password
+    /// the service turns down is a [`crate::Declined`].
+    async fn change_password(&self, current: &str, new: &str) -> Result<()>;
+    /// Ends this sign-in on the service, so its tokens stop working wherever they are kept.
+    async fn revoke(&self) -> Result<()>;
+}
+
 /// The provider is a public streaming service, so a scrobbled listen can name the service and
 /// link to the track's page. A library of the listener's own, on disk or on their own server,
 /// leaves it out, since ListenBrainz asks that such a listen name no service.
@@ -404,6 +417,7 @@ impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
 impl Feature for dyn AiMarks {}
 impl Feature for dyn Invites {}
+impl Feature for dyn AccountSecurity {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}

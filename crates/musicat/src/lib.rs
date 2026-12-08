@@ -2,6 +2,7 @@
 //! with the lyrics Musicat keeps for each. It talks to Musicat's existing Supabase project the
 //! way Musicat Desktop does and changes nothing there.
 
+mod account;
 pub(crate) mod auth;
 mod client;
 mod collection;
@@ -13,7 +14,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use music::features::{Invites, PlaylistOrder};
+use music::features::{AccountSecurity, Invites, PlaylistOrder};
 use music::{
     Catalog, Features, MediaKind, MusicApi as _, MusicProvider, PromptSink, ProviderSession, Shape,
     SignIn, SignInFailure, SignInProblem,
@@ -140,8 +141,8 @@ impl MusicProvider for MusicatProvider {
         Ok(session(client, profile))
     }
 
-    /// Forgets the sign-in on this computer. The session is left alone on the project, so it
-    /// runs out there by itself.
+    /// Forgets the sign-in on this computer. The session is ended on the project afterwards,
+    /// through [`AccountSecurity::revoke`], from the tokens the open client still holds.
     fn sign_out(&self) {
         MusicatClient::close(SLUG);
         auth::forget(SLUG);
@@ -153,7 +154,9 @@ impl MusicProvider for MusicatProvider {
 fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSession {
     ProviderSession {
         profile,
-        features: Features::default().with::<dyn PlaylistOrder>(Arc::new(client.clone())),
+        features: Features::default()
+            .with::<dyn PlaylistOrder>(Arc::new(client.clone()))
+            .with::<dyn AccountSecurity>(Arc::new(client.clone())),
         api: Arc::new(client.clone()),
         playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),
