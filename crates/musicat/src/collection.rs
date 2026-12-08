@@ -965,6 +965,33 @@ mod tests {
         "added_at":"2026-12-02T10:00:00+00:00","title":"Song","artists":"Someone",
         "external_tracks":{"provider":"youtube","provider_id":"dQw4w9WgXcQ"}}"#;
 
+    /// The answer a PostgREST 16.7 gave to this module's `EXTERNAL` select once Musicat's
+    /// playlist update was applied, verbatim from a disposable local check: the embedded
+    /// `external_tracks` comes back as one object, not a list.
+    const POSTGREST_LISTING: &str = r#"[{"external_track_id": "42d4e60f-974b-4c44-a2c9-d18d74595b16", "position": 1, "added_at": "2026-12-08T14:19:21.260229-08:00", "title": "Fixture video", "artists": "Fixture artist", "album": null, "duration_ms": 212000, "cover_url": "https://i.ytimg.com/vi/x/hq.jpg", "explicit": false, "external_tracks": {"provider": "youtube", "provider_id": "dQw4w9WgXcQ"}}]"#;
+
+    #[test]
+    fn a_postgrest_listing_of_the_playlist_update_reads_as_playable_videos() {
+        let rows: Vec<External> = serde_json::from_str(POSTGREST_LISTING).unwrap();
+        let item = outside_item(rows.into_iter().next().unwrap());
+        assert_eq!(
+            item.track.id,
+            Some(TrackId::outside("youtube", "dQw4w9WgXcQ"))
+        );
+        assert!(item.track.playable);
+        assert_eq!(
+            item.key,
+            Some(Key::External(
+                "42d4e60f-974b-4c44-a2c9-d18d74595b16".to_owned()
+            ))
+        );
+        assert_eq!(
+            item.track.duration,
+            std::time::Duration::from_millis(212_000)
+        );
+        assert_eq!(item.position, 1);
+    }
+
     #[test]
     fn a_youtube_row_plays_by_its_exact_video_id() {
         let item = outside_item(external(VIDEO));
