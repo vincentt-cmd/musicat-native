@@ -905,6 +905,11 @@ pub trait Player: Send + Sync {
     /// altered what follows it. An engine that cannot is left as it is.
     fn unline(&self) {}
 
+    /// Drops whatever `preload` fetched or is still fetching, along with the track lined up
+    /// behind the current one, so nothing more of it downloads. The current track plays on. An
+    /// engine that fetches nothing ahead is left as it is.
+    fn unfetch(&self) {}
+
     /// Names the collection the next `load` or `load_paused_at` plays inside, given only while
     /// the queue follows that collection's own order. An engine whose service shows its queue
     /// to the account's other devices plays the track there so they see what comes next.

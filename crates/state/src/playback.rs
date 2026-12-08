@@ -1371,24 +1371,35 @@ impl Playback {
         true
     }
 
-    /// Follows the setting that lets songs of outside services be asked for. Turned off, what
-    /// the guest engine lined up is let go, a load still waiting out its debounce is passed over
-    /// when it comes due, and nothing new reaches the service; a song already playing plays on
-    /// until it ends or the listener moves on.
+    /// Follows the setting that lets songs of outside services be asked for. Turned off, nothing
+    /// new reaches the service: an outside song still loading is stopped and passed over, and
+    /// whatever the guest engine fetched or is fetching ahead is dropped. A song already playing
+    /// or paused plays on until it ends or the listener moves on.
     fn allow_outside(&mut self, allowed: bool, cx: &mut Context<Self>) {
         self.outside_allowed = allowed;
-        if !allowed {
-            if self
-                .preloaded
-                .as_ref()
-                .is_some_and(|held| held.id.is_outside())
-            {
-                self.preloaded = None;
+        if allowed {
+            return cx.notify();
+        }
+        if self
+            .preloaded
+            .as_ref()
+            .is_some_and(|held| held.id.is_outside())
+        {
+            self.preloaded = None;
+        }
+        let outside = self.lane() == Some(Lane::Outside);
+        let cut = switched_off(outside, self.state == PlaybackState::Loading);
+        if let Some(engine) = self.engine_of(Lane::Outside) {
+            match cut {
+                SwitchedOff::PassOver | SwitchedOff::Stop => engine.stop(),
+                SwitchedOff::Unfetch => engine.unfetch(),
             }
-            // whatever the guest engine holds behind the song it plays, it would fetch near its end
-            if let Some(engine) = self.engine_of(Lane::Outside) {
-                engine.unline();
-            }
+        }
+        if cut == SwitchedOff::PassOver
+            && let Some(track) = self.track.clone()
+        {
+            self.load = None;
+            return self.pass_over(&track, "toast-track-outside-off", Start::Pick, cx);
         }
         cx.notify();
     }
@@ -1442,6 +1453,15 @@ impl Playback {
         }
         self.signals.push_back((id, track));
         cx.notify();
+    }
+
+    /// Cancels a load still waiting and stops the engine of the current track, for a track that
+    /// is let go without another taking its place.
+    fn halt(&mut self) {
+        self.load = None;
+        if let Some(engine) = self.active_engine() {
+            engine.stop();
+        }
     }
 
     /// Pauses the engines the new track does not belong to, so no two ever sound at once. A
@@ -1543,11 +1563,14 @@ impl Playback {
             return Self::unreachable(reason, start, cx);
         }
         if lane == Lane::Outside {
-            // the song is skipped as it is, never swapped for another recording
+            // the song is skipped as it is, never swapped for another recording, and what it
+            // was meant to replace stops with it rather than sounding on under no name
             if !may_request(&id, self.outside_allowed) {
+                self.halt();
                 return self.pass_over(track, "toast-track-outside-off", start, cx);
             }
             if !self.ensure_outside(&id, cx) {
+                self.halt();
                 return self.pass_over(track, "toast-track-unplayable", start, cx);
             }
         }
@@ -4063,6 +4086,8 @@ impl Playback {
         if refetch {
             self.preloaded = None;
         }
+        // the song playing is reloaded by its own engine alone
+        let outside = self.lane() == Some(Lane::Outside);
         if self
             .local_engine
             .as_ref()
@@ -4070,16 +4095,19 @@ impl Playback {
         {
             self.restart_output(Lane::Local, None, cx);
         }
-        if self
+        match self
             .outside_engine
             .as_ref()
-            .is_some_and(|engine| !engine.player.retune(tuning))
+            .map(|engine| engine.player.retune(tuning))
         {
-            self.restart_output(Lane::Outside, None, cx);
+            Some(false) => self.restart_output(Lane::Outside, None, cx),
+            // the new ask dropped its fetch, so a song still loading would never arrive
+            Some(true) if refetch && outside => self.reopen(Lane::Outside, None, false, cx),
+            _ => {}
         }
         match self.engine.as_ref().map(|engine| engine.retune(tuning)) {
             Some(false) => self.restart_output(Lane::Account, None, cx),
-            Some(true) if refetch => self.reopen(Lane::Account, None, false, cx),
+            Some(true) if refetch && !outside => self.reopen(Lane::Account, None, false, cx),
             _ => {}
         }
         cx.notify();
@@ -5089,6 +5117,27 @@ fn seek_target(at: Duration, total: Duration, forward: bool) -> Duration {
     }
 }
 
+/// What turning the outside switch off does to the guest engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SwitchedOff {
+    /// The outside song still loading is stopped before its fetch lands and is passed over.
+    PassOver,
+    /// The outside song heard plays on, and only what was fetched ahead behind it goes.
+    Unfetch,
+    /// The guest engine plays nothing heard, so all it holds goes.
+    Stop,
+}
+
+/// What turning the outside switch off does, given whether the current song is an outside one
+/// and whether it is still loading.
+fn switched_off(outside: bool, loading: bool) -> SwitchedOff {
+    match (outside, loading) {
+        (true, true) => SwitchedOff::PassOver,
+        (true, false) => SwitchedOff::Unfetch,
+        (false, _) => SwitchedOff::Stop,
+    }
+}
+
 /// Whether a request for `id` may reach its service while the outside switch reads
 /// `outside_allowed`. Every load, preload and paused hold asks this right before it reaches an
 /// engine, since the switch can turn off while a load waits out its debounce.
@@ -5103,9 +5152,20 @@ mod tests {
     use music::TrackId;
 
     use super::{
-        DEFAULT_UNMUTE_VOLUME, Lane, LiveClock, MuteMemory, VOLUME_STEP, gain, may_request,
-        seek_target, volume_after,
+        DEFAULT_UNMUTE_VOLUME, Lane, LiveClock, MuteMemory, SwitchedOff, VOLUME_STEP, gain,
+        may_request, seek_target, switched_off, volume_after,
     };
+
+    /// Turning the outside switch off never lets a song start that was not yet heard: one still
+    /// loading is stopped before its fetch can land and passed over, one heard plays on with
+    /// only its fetch-ahead dropped, and an idle guest engine lets go of everything it holds.
+    #[test]
+    fn the_outside_switch_stops_what_is_not_yet_heard() {
+        assert_eq!(switched_off(true, true), SwitchedOff::PassOver);
+        assert_eq!(switched_off(true, false), SwitchedOff::Unfetch);
+        assert_eq!(switched_off(false, true), SwitchedOff::Stop);
+        assert_eq!(switched_off(false, false), SwitchedOff::Stop);
+    }
 
     /// The outside switch is read when a load is dispatched, not when it was scheduled: a
     /// YouTube Music song asked for while the switch was on is not requested once it is off,

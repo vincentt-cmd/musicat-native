@@ -5,7 +5,7 @@
 //! id and each event comes back naming the outside song, and so nothing it says is taken as being
 //! about the signed-in account.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -15,10 +15,6 @@ use crate::{
     Fraction, PlaybackConfig, PlaybackEvent, PlaybackEvents, PlaybackFactory, Player, Spectrum,
     TrackId, Tuning,
 };
-
-/// The song the engine was last asked to load, shared by a routed player and its events, so a
-/// refusal that names no song can be pinned on the one that was asked for.
-type Asked = Arc<Mutex<Option<TrackId>>>;
 
 /// Builds players of `service`'s outside songs from the engine `inner` builds.
 pub fn route(service: &'static str, inner: Arc<dyn PlaybackFactory>) -> Arc<dyn PlaybackFactory> {
@@ -33,17 +29,15 @@ struct Routed {
 impl PlaybackFactory for Routed {
     fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
         let (player, events) = self.inner.start(config);
-        let asked = Asked::default();
         (
             Box::new(RoutedPlayer {
                 service: self.service,
                 inner: player,
-                asked: asked.clone(),
             }),
             Box::new(RoutedEvents {
                 service: self.service,
                 inner: events,
-                asked,
+                loading: None,
             }),
         )
     }
@@ -58,7 +52,6 @@ impl PlaybackFactory for Routed {
 struct RoutedPlayer {
     service: &'static str,
     inner: Box<dyn Player>,
-    asked: Asked,
 }
 
 impl RoutedPlayer {
@@ -74,25 +67,15 @@ impl RoutedPlayer {
             ),
         }
     }
-
-    fn remember(&self, id: &TrackId) {
-        if let Ok(mut asked) = self.asked.lock() {
-            *asked = Some(id.clone());
-        }
-    }
 }
 
 impl Player for RoutedPlayer {
     fn load(&self, track_id: &TrackId, at: Duration, seamless: bool) -> Result<()> {
-        let inside = self.inside(track_id)?;
-        self.remember(track_id);
-        self.inner.load(&inside, at, seamless)
+        self.inner.load(&self.inside(track_id)?, at, seamless)
     }
 
     fn load_paused_at(&self, track_id: &TrackId, at: Duration) -> Result<()> {
-        let inside = self.inside(track_id)?;
-        self.remember(track_id);
-        self.inner.load_paused_at(&inside, at)
+        self.inner.load_paused_at(&self.inside(track_id)?, at)
     }
 
     fn preload(&self, track_id: &TrackId, segue: bool) -> Result<()> {
@@ -101,6 +84,10 @@ impl Player for RoutedPlayer {
 
     fn unline(&self) {
         self.inner.unline();
+    }
+
+    fn unfetch(&self) {
+        self.inner.unfetch();
     }
 
     fn play(&self) {
@@ -154,7 +141,10 @@ impl Player for RoutedPlayer {
 struct RoutedEvents {
     service: &'static str,
     inner: Box<dyn PlaybackEvents>,
-    asked: Asked,
+    /// The song the engine last said it was loading. The engine refuses only its current load,
+    /// and says so before it announces the next one, so a refusal that names no song belongs to
+    /// this one even when a newer load was already asked for.
+    loading: Option<TrackId>,
 }
 
 #[async_trait]
@@ -162,8 +152,10 @@ impl PlaybackEvents for RoutedEvents {
     async fn next(&mut self) -> Option<PlaybackEvent> {
         loop {
             let event = self.inner.next().await?;
-            let asked = self.asked.lock().ok().and_then(|asked| asked.clone());
-            if let Some(event) = outward(self.service, event, asked) {
+            if let Some(event) = outward(self.service, event, self.loading.clone()) {
+                if let PlaybackEvent::Loading { id: Some(id), .. } = &event {
+                    self.loading = Some(id.clone());
+                }
                 return Some(event);
             }
         }
@@ -269,7 +261,6 @@ mod tests {
         let player = RoutedPlayer {
             service: "youtube",
             inner: Box::new(Silent),
-            asked: Asked::default(),
         };
         assert_eq!(
             player.inside(&TrackId::outside("youtube", "abc")).unwrap(),
@@ -277,6 +268,56 @@ mod tests {
         );
         assert!(player.inside(&video("abc")).is_err());
         assert!(player.inside(&TrackId::outside("other", "abc")).is_err());
+    }
+
+    /// A refusal is pinned on the load the engine announced before it, never on one asked for
+    /// since: the engine refuses only its current load, so a refusal of A read after B was asked
+    /// for still fails A, and B fails only on its own refusal.
+    #[test]
+    fn a_refusal_belongs_to_the_load_announced_before_it() {
+        let loading = |id: &str| PlaybackEvent::Loading {
+            id: Some(video(id)),
+            at: Duration::ZERO,
+        };
+        let mut events = RoutedEvents {
+            service: "youtube",
+            inner: Box::new(Scripted(
+                vec![
+                    loading("a"),
+                    PlaybackEvent::Gated,
+                    loading("b"),
+                    PlaybackEvent::Blocked,
+                ]
+                .into(),
+            )),
+            loading: None,
+        };
+        let failed = |event: Option<PlaybackEvent>| match event {
+            Some(PlaybackEvent::Unavailable { id: Some(id), .. }) => id,
+            other => panic!("expected a failure, got {other:?}"),
+        };
+        futures::executor::block_on(async {
+            events.next().await;
+            assert_eq!(
+                failed(events.next().await),
+                TrackId::outside("youtube", "a")
+            );
+            events.next().await;
+            assert_eq!(
+                failed(events.next().await),
+                TrackId::outside("youtube", "b")
+            );
+        });
+    }
+
+    /// Hands out a fixed run of engine events, then ends.
+    struct Scripted(std::collections::VecDeque<PlaybackEvent>);
+
+    #[async_trait]
+    impl PlaybackEvents for Scripted {
+        async fn next(&mut self) -> Option<PlaybackEvent> {
+            self.0.pop_front()
+        }
     }
 
     struct Silent;
