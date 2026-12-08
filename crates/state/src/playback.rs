@@ -824,6 +824,9 @@ pub struct Playback {
     pressed: Option<Instant>,
     /// Whether the engine holds the restored track paused at `resume_at`, so play is instant.
     resume_ready: bool,
+    /// The song an engine last reported playing. Only an outside song heard this way plays on, or
+    /// stays paused, once the outside switch turns off; readiness says nothing of it.
+    heard: Option<TrackId>,
     /// Whether playback stopped on a stale session and continues once it reconnects.
     awaiting_reconnect: bool,
     /// The position last written to settings for resuming.
@@ -1018,6 +1021,7 @@ impl Playback {
             intent: Intent::Pause,
             pressed: None,
             resume_ready: false,
+            heard: None,
             awaiting_reconnect: false,
             stored: Duration::ZERO,
             vetting: None,
@@ -1372,10 +1376,10 @@ impl Playback {
     }
 
     /// Follows the setting that lets songs of outside services be asked for. Turned off, nothing
-    /// new reaches the service: an outside song still loading, or held paused for a resume not
-    /// yet asked for, is stopped and passed over, and whatever the guest engine fetched or is
-    /// fetching ahead is dropped. A song already heard plays on, or stays paused, until it ends
-    /// or the listener moves on.
+    /// new reaches the service: whatever the guest engine fetched or is fetching ahead is
+    /// dropped, and so is a fetch of the current outside song. Never heard, that song is passed
+    /// over. Heard, it stays paused where it stood. A song already heard and fetched plays on, or
+    /// stays paused, until it ends or the listener moves on.
     fn allow_outside(&mut self, allowed: bool, cx: &mut Context<Self>) {
         self.outside_allowed = allowed;
         if allowed {
@@ -1389,25 +1393,32 @@ impl Playback {
             self.preloaded = None;
         }
         let outside = self.lane() == Some(Lane::Outside);
+        let current = self.track.as_ref().and_then(|track| track.id.as_ref());
         let cut = switched_off(
             outside,
-            self.state == PlaybackState::Loading,
-            self.resume_ready,
+            self.state == PlaybackState::Loading || self.resume_ready,
+            current.is_some() && self.heard.as_ref() == current,
         );
         if let Some(engine) = self.engine_of(Lane::Outside) {
             match cut {
-                SwitchedOff::PassOver | SwitchedOff::Stop => engine.stop(),
+                SwitchedOff::PassOver | SwitchedOff::Hold | SwitchedOff::Stop => engine.stop(),
                 SwitchedOff::Unfetch => engine.unfetch(),
             }
         }
-        if cut == SwitchedOff::PassOver
-            && let Some(track) = self.track.clone()
-        {
-            self.load = None;
-            self.resume_ready = false;
-            return self.pass_over(&track, "toast-track-outside-off", Start::Pick, cx);
+        match (cut, self.track.clone()) {
+            (SwitchedOff::PassOver, Some(track)) => {
+                self.load = None;
+                self.resume_ready = false;
+                self.pass_over(&track, "toast-track-outside-off", Start::Pick, cx);
+            }
+            // play asks for it again, and the switch turns that down with a toast
+            (SwitchedOff::Hold, Some(_)) => {
+                self.load = None;
+                let at = self.live_position();
+                self.hold(at, cx);
+            }
+            _ => cx.notify(),
         }
-        cx.notify();
     }
 
     /// Whether what is loaded plays on this device alone, as a file, a station or an outside
@@ -4247,10 +4258,13 @@ impl Playback {
             PlaybackState::Failed(_) => None,
         };
         // the engine holds a paused track where it stood as it starts, as it does a restored one
+        // whatever the engine held is gone or about to be, so play goes through the gated load
+        // at `resume_at` until a new hold says otherwise
         if current.is_some() {
             self.load = None;
             self.preloaded = None;
             self.resume_at = (playing == Some(false)).then_some(at);
+            self.resume_ready = false;
         }
 
         match (rebuild, lane) {
@@ -4529,6 +4543,7 @@ impl Playback {
             BackendEvent::Playing { at, .. } => {
                 let at = self.landed(at);
                 let started = self.state != PlaybackState::Playing;
+                self.heard = self.track.as_ref().and_then(|track| track.id.clone());
                 self.intent = Intent::Play;
                 self.pressed = None;
                 self.state = PlaybackState::Playing;
@@ -5151,9 +5166,12 @@ fn reloads_after_retune(refetch: bool, outside: bool, outside_allowed: bool) -> 
 /// What turning the outside switch off does to the guest engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SwitchedOff {
-    /// The outside song still loading, or held paused for a resume not yet asked for, is
-    /// stopped before its fetch lands and is passed over.
+    /// The outside song still being fetched, never heard, is stopped before its fetch lands and
+    /// is passed over.
     PassOver,
+    /// The outside song heard but being fetched again, as after a quality change, has that fetch
+    /// stopped and stays paused where it stood.
+    Hold,
     /// The outside song heard plays on, and only what was fetched ahead behind it goes.
     Unfetch,
     /// The guest engine plays nothing heard, so all it holds goes.
@@ -5161,13 +5179,14 @@ enum SwitchedOff {
 }
 
 /// What turning the outside switch off does, given whether the current song is an outside one,
-/// whether it is still loading, and whether it is `held` paused for a resume, which the engine
-/// may still be fetching and nobody has heard since.
-fn switched_off(outside: bool, loading: bool, held: bool) -> SwitchedOff {
-    match (outside, loading || held) {
-        (true, true) => SwitchedOff::PassOver,
-        (true, false) => SwitchedOff::Unfetch,
-        (false, _) => SwitchedOff::Stop,
+/// whether the engine is `fetching` it, as it does while it loads or holds it paused for a resume,
+/// and whether the listener has `heard` it.
+fn switched_off(outside: bool, fetching: bool, heard: bool) -> SwitchedOff {
+    match (outside, fetching, heard) {
+        (false, _, _) => SwitchedOff::Stop,
+        (true, false, _) => SwitchedOff::Unfetch,
+        (true, true, false) => SwitchedOff::PassOver,
+        (true, true, true) => SwitchedOff::Hold,
     }
 }
 
@@ -5223,13 +5242,17 @@ mod tests {
     /// only its fetch-ahead dropped, and an idle guest engine lets go of everything it holds.
     #[test]
     fn the_outside_switch_stops_what_is_not_yet_heard() {
+        // a song loading or held for a resume that nobody heard is passed over
         assert_eq!(switched_off(true, true, false), SwitchedOff::PassOver);
+        // one heard and fetched again, as a paused song is after a quality change, keeps its
+        // place while that fetch stops
+        assert_eq!(switched_off(true, true, true), SwitchedOff::Hold);
+        // one heard and fetched plays on, and only what lies ahead goes
+        assert_eq!(switched_off(true, false, true), SwitchedOff::Unfetch);
         assert_eq!(switched_off(true, false, false), SwitchedOff::Unfetch);
-        assert_eq!(switched_off(false, true, false), SwitchedOff::Stop);
-        assert_eq!(switched_off(false, false, false), SwitchedOff::Stop);
-        // a paused hold reads as paused before the engine says it is loading, and is unheard
-        assert_eq!(switched_off(true, false, true), SwitchedOff::PassOver);
-        assert_eq!(switched_off(false, false, true), SwitchedOff::Stop);
+        for (fetching, heard) in [(false, false), (true, false), (false, true), (true, true)] {
+            assert_eq!(switched_off(false, fetching, heard), SwitchedOff::Stop);
+        }
     }
 
     /// A paused outside song whose engine an output rebuild retired still resumes, since its
