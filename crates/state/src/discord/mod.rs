@@ -36,8 +36,6 @@ const MUSIC: &str = "Music";
 /// tooltip.
 const SONORA_KEY: &str = "sonora";
 const SONORA: &str = "Sonora";
-/// Where the Sonora button sends a friend who presses it.
-const SONORA_URL: &str = "https://sonorahq.org";
 /// How long an uploaded cover is shown before it is uploaded again. The cover server keeps it for
 /// three hours, so a status that runs longer never points at a picture that has gone.
 const UPLOAD_FRESH: Duration = Duration::from_secs(150 * 60);
@@ -439,8 +437,10 @@ impl Discord {
         let started_at = playing.then(|| self.timing.track_started_at(track, position));
         let duration = track.duration.as_secs() as i64;
         let public_art = provider.is_some_and(|provider| provider.public_art());
-        let lookup =
-            !track.id.as_ref().is_some_and(TrackId::is_local) || settings.artwork_for_local_files();
+        // a lookup by name sends the title, artist and album to public catalogues, so music whose
+        // own art cannot be shared, a local file or a private library, is looked up only when
+        // the listener allowed it
+        let lookup = public_art || settings.artwork_for_local_files();
         let upload = !public_art && settings.discord_upload_covers();
         Shown::On(Box::new(Presence {
             listening: named,
@@ -829,16 +829,12 @@ fn buttons(
         && let Some(url) = session
             .client_of(Shelf::Streaming)
             .and_then(|client| client.share_url(MediaKind::Track, id))
+            // Discord opens only web links, and a link only this app reads means nothing there
+            .filter(|url| url.starts_with("https://"))
     {
         buttons.push(Button {
             label: format!("Listen on {}", provider.name()),
             url,
-        });
-    }
-    if settings.discord_sonora_button() {
-        buttons.push(Button {
-            label: "Get Sonora".to_string(),
-            url: SONORA_URL.to_string(),
         });
     }
     (!buttons.is_empty()).then_some(buttons)

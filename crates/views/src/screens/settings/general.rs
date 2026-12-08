@@ -27,6 +27,7 @@ impl SettingsView {
                 .rows([Slot::Tray, Slot::TrayIcon, Slot::NowPlayingOnFileOpen])
                 .rows(taskbar_slots()),
             Group::new("settings-group-context-menus").rows([Slot::AdaptiveMenu]),
+            Group::new("settings-group-search").rows([Slot::OutsideSearch]),
         ]
     }
 
@@ -197,6 +198,21 @@ impl SettingsView {
             Switch::new("adaptive-menu", on).on_click(cx.listener(move |this, _, _, cx| {
                 this.settings
                     .update(cx, |settings, cx| settings.set_adaptive_menu(!on, cx));
+            })),
+        )
+        .into_any_element()
+    }
+
+    /// Whether searches also go to the outside catalogs. The detail under it says that the query
+    /// leaves Musicat when it is on.
+    pub(super) fn outside_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).outside_search();
+
+        Row::switch(
+            t!("settings-outside-search"),
+            Switch::new("outside-search", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_outside_search(!on, cx));
             })),
         )
         .into_any_element()

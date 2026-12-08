@@ -698,8 +698,10 @@ impl Search {
     fn ask_outside(&mut self, query: &str, cx: &mut Context<Self>) {
         self.outside_tasks.clear();
         self.sections.clear();
+        // the outside catalogs receive the query, so the listener can keep search to their own
+        let allowed = Sonora::global(cx).settings.read(cx).outside_search();
         let session = self.session.read(cx);
-        if !self.asks_outside || query.is_empty() || session.local_only() {
+        if !self.asks_outside || !allowed || query.is_empty() || session.local_only() {
             return;
         }
         let active = session.provider_kind();

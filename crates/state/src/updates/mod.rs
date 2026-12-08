@@ -22,6 +22,10 @@ use staged::Staged;
 pub use staged::start_staged;
 
 const RELEASES: &str = "https://api.github.com/repos/sonorahq/sonora/releases";
+/// Whether this build looks for updates at all. The releases above are Sonora's, and Musicat has
+/// no update service of its own yet, so a Musicat build never asks GitHub, never downloads and
+/// never installs: an update from there would put Sonora in place of Musicat.
+const ENABLED: bool = false;
 const SUMS: &str = "SHA256SUMS";
 /// The tag of the one nightly prerelease. The older `nightly` release is immutable and frozen, so
 /// its tag can never be reused.
@@ -115,7 +119,13 @@ pub fn commit() -> Option<&'static str> {
 /// Whether this copy of Sonora installs its own updates, which is when a channel can be chosen.
 /// A copy a package manager installed, or a portable one, does not.
 pub fn updates_itself() -> bool {
-    Install::current().updates_itself()
+    ENABLED && Install::current().updates_itself()
+}
+
+/// Whether this build looks for updates at all, which a Musicat build does not until it has an
+/// update service of its own.
+pub fn updates_enabled() -> bool {
+    ENABLED
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -288,7 +298,7 @@ impl Updates {
     /// Whether this copy can look for updates at all. A nightly a package manager installed
     /// follows the package manager instead.
     pub fn can_check(&self) -> bool {
-        updates_itself() || Channel::running() == Channel::Stable
+        ENABLED && (updates_itself() || Channel::running() == Channel::Stable)
     }
 
     /// Looks for a newer build now because the listener asked, even with update checks turned
@@ -463,6 +473,9 @@ impl Updates {
     /// background and only shown once it is ready. A look while another runs, or while an
     /// update waits for the next start, does nothing.
     fn look(&mut self, asked: bool, cx: &mut Context<Self>) {
+        if !ENABLED {
+            return;
+        }
         let channel = match updates_itself() {
             true => self.channel,
             false if Channel::running() == Channel::Stable => Channel::Stable,

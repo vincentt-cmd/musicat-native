@@ -89,7 +89,7 @@ pub(super) fn folder() -> Option<PathBuf> {
 /// opening a window. A launch that carries files or links leaves the update for the next one,
 /// since the new version would start without them.
 pub fn start_staged(carries_items: bool) -> bool {
-    if !Install::current().updates_itself() {
+    if !super::ENABLED || !Install::current().updates_itself() {
         return false;
     }
     let Some(staged) = Staged::read() else {

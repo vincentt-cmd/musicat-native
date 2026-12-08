@@ -573,6 +573,9 @@ struct Values {
     fullscreen_lyrics_scale: f32,
     romanization_scripts: RomanizationScripts,
     adaptive_menu: bool,
+    /// Whether a search also asks the outside catalogs, such as YouTube Music, which receive
+    /// the query.
+    outside_search: bool,
     check_updates: bool,
     /// Whether a release found is downloaded in the background and installed the next time
     /// Sonora starts, rather than only offered.
@@ -892,20 +895,25 @@ impl Default for Values {
             spotify_connect_name: ConnectName::Both,
             spotify_connect_custom_name: String::new(),
             sessions_button: true,
-            sessions_official: true,
+            // a session carries what is playing, so it goes to Sonora's server only when the
+            // listener turns that on
+            sessions_official: false,
             sessions_server: String::new(),
             discord_presence: false,
-            discord_name: DiscordName::Sonora,
+            discord_name: DiscordName::Provider,
             discord_show_paused: false,
             discord_badge: DiscordBadge::Off,
             discord_without_details: false,
             discord_show_album: true,
             discord_hide_on_connect: false,
-            discord_sonora_button: true,
+            discord_sonora_button: false,
             discord_provider_button: true,
-            artwork_for_local_files: true,
-            discord_upload_covers: true,
-            discord_cover_official: true,
+            // finding a cover by name sends the track's title and artist to Deezer, iTunes and
+            // MusicBrainz, and an upload sends the cover to a server, so both wait for the
+            // listener, and the upload never defaults to Sonora's cover server
+            artwork_for_local_files: false,
+            discord_upload_covers: false,
+            discord_cover_official: false,
             discord_cover_server: String::new(),
             lyrics_for_local_files: true,
             output_device: None,
@@ -936,6 +944,7 @@ impl Default for Values {
             fullscreen_lyrics_scale: DEFAULT_LYRICS_SCALE,
             romanization_scripts: RomanizationScripts::default(),
             adaptive_menu: false,
+            outside_search: true,
             check_updates: cfg!(target_os = "windows") || updates_itself(),
             auto_update: true,
             update_channel: String::new(),
@@ -2380,6 +2389,15 @@ impl AppSettings {
 
     pub fn set_adaptive_menu(&mut self, adaptive_menu: bool, cx: &mut Context<Self>) {
         self.values.adaptive_menu = adaptive_menu;
+        self.schedule_save(cx);
+    }
+
+    pub fn outside_search(&self) -> bool {
+        self.values.outside_search
+    }
+
+    pub fn set_outside_search(&mut self, outside_search: bool, cx: &mut Context<Self>) {
+        self.values.outside_search = outside_search;
         self.schedule_save(cx);
     }
 

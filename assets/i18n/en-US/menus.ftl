@@ -119,7 +119,7 @@ playlist-create-shelf = Save to
 playlist-edit-title = Edit playlist
 playlist-cover-choose = Choose picture
 playlist-cover-remove = Remove cover
-playlist-cover-unopenable = Sonora can't open this file
+playlist-cover-unopenable = Musicat can't open this file
 playlist-cover-too-large = This picture is larger than 40 MB
 playlist-cover-not-a-picture = This file is not a JPEG, PNG or WebP picture
 
@@ -176,9 +176,9 @@ confirm-delete-track-files = { $count ->
    *[other] The { $count } files will be permanently deleted from disk. This cannot be undone.
     }
 confirm-uninstall-widevine-title = Uninstall the Widevine module?
-confirm-uninstall-widevine = Sonora deletes the copy it downloaded from Google. Apple Music tracks stop playing until it is downloaded again.
+confirm-uninstall-widevine = Musicat deletes the copy it downloaded from Google. Apple Music tracks stop playing until it is downloaded again.
 confirm-remove-soloist-title = Remove Soloist?
-confirm-remove-soloist = Sonora deletes the Soloist program, your API key and its sign-in. Spotify goes back to the built-in player.
+confirm-remove-soloist = Musicat deletes the Soloist program, your API key and its sign-in. Spotify goes back to the built-in player.
 confirm-remove-downloads-title = Remove all downloads?
 confirm-remove-downloads = Every song you downloaded is deleted from this computer, from every service. They stream again until you download them once more.
 confirm-delete-named = Delete “{ $name }”? This cannot be undone.
