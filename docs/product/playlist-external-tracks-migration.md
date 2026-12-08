@@ -1,7 +1,7 @@
 # Playlist external tracks migration: review and rollout
 
-Dated 2026-12-08, for Native #45 (YouTube Music songs in Musicat playlists). This is a recommendation
-for the owner to approve or reject. Nothing here has been applied to production.
+Dated 2026-12-08, for Native #45 (YouTube Music songs in Musicat playlists). The owner approved the
+file below, and it was applied to production on 2026-12-08: see the rollout record at the end.
 
 ## The file
 
@@ -142,3 +142,46 @@ drop function if exists public.playlist_items_lock_trigger();
 
 After a rollback, Native #45 sees the relations missing again and returns to uploads only. Desktop
 builds that write external songs would start failing, so roll those back first.
+
+## Production rollout record (2026-12-08)
+
+Approved by the owner for this file at the SHA-256 above. The approval covered the migration and a
+scoped smoke test, not merging #45 or an installer release.
+
+| Step | Result |
+|---|---|
+| Project | `wtigwkhdtrltuvcqoegw` ("Musicat") |
+| Not applied before | Absent from `supabase_migrations.schema_migrations`; no new table, function or policy in the catalog |
+| Backup | Owner backup through the deployed `backup` function, 22:39Z: `musicat-backup-2026-12-08T22-39-03-551Z.json`, 31,337,515 bytes, SHA-256 `69f43c42f7c84a346be42aa08d566fb0a07159d9a6ec23899e9680f9cc1fa141`. Its counts match the live tables (11356 tracks, 3 playlists, 3 playlist entries, 4 accounts). The project is on the free plan, so there are no platform backups. |
+| Payload check | Before applying, the server computed the SHA-256 of the exact text sent: `3f539675…c94`, 20042 bytes |
+| Applied | `apply_migration`, name `musicat_desktop_playlist_external_tracks`, version `20261208224728`. The stored statement hashes to the same `3f539675…c94`. |
+| Objects | 2 tables, 4 functions, 6 + 2 policies on the new tables, the restrictive upload policy, 2 lock triggers. Existing data counts are unchanged. |
+| Schema reload | Automatic (`pgrst_ddl_watch`). The first gateway request afterwards, the playlist listing with both counts, answered 200. No manual `notify pgrst`. |
+
+Live gateway smoke test, as the owner: Native's exact paths, queries, `Prefer` headers and bodies,
+against one temporary private playlist (owner only, neither shared nor collaborative). It used two of
+the owner's shared uploads and YouTube video `dQw4w9WgXcQ`.
+
+- Adding an upload, the video, then another upload gives `added` three times; adding the video again gives `already`.
+- Reopening shows 2 upload and 1 external entries. The embed answers `{provider: "youtube", provider_id: "dQw4w9WgXcQ"}`, the title, cover and duration are kept, and the order is upload, video, upload.
+- `reorder_playlist_items` puts the video first. A stale list is refused with `40001` (HTTP 500, read by Native from the body) and changes nothing.
+- A cover from an unknown host is refused with `23514`.
+- Removing the video through Native's `external_tracks` lookup and `DELETE … return=representation` works.
+- Undo re-adds the video and restores its place, with the saved title.
+- Removing an upload works.
+- Native's own delete removed the test playlist, and no rows remained for it in either table.
+
+After the test the database holds 3 playlists, 3 playlist entries and 11356 tracks, as before, and the
+uploads used were not modified. Existing playlists, uploads and sharing flags were not touched.
+
+Residue: one `external_tracks` identity row for `youtube:dQw4w9WgXcQ`. It holds no text and, by
+design, nobody is granted delete on it. It was left in place.
+
+Not done:
+- **#45 screenshots.** The debug build of `2faf3216` was built, but another session's debug Musicat was
+  running and relaunching, and it held the debug instance pipe `musicat-prototype-dev.sock`. Both
+  launches of the #45 build were handed to that instance and exited. The temporary capture playlist was
+  deleted, and the installed app (0.52.0) was never stopped.
+- **Collaborator and listener accounts.** These paths were tested only on the disposable databases above,
+  not live.
+- **Running Native sessions** need a restart to pick up the new objects (step 6 above).
