@@ -82,6 +82,7 @@ gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "027d9dbe0f27e
     "x11",
 ] }
 http = "1.5"
+http-body = "1"
 winresource = "0.1"
 x11rb = { version = "0.14", features = ["allow-unsafe-code"] }
 windows = { version = "0.62", features = [

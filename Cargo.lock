@@ -4577,8 +4577,10 @@ version = "0.52.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "bytes",
  "engine",
  "env_logger",
+ "http-body",
  "jiff",
  "lofty",
  "log",
