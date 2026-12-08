@@ -55,9 +55,12 @@ impl SettingsView {
             .session
             .read(cx)
             .sources()
-            // every kept account, a provider with none under its own slug, and offline
+            // every kept account, a provider with none under its own slug, and offline, of those
+            // a launch can open on: another provider's accounts stay kept but are not offered
             .filter(|source| match source {
-                Source::Account(provider) => provider.stored || !provider.spare,
+                Source::Account(provider) => {
+                    provider.admitted && (provider.stored || !provider.spare)
+                }
                 Source::Offline { .. } => true,
             })
             .fold(Vec::new(), |mut listed: Vec<Source>, source| {
@@ -92,13 +95,19 @@ impl SettingsView {
                 (slug, name)
             })
             .collect();
-        let current = match configured.as_deref() {
-            None => t!("settings-provider-last-used"),
-            Some(slug) => providers
+        // a saved choice a launch passes over, such as another provider's account, shows the
+        // account the launch falls back to; the saved choice itself is left as it is
+        let effective = configured.as_deref().map(|slug| {
+            providers
                 .iter()
                 .find(|(provider, _)| *provider == slug)
-                .map(|(_, name)| name.clone())
-                .unwrap_or_else(|| t!("common-unavailable", name = slug)),
+                .or_else(|| providers.first())
+                .map(|(provider, name)| (*provider, name.clone()))
+                .unwrap_or_else(|| ("", t!("common-unavailable", name = slug)))
+        });
+        let current = match &effective {
+            None => t!("settings-provider-last-used"),
+            Some((_, name)) => name.clone(),
         };
 
         let mut picker = Picker::new(PROVIDER, &self.popovers, current)
@@ -116,7 +125,7 @@ impl SettingsView {
             ]);
 
         for (slug, name) in providers {
-            let selected = configured.as_deref() == Some(slug);
+            let selected = effective.as_ref().is_some_and(|(shown, _)| *shown == slug);
             picker = picker.item(MenuItem::new(slug, name).selected(selected).on_click(
                 cx.listener(move |this, _, _, cx| {
                     this.settings.update(cx, |settings, cx| {

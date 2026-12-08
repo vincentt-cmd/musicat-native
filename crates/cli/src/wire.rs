@@ -370,6 +370,8 @@ pub enum Failure {
     NoAccount(String),
     /// The provider, by name, did not sign in after the switch.
     SignInFailed(String),
+    /// The provider, by name, cannot carry the app, which runs only on a Musicat account.
+    NotAdmitted(String),
     /// A conflicting operation is still in progress.
     Busy,
     /// The provider refused a favorite update.

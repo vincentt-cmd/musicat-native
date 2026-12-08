@@ -130,6 +130,9 @@ pub struct ProviderInfo {
     pub active: bool,
     pub pending: bool,
     pub error: Option<Failure>,
+    /// Whether the app may run on this account: one of the identity provider's, or any account
+    /// when no provider takes invites. Lists that switch accounts leave the rest out.
+    pub admitted: bool,
 }
 
 /// A place music can be played from: an account slot of a streaming provider, or the music
@@ -323,6 +326,10 @@ impl Session {
             password_task: None,
         };
         session.keep_spares();
+        // a launch opens only on the identity provider, whatever another provider or a
+        // local-only run left remembered; their kept sign-ins stay where they are
+        (session.active, session.local_only) =
+            launch_on(&session.kinds(), session.active, session.local_only);
         session.restore_local(cx);
         session
     }
@@ -378,6 +385,10 @@ impl Session {
 
     /// Starts a local-only run and remembers it without opening a streaming session.
     pub fn use_local(&mut self, cx: &mut Context<Self>) {
+        if self.identity().is_some() {
+            log::warn!("session: a local-only run needs no identity provider, refused");
+            return;
+        }
         self.release(cx);
         self.active = None;
         self.local_only = true;
@@ -581,12 +592,14 @@ impl Session {
                         Some((failed, failure)) if *failed == index => Some(failure.clone()),
                         _ => None,
                     },
+                    admitted: self.admits(index),
                 }
             },
         )
     }
 
-    /// Every account slot `providers` lists, then offline.
+    /// Every account slot `providers` lists, then offline unless an identity provider is
+    /// required, since a local-only run would sit outside that account.
     pub fn sources(&self) -> impl Iterator<Item = Source> + '_ {
         let offline = Source::Offline {
             slug: self.local_slug(),
@@ -594,7 +607,42 @@ impl Session {
         };
         self.providers()
             .map(Source::Account)
-            .chain(std::iter::once(offline))
+            .chain(self.identity().is_none().then_some(offline))
+    }
+
+    /// The provider every run signs in to, Musicat: the first that takes invites. The app opens
+    /// only on one of its accounts, and other services are capabilities under it.
+    fn identity(&self) -> Option<usize> {
+        identity_in(&self.kinds())
+    }
+
+    /// Whether the account at `index` may carry the app: one of the identity provider's, or any
+    /// account when there is no identity provider.
+    fn admits(&self, index: usize) -> bool {
+        admitted_in(&self.kinds(), index)
+    }
+
+    /// Whether the account slot `slug` may carry the app, so a switch to it can be refused
+    /// before anything waits on it. An unknown slug is not admitted.
+    pub fn admits_slug(&self, slug: &str) -> bool {
+        self.providers
+            .iter()
+            .position(|provider| provider.slug() == slug)
+            .is_some_and(|index| self.admits(index))
+    }
+
+    /// Whether the session is on an account the app may run on, whatever its state. A
+    /// local-only run or another provider's account is not, once an identity provider exists.
+    pub fn on_identity(&self) -> bool {
+        runs_on(&self.kinds(), self.active, self.local_only)
+    }
+
+    /// Each account slot's provider kind and whether it takes invites, for the identity rules.
+    fn kinds(&self) -> Vec<(&'static str, bool)> {
+        self.providers
+            .iter()
+            .map(|provider| (provider.kind(), provider.invites().is_some()))
+            .collect()
     }
 
     /// Adds an empty account slot to every provider that keeps several accounts and has none
@@ -689,6 +737,10 @@ impl Session {
         else {
             return;
         };
+        if !self.admits(index) {
+            log::warn!("session: {slug} cannot carry the app, switch refused");
+            return;
+        }
         if self.active == Some(index) && matches!(self.state, SessionState::SignedIn(_)) {
             return;
         }
@@ -1038,7 +1090,9 @@ impl Session {
             .providers
             .iter()
             .enumerate()
-            .find(|(index, provider)| provider.stored() && !self.passed.contains(index))
+            .find(|(index, provider)| {
+                provider.stored() && !self.passed.contains(index) && self.admits(*index)
+            })
             .map(|(index, _)| index);
         let Some(next) = next else {
             match error {
@@ -1173,6 +1227,10 @@ impl Session {
         else {
             return;
         };
+        if !self.admits(index) {
+            log::warn!("session: {slug} cannot carry the app, sign-in refused");
+            return;
+        }
         self.resume = match &self.state {
             SessionState::SignedIn(profile) => self.active.map(|active| (active, profile.clone())),
             _ => None,
@@ -1516,7 +1574,10 @@ impl Session {
         }
         self.release(cx);
         let remaining = self.providers.iter().enumerate().find(|(index, provider)| {
-            Some(*index) != target && Some(*index) != pending && provider.stored()
+            Some(*index) != target
+                && Some(*index) != pending
+                && provider.stored()
+                && self.admits(*index)
         });
         if let Some((index, _)) = remaining {
             self.active = Some(index);
@@ -2074,4 +2135,84 @@ fn overlaps(a: &Path, b: &Path) -> bool {
     let a = std::fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
     let b = std::fs::canonicalize(b).unwrap_or_else(|_| b.to_path_buf());
     a == b || a.starts_with(&b) || b.starts_with(&a)
+}
+
+/// The identity provider among account slots given as (kind, takes invites): the first that
+/// takes invites.
+fn identity_in(kinds: &[(&str, bool)]) -> Option<usize> {
+    kinds.iter().position(|(_, invites)| *invites)
+}
+
+/// Whether the slot at `index` may carry the app: of the identity provider's kind, or any slot
+/// when there is no identity provider.
+fn admitted_in(kinds: &[(&str, bool)], index: usize) -> bool {
+    match identity_in(kinds) {
+        Some(identity) => kinds[index].0 == kinds[identity].0,
+        None => true,
+    }
+}
+
+/// Whether a session on `active`, or a local-only run, is one the app may run on.
+fn runs_on(kinds: &[(&str, bool)], active: Option<usize>, local_only: bool) -> bool {
+    match identity_in(kinds) {
+        Some(_) => !local_only && active.is_some_and(|index| admitted_in(kinds, index)),
+        None => true,
+    }
+}
+
+/// The account a launch restores and whether it is local-only. With an identity provider, a
+/// remembered other provider or local-only run gives way to the identity provider; a remembered
+/// identity account, of any server, stays.
+fn launch_on(
+    kinds: &[(&str, bool)],
+    active: Option<usize>,
+    local_only: bool,
+) -> (Option<usize>, bool) {
+    match identity_in(kinds) {
+        Some(identity) if !runs_on(kinds, active, local_only) => (Some(identity), false),
+        _ => (active, local_only),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Musicat takes invites; Spotify and YouTube Music do not, and Musicat keeps a second slot.
+    const KINDS: [(&str, bool); 4] = [
+        ("youtube", false),
+        ("spotify", false),
+        ("musicat", true),
+        ("musicat", false),
+    ];
+
+    #[test]
+    fn a_launch_with_nothing_remembered_opens_on_musicat() {
+        assert_eq!(launch_on(&KINDS, None, false), (Some(2), false));
+    }
+
+    #[test]
+    fn a_remembered_musicat_account_is_restored_as_it_was() {
+        assert_eq!(launch_on(&KINDS, Some(2), false), (Some(2), false));
+        assert_eq!(launch_on(&KINDS, Some(3), false), (Some(3), false));
+        assert!(runs_on(&KINDS, Some(3), false));
+    }
+
+    #[test]
+    fn another_provider_or_local_music_never_carries_the_app() {
+        assert_eq!(launch_on(&KINDS, Some(1), false), (Some(2), false));
+        assert_eq!(launch_on(&KINDS, None, true), (Some(2), false));
+        assert!(!runs_on(&KINDS, Some(1), false));
+        assert!(!runs_on(&KINDS, Some(0), false));
+        assert!(!runs_on(&KINDS, None, true));
+        assert!(!admitted_in(&KINDS, 1));
+        assert!(admitted_in(&KINDS, 3));
+    }
+
+    #[test]
+    fn without_an_identity_provider_any_account_runs_the_app() {
+        let kinds = [("spotify", false), ("youtube", false)];
+        assert_eq!(launch_on(&kinds, Some(1), false), (Some(1), false));
+        assert!(runs_on(&kinds, None, true));
+    }
 }
