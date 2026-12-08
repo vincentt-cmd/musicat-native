@@ -59,7 +59,6 @@ nav-search = Cari
 nav-library = Koleksi Anda
 sidebar-library = Perpustakaan
 nav-settings = Pengaturan
-account-manage = Kelola akun
 account-label-numbered = { $label } ({ $number })
 nav-songs = Lagu
 nav-albums = Album

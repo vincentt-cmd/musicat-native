@@ -59,7 +59,6 @@ nav-search = Tìm kiếm
 nav-library = Thư viện
 sidebar-library = Thư viện
 nav-settings = Cài đặt
-account-manage = Quản lý tài khoản
 account-label-numbered = { $label } ({ $number })
 nav-songs = Bài hát
 nav-albums = Album

@@ -59,7 +59,6 @@ nav-search = Pesquisar
 nav-library = A sua biblioteca
 sidebar-library = Biblioteca
 nav-settings = Definições
-account-manage = Gerir contas
 account-label-numbered = { $label } ({ $number })
 nav-songs = Músicas
 nav-albums = Álbuns

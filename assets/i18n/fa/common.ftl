@@ -60,7 +60,6 @@ nav-search = جست‌وجو
 nav-library = کتابخانه شما
 sidebar-library = کتابخانه
 nav-settings = تنظیمات
-account-manage = مدیریت حساب‌ها
 account-label-numbered = { $label } ({ $number })
 nav-songs = آهنگ‌ها
 nav-albums = آلبوم‌ها

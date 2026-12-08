@@ -52,7 +52,6 @@ mod storage;
 mod studio;
 mod themes;
 
-pub(crate) use accounts::add_server;
 pub use header::SettingsHeader;
 use layout::section_title;
 pub(crate) use layout::{Layout, SettingsFrame};
@@ -399,7 +398,6 @@ impl SettingsView {
         let outputs = Sonora::global(cx).outputs.clone();
         let soloist = Sonora::global(cx).soloist.clone();
         let updates = Sonora::global(cx).updates.clone();
-        accounts::install(cx);
         cx.observe(&updates, |this, _, cx| this.remeasure(cx))
             .detach();
         let contributors = cx.new(|_| Contributors::default());

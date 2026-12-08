@@ -4,8 +4,8 @@ use std::time::Duration;
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Global, Hsla, Pixels,
-    SharedString, WeakEntity, Window, div, px, relative, svg,
+    AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Hsla, Pixels, SharedString,
+    Window, div, px, relative, svg,
 };
 use i18n::t;
 use music::{AccountChoices, ScanDepth, SignIn, SignInPrompt};
@@ -87,11 +87,6 @@ pub(super) enum Card {
         active: bool,
     },
 }
-
-/// The settings view, for the account menu to add a server through from outside the page.
-struct Installed(WeakEntity<SettingsView>);
-
-impl Global for Installed {}
 
 /// One kept account of a provider, as the card's switch menu lists it.
 pub(super) struct Kept {
@@ -1949,23 +1944,4 @@ pub(super) fn account_error(error: &Failure, cx: &App) -> impl IntoElement {
                     crate::shared::trouble::short(error),
                 )),
         )
-}
-
-/// Makes the settings view the one `add_server` reaches.
-pub(super) fn install(cx: &mut Context<SettingsView>) {
-    let view = cx.entity().downgrade();
-    cx.set_global(Installed(view));
-}
-
-/// Opens the streaming services page and starts signing another server in to the empty slot
-/// `spare`, for the account menu. Nothing happens before the settings view exists.
-pub(crate) fn add_server(spare: &'static str, cx: &mut App) {
-    let Some(view) = cx
-        .try_global::<Installed>()
-        .and_then(|view| view.0.upgrade())
-    else {
-        return;
-    };
-    navigate(Destination::Settings(SettingsPage::Accounts), cx);
-    view.update(cx, |this, cx| this.add_account(spare, cx));
 }
