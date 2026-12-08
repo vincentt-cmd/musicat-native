@@ -436,6 +436,13 @@ impl MusicProvider for YouTubeProvider {
         Some(Arc::new(YouTubeClient::new(self.guest_client())))
     }
 
+    /// The guest engine over the public catalog, the one guest mode plays through. Like
+    /// `catalog`, it stores no guest session, so the signed-in account and the stored sign-ins
+    /// stay as they are.
+    fn catalog_playback(&self) -> Option<Arc<dyn PlaybackFactory>> {
+        Some(playback::factory(self.guest_client()))
+    }
+
     fn stored(&self) -> bool {
         self.credentials.exists()
     }

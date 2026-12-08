@@ -219,10 +219,9 @@ fn metadata(track: &Track, cover: Option<&str>, cx: &App) -> Metadata {
     metadata.set_art_url(cover);
     // a station's address may carry the listener's own token, so it is never published
     if let Some(id) = track.id.as_ref().filter(|id| !id.is_station()) {
-        let url = Sonora::global(cx)
-            .session
-            .read(cx)
-            .client_of(Shelf::of_track(id))
+        let session = Sonora::global(cx).session.read(cx);
+        let url = Shelf::of_track(id)
+            .and_then(|shelf| session.client_of(shelf))
             .and_then(|client| client.share_url(MediaKind::Track, &id.to_string()));
         metadata.set_url(url);
     }

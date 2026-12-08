@@ -373,13 +373,17 @@ impl ItemMenu {
         let imported = !held.is_empty() && held.iter().all(TrackId::is_local);
         let ids: Vec<TrackId> = match imported {
             true => held,
-            false => held.into_iter().filter(|id| !id.plays_locally()).collect(),
+            // only the account's own songs can be favorited or put in its playlists
+            false => held
+                .into_iter()
+                .filter(|id| id.provider().is_some())
+                .collect(),
         };
         let shelf = match imported {
             true => Shelf::Local,
             false => Shelf::Streaming,
         };
-        let link = track.id.as_ref().map(Shelved::track);
+        let link = track.id.as_ref().and_then(Shelved::track);
         let copy = (!many).then(|| copy_link_item("copy-track-link", MediaKind::Track, link, cx));
         let queued: Vec<Track> = tracks
             .iter()
@@ -410,6 +414,17 @@ impl ItemMenu {
             QueuePlacement::Last,
             cx,
         );
+        // Songs of an outside service are none of the account's: they queue and play, and
+        // nothing else here can be asked of the account about them.
+        if tracks
+            .iter()
+            .all(|track| track.id.as_ref().is_some_and(TrackId::is_outside))
+        {
+            return sections(
+                item_shell("track-context-menu", Vec::new()),
+                vec![vec![next, queue, last], trailing.into_iter().collect()],
+            );
+        }
         // A provider that lists no station tracks gets no station item at all, rather than one
         // that plays the seed and stops. The provider asked is the one holding the track.
         let stations = Sonora::global(cx)
@@ -1738,7 +1753,7 @@ fn saved_track(id: &TrackId, cx: &App) -> Option<Track> {
     Sonora::global(cx)
         .library
         .read(cx)
-        .state(Shelf::of_track(id))
+        .state(Shelf::of_track(id)?)
         .tracks()
         .iter()
         .find(|track| track.id.as_ref() == Some(id))

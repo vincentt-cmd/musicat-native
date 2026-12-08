@@ -1,7 +1,7 @@
 use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{App, Entity, Window, div};
-use state::{ListenMode, Playback, Repeat, Sonora};
+use state::{ListenMode, Playback, Repeat, Shelf, Sonora};
 use ui::{ActiveTheme as _, Button, Side};
 
 use crate::shared::ambient;
@@ -9,7 +9,7 @@ use crate::shared::ambient;
 /// The heart that shows whether `track` is saved. A click toggles the track shown at click time.
 #[derive(IntoElement)]
 pub(crate) struct LikeButton {
-    /// Whether the track has an id the library could hold.
+    /// Whether the track has an id the library could hold, which an outside song has not.
     known: bool,
     saved: bool,
     /// Whether the track is a radio station, which is kept on the Radio page and never in a
@@ -33,7 +33,7 @@ impl LikeButton {
         let id = track.and_then(|track| track.id.as_ref());
         let library = Sonora::global(cx).library.read(cx);
         Self {
-            known: id.is_some(),
+            known: id.is_some_and(|id| Shelf::of_track(id).is_some()),
             saved: id.is_some_and(|id| library.saved(id)),
             station: ListenMode::of(track).live(),
             playback: playback.clone(),

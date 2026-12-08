@@ -89,6 +89,7 @@ toast-restore-failed = { $name } could not sign back in, so Musicat carried on w
 toast-session-invalidated = Your { $name } session was invalidated
 toast-sign-in = Sign in
 toast-track-unplayable = { $name } could not be played
+toast-track-outside-off = { $name } was skipped because YouTube Music is turned off in Settings
 toast-find-version = Find another version
 toast-playback-stopped = Playback stopped after several tracks in a row could not be played
 toast-track-timed-out = { $name } timed out. Check your connection

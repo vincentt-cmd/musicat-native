@@ -27,6 +27,8 @@ Nuclear has a well-defined provider interface and active source selection per ca
 
 Keep existing upload IDs stable. Introduce verified cross-provider recording links when a concrete feature such as shared playback needs them. Treat live, remastered, clean, edited, and studio recordings as distinct unless the evidence supports the link.
 
+2026-12-07, Musicat Native unified playback, first slice (branch `feat/unified-playback-youtube`): a YouTube Music search result is a `TrackId::Outside` holding the service kind and the video ID, apart from the account's `TrackId::Provider` upload IDs. `state::Playback` routes by that type to one of three engines: the account's (uploads by UUID), the local one (files, stations) and a lazily built YouTube guest engine wrapped by `music::outside::route`, which hands the engine the exact video ID and turns its sign-in, plan and network refusals into a failure of that one song. A failed song is skipped with a toast naming it, and Find another version stays a search the listener picks from. `Shelf::of_track` answers `None` for an outside song, so favorites, playlists, radio seeds, play reports and song pages never send its ID to Musicat. The Also search YouTube Music setting (renamed Search and play from YouTube Music on 2026-12-08) also gates new loads, preloads and paused holds; 2026-12-08 added a recheck when a debounced load is dispatched and lets go of whatever the guest engine lined up when the switch turns off. Not yet: saved mixed-source playlists and account-picker changes.
+
 ## Release notes to carry forward
 
 - Stage 6 maintenance has automated checks and a read-only smoke test. Live backfills, delete and duplicate merging on disposable tracks were still follow-ups.

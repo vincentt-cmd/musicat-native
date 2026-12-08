@@ -220,11 +220,12 @@ impl Control {
             reply.send(Reply::Failed(Failure::MissingTrackId)).ok();
             return;
         };
-        let shelf = Shelf::of_track(id);
-        if self.session.read(cx).client_of(shelf).is_none() {
+        let Some(shelf) =
+            Shelf::of_track(id).filter(|shelf| self.session.read(cx).client_of(*shelf).is_some())
+        else {
             reply.send(Reply::Failed(Failure::Unsupported)).ok();
             return;
-        }
+        };
         let saved = {
             let library = self.library.read(cx);
             if library.loading(shelf, LibraryPart::Tracks) || library.pending(id) {

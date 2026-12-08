@@ -262,6 +262,9 @@ enum Command {
     /// Take back the gapless join lined up behind the current track. A join the decoder has
     /// already crossed stays, and the load that follows replaces it.
     Unline,
+    /// Drop what was fetched or is fetching ahead and the join lined up behind the current
+    /// track, so nothing more of it downloads. The current track plays on.
+    Unfetch,
     Play,
     Pause,
     /// Drop the track and its fetch, so nothing more of it downloads.
@@ -357,6 +360,10 @@ impl Player for Handle {
 
     fn unline(&self) {
         self.commands.send(Command::Unline).ok();
+    }
+
+    fn unfetch(&self) {
+        self.commands.send(Command::Unfetch).ok();
     }
 
     fn play(&self) {
@@ -767,6 +774,17 @@ async fn engine_loop<F: Fetch>(
                         if let Some(pending) = preloading.as_mut() {
                             pending.segue = false;
                         }
+                        jobs.send(Job::Unqueue).ok();
+                    }
+                    Command::Unfetch => {
+                        segued = None;
+                        waiting = None;
+                        preloading = None;
+                        // A join already crossed leaves the current track there until its watch
+                        // takes it, and that one plays on. Its first samples are already queued
+                        // behind the end of the one heard, so no unfetch can take it back: an
+                        // engine that must keep a next song from starting never lines one up.
+                        ahead.take_if(|(id, _)| Some(&*id) != current.as_ref());
                         jobs.send(Job::Unqueue).ok();
                     }
                     Command::Play => {
@@ -1938,6 +1956,26 @@ mod tests {
             fetch.loads_of(&two) == 2
         })
         .await;
+    }
+
+    /// What was fetched ahead is dropped by an unfetch, so asking for it again fetches it anew,
+    /// while the current track stays loaded.
+    #[tokio::test]
+    async fn an_unfetch_drops_what_was_fetched_ahead() {
+        let fetch = Clips::default();
+        let (player, _events) = start(fetch.clone(), config());
+        let (one, two) = (TrackId::from("one"), TrackId::from("two"));
+        player.load_paused_at(&one, Duration::ZERO).unwrap();
+        player.preload(&two, false).unwrap();
+        fetch.fetched(&two, 1).await;
+        player.unfetch();
+        player.preload(&two, false).unwrap();
+        fetch.fetched(&two, 2).await;
+        assert_eq!(
+            fetch.loads_of(&one),
+            1,
+            "the current track was fetched again"
+        );
     }
 
     /// A track lined up for a gapless join that broke before the join is not joined. The track

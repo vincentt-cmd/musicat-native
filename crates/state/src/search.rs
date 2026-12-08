@@ -8,8 +8,8 @@ use anyhow::{Context as _, Result};
 use gpui::{App, Context, Entity, Task};
 use music::link::{self, Linked};
 use music::{
-    Album, ArtistRef, Found, ItemId, MediaKind, MusicApi, Playlist, RadioStation, SavedArtist,
-    SearchPart, Track, TrackId,
+    Album, ArtistRef, Found, ItemId, MusicApi, Playlist, RadioStation, SavedArtist, SearchPart,
+    Track, TrackId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
@@ -321,8 +321,9 @@ pub enum Answer {
 }
 
 /// The results of one service outside the signed-in account, as a section of their own under
-/// the account's. Each track keeps the service's own id, which only `outside` makes sense of:
-/// none of them is the account's, so none is played or saved through it.
+/// the account's. Each track is an outside song, its id the service's own under the service's
+/// kind: none of them is the account's, so each plays through the service's guest engine and
+/// none is saved through the account.
 #[derive(Clone, Debug)]
 pub struct Section {
     pub outside: Outside,
@@ -359,6 +360,8 @@ pub struct Search {
     sections: Vec<Section>,
     /// One request per outside service, each answering on its own.
     outside_tasks: Vec<Task<()>>,
+    /// Whether the setting let the outside catalogs be asked when it was last read.
+    outside_allowed: bool,
 }
 
 impl Search {
@@ -389,6 +392,20 @@ impl Search {
         .detach();
 
         cx.observe(&library, |this, _, cx| this.rank(cx)).detach();
+        // turning the outside catalogs off takes their sections down at once, and turning them
+        // back on asks them for what is typed
+        let settings = Sonora::global(cx).settings.clone();
+        let outside_allowed = settings.read(cx).outside_search();
+        cx.observe(&settings, |this, settings, cx| {
+            let allowed = settings.read(cx).outside_search();
+            if allowed == this.outside_allowed {
+                return;
+            }
+            this.outside_allowed = allowed;
+            let query = this.query.clone();
+            this.ask_outside(&query, cx);
+        })
+        .detach();
         cx.observe(&stations, |this, _, cx| this.rank(cx)).detach();
 
         Self {
@@ -413,6 +430,7 @@ impl Search {
             catalogs: None,
             sections: Vec::new(),
             outside_tasks: Vec::new(),
+            outside_allowed,
         }
     }
 
@@ -425,16 +443,6 @@ impl Search {
     /// The outside services' sections, in the order the providers are listed.
     pub fn sections(&self) -> &[Section] {
         &self.sections
-    }
-
-    /// The service's own page for a track of an outside section, where it plays.
-    pub fn outside_link(&self, outside: Outside, track: &Track) -> Option<String> {
-        let (_, api) = self
-            .catalogs
-            .as_ref()?
-            .iter()
-            .find(|(asked, _)| *asked == outside)?;
-        api.share_url(MediaKind::Track, track.provider_id()?)
     }
 
     /// Delivers early provider results to the full search page's columns.
@@ -744,10 +752,13 @@ impl Search {
                         return;
                     };
                     section.answer = match found {
-                        Ok(mut tracks) => {
-                            tracks.truncate(LIMIT);
-                            Answer::Found(tracks)
-                        }
+                        Ok(tracks) => Answer::Found(
+                            tracks
+                                .into_iter()
+                                .filter_map(|track| outside_song(outside.kind, track))
+                                .take(LIMIT)
+                                .collect(),
+                        ),
                         Err(error) => {
                             log::warn!("search: {} found nothing: {error:#}", outside.name);
                             Answer::Failed
@@ -856,7 +867,7 @@ impl Search {
         let stations = self.stations.read(cx).stations();
         let stations: Vec<&RadioStation> = stations.iter().map(|listed| &listed.station).collect();
         let kept = |id: &TrackId| {
-            (!local_only || Shelf::of_track(id) == Shelf::Local) && held.track_in_library(id)
+            (!local_only || Shelf::of_track(id) == Some(Shelf::Local)) && held.track_in_library(id)
         };
         rank_kept(
             SearchRows {
@@ -908,6 +919,24 @@ async fn linked_hit(client: &dyn MusicApi, linked: Linked) -> Result<Hit> {
         }
         _ => anyhow::bail!("link has no searchable metadata"),
     }
+}
+
+/// A result of the outside service `service` as an outside song: its id the service's own under
+/// the service's kind, and its album and artists without their ids, which name the service's
+/// pages and would be read as the account's. `None` for a result with no song id.
+fn outside_song(service: &str, mut track: Track) -> Option<Track> {
+    let id = track.id.take()?.into_provider()?;
+    track.id = Some(TrackId::outside(service, id));
+    track.album_id = None;
+    track.artist_refs = track
+        .artist_refs
+        .iter()
+        .map(|artist| ArtistRef {
+            id: None,
+            ..artist.clone()
+        })
+        .collect();
+    Some(track)
 }
 
 fn hit_name(hit: &Hit) -> &str {

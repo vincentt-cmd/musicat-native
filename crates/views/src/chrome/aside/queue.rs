@@ -269,7 +269,8 @@ impl QueuePanel {
             .read(cx)
             .lined_up()
             .filter_map(|track| track.id.clone())
-            .filter(|id| !id.plays_locally())
+            // a playlist of the account holds only its songs, never a file or an outside song
+            .filter(|id| id.provider().is_some())
             .collect();
         Some(songs)
     }

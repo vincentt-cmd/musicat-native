@@ -56,12 +56,12 @@ impl ItemId {
     }
 
     /// A track's id where a collection's is expected, as for the seed of a track's radio. A
-    /// station has none.
+    /// station and an outside song, which no shelf keeps, have none.
     pub fn of_track(id: &TrackId) -> Option<Self> {
         match id {
             TrackId::Provider(id) => Some(Self::provider(id)),
             TrackId::Local(_) => Some(Self::local(id.to_string())),
-            TrackId::Station(_) => None,
+            TrackId::Station(_) | TrackId::Outside(_) => None,
         }
     }
 

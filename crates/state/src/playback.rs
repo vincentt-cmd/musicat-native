@@ -31,6 +31,34 @@ enum Refusal {
     Plan(&'static str),
 }
 
+/// Which engine a track plays through, read from what its id names: the signed-in account's
+/// songs through the account's engine, files and stations through the local one, and songs of an
+/// outside service's catalog through that service's guest engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lane {
+    Account,
+    Local,
+    Outside,
+}
+
+impl Lane {
+    fn of(id: &TrackId) -> Self {
+        match id {
+            TrackId::Provider(_) => Self::Account,
+            TrackId::Local(_) | TrackId::Station(_) => Self::Local,
+            TrackId::Outside(_) => Self::Outside,
+        }
+    }
+}
+
+/// The guest engine of the outside service whose songs are playing or about to, built the first
+/// time one of them loads.
+struct OutsideEngine {
+    /// The kind of the service it plays, the only songs it takes.
+    service: String,
+    player: Box<dyn Player>,
+}
+
 /// How a load came about, which decides its debounce and whether the engine may keep its queue.
 #[derive(Clone, Copy, PartialEq)]
 enum Start {
@@ -693,6 +721,10 @@ pub struct Playback {
     on_air: OnAir,
     engine: Option<Box<dyn Player>>,
     local_engine: Option<Box<dyn Player>>,
+    outside_engine: Option<OutsideEngine>,
+    /// Whether songs of outside services may be asked for, as the setting that also lets search
+    /// ask their catalogs says. Off, no new load or preload of one reaches its service.
+    outside_allowed: bool,
     session: Entity<Session>,
     queue: Entity<Queue>,
     settings: Entity<AppSettings>,
@@ -742,6 +774,7 @@ pub struct Playback {
     /// The streaming engine's event pump; dropping it stops listening.
     task: Option<Task<()>>,
     local_task: Option<Task<()>>,
+    outside_task: Option<Task<()>>,
     /// The pending load, held through its debounce; a newer load cancels it.
     load: Option<Task<()>>,
     /// The collection being fetched to start or extend the queue.
@@ -791,6 +824,9 @@ pub struct Playback {
     pressed: Option<Instant>,
     /// Whether the engine holds the restored track paused at `resume_at`, so play is instant.
     resume_ready: bool,
+    /// The song an engine last reported playing. Only an outside song heard this way plays on, or
+    /// stays paused, once the outside switch turns off; readiness says nothing of it.
+    heard: Option<TrackId>,
     /// Whether playback stopped on a stale session and continues once it reconnects.
     awaiting_reconnect: bool,
     /// The position last written to settings for resuming.
@@ -849,7 +885,7 @@ impl Playback {
                     return;
                 };
                 // an engine left from playing offline hands its track over where it stands
-                match this.engine.is_some() && !this.local_active() {
+                match this.engine.is_some() && this.on_account() {
                     true => this.rebind(playback, cx),
                     false => this.start_engine(playback, cx),
                 }
@@ -865,7 +901,7 @@ impl Playback {
             // The online engine gives way to the one that plays downloads, picking the current
             // track up where it was. A provider with none stops streaming altogether.
             SessionEvent::WentOffline => match session.read(cx).playback() {
-                Some(playback) if this.local_active() => this.start_engine(playback, cx),
+                Some(playback) if !this.on_account() => this.start_engine(playback, cx),
                 Some(playback) => this.rebind(playback, cx),
                 None => this.teardown(cx),
             },
@@ -913,6 +949,14 @@ impl Playback {
         let (equalizer, meter) = (equalizer.read(cx).reader(), equalizer.read(cx).meter());
         let repeat = settings.read(cx).repeat();
         let radio = settings.read(cx).radio();
+        let outside_allowed = settings.read(cx).outside_search();
+        cx.observe(&settings, |this, settings, cx| {
+            let allowed = settings.read(cx).outside_search();
+            if allowed != this.outside_allowed {
+                this.allow_outside(allowed, cx);
+            }
+        })
+        .detach();
 
         let mut playback = Self {
             state: PlaybackState::Idle,
@@ -922,6 +966,8 @@ impl Playback {
             track: None,
             engine: None,
             local_engine: None,
+            outside_engine: None,
+            outside_allowed,
             session,
             queue,
             settings,
@@ -951,6 +997,7 @@ impl Playback {
             dry: 0,
             task: None,
             local_task: None,
+            outside_task: None,
             load: None,
             fetch: None,
             sought: None,
@@ -974,6 +1021,7 @@ impl Playback {
             intent: Intent::Pause,
             pressed: None,
             resume_ready: false,
+            heard: None,
             awaiting_reconnect: false,
             stored: Duration::ZERO,
             vetting: None,
@@ -1266,12 +1314,121 @@ impl Playback {
         self.load_after(track, Start::Pick, cx);
     }
 
-    /// The engine a track id belongs to: local files have their own.
+    /// The engine a track id belongs to: local files have their own, and so do the songs of an
+    /// outside service, whose engine takes only that service's songs.
     fn engine_for(&self, id: &TrackId) -> Option<&dyn Player> {
-        match id.plays_locally() {
-            true => self.local_engine.as_deref(),
-            false => self.engine.as_deref(),
+        match Lane::of(id) {
+            Lane::Account => self.engine.as_deref(),
+            Lane::Local => self.local_engine.as_deref(),
+            Lane::Outside => self
+                .outside_engine
+                .as_ref()
+                .filter(|engine| id.service() == Some(engine.service.as_str()))
+                .map(|engine| &*engine.player),
         }
+    }
+
+    /// The engine of `lane`, whichever songs it plays.
+    fn engine_of(&self, lane: Lane) -> Option<&dyn Player> {
+        match lane {
+            Lane::Account => self.engine.as_deref(),
+            Lane::Local => self.local_engine.as_deref(),
+            Lane::Outside => self.outside_engine.as_ref().map(|engine| &*engine.player),
+        }
+    }
+
+    /// The lane of the track loaded now, `None` with nothing loaded.
+    fn lane(&self) -> Option<Lane> {
+        Some(Lane::of(self.track.as_ref()?.id.as_ref()?))
+    }
+
+    /// Whether what is loaded, if anything, is the signed-in account's to play.
+    fn on_account(&self) -> bool {
+        self.lane().is_none_or(|lane| lane == Lane::Account)
+    }
+
+    /// Builds the guest engine of the service of the outside song `id`, unless one for that
+    /// service is running, and says whether one is. An engine of another service gives way.
+    fn ensure_outside(&mut self, id: &TrackId, cx: &mut Context<Self>) -> bool {
+        let Some(service) = id.service() else {
+            return false;
+        };
+        if self
+            .outside_engine
+            .as_ref()
+            .is_some_and(|engine| engine.service == service)
+        {
+            return true;
+        }
+        let Some(playback) = self.session.read(cx).outside_playback(service) else {
+            return false;
+        };
+        self.outside_task = None;
+        retire(self.outside_engine.take().map(|engine| engine.player));
+        let (player, events) = playback.start(self.config());
+        log::info!("playback: starting the {service} guest engine");
+        self.listen(events, Lane::Outside, cx);
+        self.outside_engine = Some(OutsideEngine {
+            service: service.to_owned(),
+            player,
+        });
+        true
+    }
+
+    /// Follows the setting that lets songs of outside services be asked for. Turned off, nothing
+    /// new reaches the service: whatever the guest engine fetched or is fetching ahead is
+    /// dropped, and so is a fetch of the current outside song. Never heard, that song is passed
+    /// over. Heard, it stays paused where it stood. A song already heard and fetched plays on, or
+    /// stays paused, until it ends or the listener moves on.
+    fn allow_outside(&mut self, allowed: bool, cx: &mut Context<Self>) {
+        self.outside_allowed = allowed;
+        if allowed {
+            return cx.notify();
+        }
+        if self
+            .preloaded
+            .as_ref()
+            .is_some_and(|held| held.id.is_outside())
+        {
+            self.preloaded = None;
+        }
+        let outside = self.lane() == Some(Lane::Outside);
+        let current = self.track.as_ref().and_then(|track| track.id.as_ref());
+        let cut = switched_off(
+            outside,
+            self.state == PlaybackState::Loading || self.resume_ready,
+            current.is_some() && self.heard.as_ref() == current,
+        );
+        if let Some(engine) = self.engine_of(Lane::Outside) {
+            match cut {
+                SwitchedOff::PassOver | SwitchedOff::Hold | SwitchedOff::Stop => engine.stop(),
+                SwitchedOff::Unfetch => engine.unfetch(),
+            }
+        }
+        match (cut, self.track.clone()) {
+            (SwitchedOff::PassOver, Some(track)) => {
+                self.load = None;
+                self.resume_ready = false;
+                self.pass_over(&track, "toast-track-outside-off", Start::Pick, cx);
+            }
+            // The engine goes with its listener, as on an output rebuild, so an event it queued
+            // for the fetch just stopped, such as a `Loading`, never lands on the held song.
+            // Play loads it afresh through the switch, which turns that down with a toast.
+            (SwitchedOff::Hold, Some(_)) => {
+                self.load = None;
+                self.outside_task = None;
+                retire(self.outside_engine.take().map(|engine| engine.player));
+                let at = self.live_position();
+                self.hold(at, cx);
+            }
+            _ => cx.notify(),
+        }
+    }
+
+    /// Whether what is loaded plays on this device alone, as a file, a station or an outside
+    /// song does, none of which the account's other apps know of.
+    pub(crate) fn plays_here_only(&self) -> bool {
+        self.lane().is_some_and(|lane| lane != Lane::Account)
     }
 
     fn active_engine(&self) -> Option<&dyn Player> {
@@ -1319,19 +1476,31 @@ impl Playback {
         cx.notify();
     }
 
-    /// Pauses the engine the new track does not belong to, so the two never sound at once. A
-    /// station that played there is stopped, or its broadcast would keep downloading.
+    /// Cancels a load still waiting and stops the engine of the current track, for a track that
+    /// is let go without another taking its place.
+    fn halt(&mut self) {
+        self.load = None;
+        if let Some(engine) = self.active_engine() {
+            engine.stop();
+        }
+    }
+
+    /// Pauses the engines the new track does not belong to, so no two ever sound at once. A
+    /// station that played there is stopped, or its broadcast would keep downloading, and so is
+    /// an outside song, so its service is asked for nothing more while it is not heard.
     fn silence_other(&self, id: &TrackId) {
-        let other = match id.plays_locally() {
-            true => self.engine.as_deref(),
-            false => self.local_engine.as_deref(),
-        };
-        let Some(engine) = other else {
-            return;
-        };
-        match self.listen_mode().holds_place() {
-            true => engine.pause(),
-            false => engine.stop(),
+        let lane = Lane::of(id);
+        for other in [Lane::Account, Lane::Local, Lane::Outside] {
+            if other == lane {
+                continue;
+            }
+            let Some(engine) = self.engine_of(other) else {
+                continue;
+            };
+            match other != Lane::Outside && self.listen_mode().holds_place() {
+                true => engine.pause(),
+                false => engine.stop(),
+            }
         }
     }
 
@@ -1348,6 +1517,10 @@ impl Playback {
         let Some(id) = track.id.as_ref() else {
             return;
         };
+        // a preload asks the service for the song, which the listener may have turned off
+        if !may_request(id, self.outside_allowed) {
+            return;
+        }
         if self.engine_for(id).is_none() {
             return;
         }
@@ -1357,7 +1530,7 @@ impl Playback {
         // A gapless join only ever happens inside one engine. Lining a track up in the engine
         // the current track does not play through would join it to whatever that engine last
         // held, and the load that follows would resume that track instead of this one.
-        let segue = segue && id.plays_locally() == self.local_active();
+        let segue = segue && Some(Lane::of(id)) == self.lane();
         if self
             .preloaded
             .as_ref()
@@ -1394,8 +1567,9 @@ impl Playback {
             true => at,
             false => Duration::ZERO,
         };
-        let is_local = id.plays_locally();
-        if !is_local {
+        let lane = Lane::of(&id);
+        // a refusal is the account's, and stops only the account's songs
+        if lane == Lane::Account {
             match self.refused {
                 Some(Refusal::Keys) => return self.refuse(cx),
                 Some(Refusal::SignIn) => return self.gate(cx),
@@ -1408,6 +1582,18 @@ impl Playback {
         }
         if let Some(reason) = self.reason(&id, cx) {
             return Self::unreachable(reason, start, cx);
+        }
+        if lane == Lane::Outside {
+            // the song is skipped as it is, never swapped for another recording, and what it
+            // was meant to replace stops with it rather than sounding on under no name
+            if !may_request(&id, self.outside_allowed) {
+                self.halt();
+                return self.pass_over(track, "toast-track-outside-off", start, cx);
+            }
+            if !self.ensure_outside(&id, cx) {
+                self.halt();
+                return self.pass_over(track, "toast-track-unplayable", start, cx);
+            }
         }
         if self.engine_for(&id).is_none() {
             return;
@@ -1440,9 +1626,14 @@ impl Playback {
             .unwrap_or_default()
             .max(start.debounce());
 
+        let track = track.clone();
         self.load = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             this.update(cx, |this, cx| {
+                // the switch may have turned off while the load waited, so it is asked again here
+                if !may_request(&id, this.outside_allowed) {
+                    return this.pass_over(&track, "toast-track-outside-off", start, cx);
+                }
                 if this.intent == Intent::Pause {
                     return this.hold(at, cx);
                 }
@@ -1547,11 +1738,16 @@ impl Playback {
             return self.start(vec![seed.clone()], 0, None, cx);
         }
 
+        // an outside song has no radio here, since none of the account's songs are like it to
+        // the account, so it plays on its own like a station
+        let Some(shelf) = Shelf::of_track(&id) else {
+            return self.start(vec![seed.clone()], 0, None, cx);
+        };
         let origin = Origin::radio(&id).named(seed.name.clone());
-        if self.client_for(Shelf::of_track(&id), cx).is_none() {
+        if self.client_for(shelf, cx).is_none() {
             return;
         }
-        let radio = self.features(Shelf::of_track(&id), cx).get::<dyn Radio>();
+        let radio = self.features(shelf, cx).get::<dyn Radio>();
 
         self.fetch = None;
         if !self.begin(vec![seed.clone()], 0, Some(origin.clone()), cx) {
@@ -1762,7 +1958,7 @@ impl Playback {
                         added_by: None,
                     },
                 ),
-                Some(TrackId::Local(_) | TrackId::Station(_)) => kept = true,
+                Some(TrackId::Local(_) | TrackId::Station(_) | TrackId::Outside(_)) => kept = true,
                 None => {}
             }
         }
@@ -1934,7 +2130,7 @@ impl Playback {
     /// keep a queue going, so the radio paths leave it alone rather than asking and getting
     /// nothing back.
     fn stations(&self, id: &TrackId, cx: &Context<Self>) -> bool {
-        self.features(Shelf::of_track(id), cx).has::<dyn Radio>()
+        Shelf::of_track(id).is_some_and(|shelf| self.features(shelf, cx).has::<dyn Radio>())
     }
 
     /// What the provider of `shelf` can do.
@@ -1951,8 +2147,11 @@ impl Playback {
             return;
         }
         let shelf = match &wanted {
-            Wanted::Collection(origin) => origin.shelf(),
+            Wanted::Collection(origin) => Some(origin.shelf()),
             Wanted::Song(id) => Shelf::of_track(id),
+        };
+        let Some(shelf) = shelf else {
+            return;
         };
         let Some(client) = self.client_for(shelf, cx) else {
             return;
@@ -2564,12 +2763,16 @@ impl Playback {
         if self.seeded.as_ref() == Some(&id) {
             return;
         }
-        let Some(radio) = self.features(Shelf::of_track(&id), cx).get::<dyn Radio>() else {
+        // `stations` answered no for an outside song, which no shelf keeps
+        let Some(shelf) = Shelf::of_track(&id) else {
+            return self.forget_similar(cx);
+        };
+        let Some(radio) = self.features(shelf, cx).get::<dyn Radio>() else {
             return self.forget_similar(cx);
         };
 
         let queued = self.queue.read(cx).ids();
-        let marks = self.ai_marks(Shelf::of_track(&id), cx);
+        let marks = self.ai_marks(shelf, cx);
         self.seeded = Some(id.clone());
         let title = seed.name.clone();
         let origin = Origin::radio(&id).named(seed.name);
@@ -2752,13 +2955,16 @@ impl Playback {
         let Some(id) = seed.id.clone() else {
             return self.next(cx);
         };
-        let Some(radio) = self.features(Shelf::of_track(&id), cx).get::<dyn Radio>() else {
+        let Some(shelf) = Shelf::of_track(&id) else {
+            return self.next(cx);
+        };
+        let Some(radio) = self.features(shelf, cx).get::<dyn Radio>() else {
             return self.next(cx);
         };
 
         let origin = Origin::radio(&id).named(seed.name.clone());
         let heard = self.queue.read(cx).ids();
-        let marks = self.ai_marks(Shelf::of_track(&id), cx);
+        let marks = self.ai_marks(shelf, cx);
         self.sought = None;
         self.fetch = Some(Io::global(cx).load(
             async move {
@@ -3041,11 +3247,13 @@ impl Playback {
         }
     }
 
+    /// Loads the current track again at `at`. An outside song's engine may have been retired
+    /// while it was paused, as an output rebuild does, and its load builds it again.
     fn reload_and_seek(&mut self, at: Duration, cx: &mut Context<Self>) {
         let Some(track) = self.track.clone() else {
             return;
         };
-        if self.active_engine().is_none() {
+        if !reloads_without(self.lane(), self.active_engine().is_some()) {
             return;
         }
         self.load_from(&track, at, Start::Pick, cx);
@@ -3069,6 +3277,10 @@ impl Playback {
         else {
             return;
         };
+        // holding it paused asks its service for it, which the listener may have turned off
+        if !may_request(id, self.outside_allowed) {
+            return;
+        }
         let Some(engine) = self.engine_for(id) else {
             return;
         };
@@ -3107,10 +3319,11 @@ impl Playback {
         }) else {
             return;
         };
+        // only the account's own songs are its to answer for; an outside song never reaches it
         let asked: Vec<String> = resume
             .ids()
-            .filter(|id| !id.plays_locally())
-            .map(TrackId::to_string)
+            .filter_map(TrackId::provider)
+            .map(str::to_owned)
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect();
@@ -3131,7 +3344,7 @@ impl Playback {
                 match read {
                     Ok(read) if !read.is_empty() => {
                         let mut resume = resume;
-                        resume.keep(|id| id.plays_locally() || read.contains_key(&id.to_string()));
+                        resume.keep(|id| id.provider().is_none_or(|song| read.contains_key(song)));
                         this.take_up(resume, read, cx);
                     }
                     // unchecked, the queue is kept for a run that can ask, but not shown
@@ -3687,6 +3900,9 @@ impl Playback {
         if let Some(engine) = self.local_engine.as_ref() {
             engine.set_gain(level);
         }
+        if let Some(engine) = self.outside_engine.as_ref() {
+            engine.player.set_gain(level);
+        }
     }
 
     pub fn normalisation(&self) -> bool {
@@ -3884,14 +4100,6 @@ impl Playback {
         self.retune(false, cx);
     }
 
-    /// Whether the current track plays through the local engine.
-    pub(crate) fn local_active(&self) -> bool {
-        self.track
-            .as_ref()
-            .and_then(|track| track.id.as_ref())
-            .is_some_and(TrackId::plays_locally)
-    }
-
     /// Hands the changed settings to the running engines. One that cannot take them is rebuilt.
     /// With `refetch` the streaming engine reloads the current track at the new ask where it
     /// stands, since what it fetched is at the old one.
@@ -3901,16 +4109,36 @@ impl Playback {
         if refetch {
             self.preloaded = None;
         }
+        // the song playing is reloaded by its own engine alone
+        let reload = reloads_after_retune(
+            refetch,
+            self.lane() == Some(Lane::Outside),
+            self.outside_allowed,
+        );
         if self
             .local_engine
             .as_ref()
             .is_some_and(|engine| !engine.retune(tuning))
         {
-            self.restart_output(true, None, cx);
+            self.restart_output(Lane::Local, None, cx);
+        }
+        match self
+            .outside_engine
+            .as_ref()
+            .map(|engine| engine.player.retune(tuning))
+        {
+            Some(false) => self.restart_output(Lane::Outside, None, cx),
+            // the new ask dropped its fetch, so a song still loading would never arrive
+            Some(true) if reload == Some(Lane::Outside) => {
+                self.reopen(Lane::Outside, None, false, cx)
+            }
+            _ => {}
         }
         match self.engine.as_ref().map(|engine| engine.retune(tuning)) {
-            Some(false) => self.restart_output(false, None, cx),
-            Some(true) if refetch => self.reopen(false, None, false, cx),
+            Some(false) => self.restart_output(Lane::Account, None, cx),
+            Some(true) if reload == Some(Lane::Account) => {
+                self.reopen(Lane::Account, None, false, cx)
+            }
             _ => {}
         }
         cx.notify();
@@ -3930,7 +4158,7 @@ impl Playback {
 
     /// Rebuilds the streaming engine, resuming where it was unless a local track is playing.
     fn restart_engine(&mut self, cx: &mut Context<Self>) {
-        self.restart_output(false, None, cx);
+        self.restart_output(Lane::Account, None, cx);
         cx.notify();
     }
 
@@ -3945,8 +4173,9 @@ impl Playback {
     /// Rebuilds every running engine on the audio device it should play on now, as when the
     /// device is chosen in settings.
     pub(crate) fn restart_outputs(&mut self, cx: &mut Context<Self>) {
-        self.restart_output(false, None, cx);
-        self.restart_output(true, None, cx);
+        self.restart_output(Lane::Account, None, cx);
+        self.restart_output(Lane::Local, None, cx);
+        self.restart_output(Lane::Outside, None, cx);
     }
 
     /// Rebuilds the streaming engine when it plays through a program that stays on the device it
@@ -3960,7 +4189,7 @@ impl Playback {
             return;
         }
         log::info!("playback: the system default output moved, restarting the streaming engine");
-        self.restart_output(false, None, cx);
+        self.restart_output(Lane::Account, None, cx);
     }
 
     /// Rebuilds the streaming engine when it plays through a program that takes the chosen
@@ -3974,42 +4203,42 @@ impl Playback {
             return;
         }
         log::info!("playback: the chosen output came or went, restarting the streaming engine");
-        self.restart_output(false, None, cx);
+        self.restart_output(Lane::Account, None, cx);
     }
 
-    /// Rebuilds the local or the streaming engine, if it is running, on the audio device it
+    /// Rebuilds the engine of `lane`, if it is running, on the audio device it
     /// should play on now. The engine of the current track reloads it where the clock stood,
     /// playing if it was and held paused there if it was not; the other one, or one with nothing
     /// loaded, comes back empty, so its stream still reopens at the device's new rate. A failed
     /// track is left as it is.
     fn restart_output(
         &mut self,
-        local: bool,
+        lane: Lane,
         heard: Option<(TrackId, Duration)>,
         cx: &mut Context<Self>,
     ) {
-        self.reopen(local, heard, true, cx);
+        self.reopen(lane, heard, true, cx);
     }
 
-    /// Reloads the current track where it stands on the local or the streaming engine, as
+    /// Reloads the current track where it stands on the engine of `lane`, as
     /// [`Self::restart_output`] says, rebuilding that engine first when `rebuild` is set.
     fn reopen(
         &mut self,
-        local: bool,
+        lane: Lane,
         heard: Option<(TrackId, Duration)>,
         rebuild: bool,
         cx: &mut Context<Self>,
     ) {
-        let running = match local {
-            true => self.local_engine.is_some(),
-            false => self.engine.is_some(),
-        };
-        if !running {
+        if self.engine_of(lane).is_none() {
             return;
         }
-        let playback = match local {
-            true => self.session.read(cx).local_playback(),
-            false => self.session.read(cx).playback(),
+        let playback = match lane {
+            Lane::Account => self.session.read(cx).playback(),
+            Lane::Local => self.session.read(cx).local_playback(),
+            Lane::Outside => self
+                .outside_engine
+                .as_ref()
+                .and_then(|engine| self.session.read(cx).outside_playback(&engine.service)),
         };
         let Some(playback) = playback else {
             return;
@@ -4017,7 +4246,7 @@ impl Playback {
         let current = self
             .track
             .clone()
-            .filter(|track| track.id.is_some() && local == self.local_active());
+            .filter(|track| track.id.is_some() && Some(lane) == self.lane());
         // what the output had played beats the clock, which kept running while the device
         // switched and would put the reload past the start of a track that just began
         let at = heard
@@ -4033,25 +4262,34 @@ impl Playback {
             PlaybackState::Failed(_) => None,
         };
         // the engine holds a paused track where it stood as it starts, as it does a restored one
+        // whatever the engine held is gone or about to be, so play goes through the gated load
+        // at `resume_at` until a new hold says otherwise
         if current.is_some() {
             self.load = None;
             self.preloaded = None;
             self.resume_at = (playing == Some(false)).then_some(at);
+            self.resume_ready = false;
         }
 
-        match (rebuild, local) {
+        match (rebuild, lane) {
             (false, _) => self.prepare_resume(cx),
-            (true, true) => {
+            (true, Lane::Local) => {
                 log::info!("playback: restarting the audio engine");
                 self.local_task = None;
                 retire(self.local_engine.take());
                 self.start_local_engine(playback, cx);
             }
-            (true, false) => {
+            (true, Lane::Account) => {
                 log::info!("playback: restarting the audio engine");
                 self.task = None;
                 retire(self.engine.take());
                 self.start_engine(playback, cx);
+            }
+            // built again by the next load of one of its songs, the reload just below included
+            (true, Lane::Outside) => {
+                log::info!("playback: restarting the outside engine");
+                self.outside_task = None;
+                retire(self.outside_engine.take().map(|engine| engine.player));
             }
         }
         if let Some(track) = current
@@ -4087,11 +4325,13 @@ impl Playback {
         self.engine = None;
         self.preloaded = None;
         self.blocked_until = None;
-        if self.track.is_some() {
+        // a file or an outside song playing now goes on as it was; only the account's own moves
+        let ours = self.on_account();
+        if ours && self.track.is_some() {
             self.resume_at = Some(at);
         }
         self.start_engine(playback, cx);
-        if resume {
+        if ours && resume {
             self.resume(cx);
         }
     }
@@ -4113,11 +4353,11 @@ impl Playback {
     fn start_engine(&mut self, playback: Arc<dyn PlaybackFactory>, cx: &mut Context<Self>) {
         let (engine, events) = playback.start(self.config());
 
-        self.listen(events, false, cx);
+        self.listen(events, Lane::Account, cx);
         engine.repeat(self.repeat);
         self.engine = Some(engine);
         self.refused = None;
-        if !self.local_active() {
+        if self.on_account() {
             self.state = PlaybackState::Idle;
             self.position = Duration::ZERO;
             self.clock.reset(Duration::ZERO, false);
@@ -4129,7 +4369,7 @@ impl Playback {
     fn start_local_engine(&mut self, playback: Arc<dyn PlaybackFactory>, cx: &mut Context<Self>) {
         let (engine, events) = playback.start(self.config());
 
-        self.listen(events, true, cx);
+        self.listen(events, Lane::Local, cx);
         self.local_engine = Some(engine);
         self.prepare_resume(cx);
     }
@@ -4209,31 +4449,32 @@ impl Playback {
     }
 
     /// Pumps an engine's events into `on_backend_event` until the engine is dropped.
-    fn listen(&mut self, mut events: Box<dyn PlaybackEvents>, local: bool, cx: &mut Context<Self>) {
+    fn listen(&mut self, mut events: Box<dyn PlaybackEvents>, lane: Lane, cx: &mut Context<Self>) {
         let task = Some(cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this
-                    .update(cx, |this, cx| this.on_backend_event(event, local, cx))
+                    .update(cx, |this, cx| this.on_backend_event(event, lane, cx))
                     .is_err()
                 {
                     break;
                 }
             }
         }));
-        match local {
-            true => self.local_task = task,
-            false => self.task = task,
+        match lane {
+            Lane::Account => self.task = task,
+            Lane::Local => self.local_task = task,
+            Lane::Outside => self.outside_task = task,
         }
     }
 
     /// Applies what an engine reports. Events from the engine not playing the current track,
     /// or about another track, are dropped, so a late event from a previous load cannot move
     /// the clock.
-    fn on_backend_event(&mut self, event: BackendEvent, local: bool, cx: &mut Context<Self>) {
+    fn on_backend_event(&mut self, event: BackendEvent, lane: Lane, cx: &mut Context<Self>) {
         // an engine whose output has to reopen is rebuilt whether it plays the current track
         // or sits idle, since a dead engine would take the next track and play nothing
         if let BackendEvent::OutputChanged { heard } = event {
-            self.restart_output(local, heard, cx);
+            self.restart_output(lane, heard, cx);
             return;
         }
         // kept for whichever track it names, since a queued track reports before it plays
@@ -4249,7 +4490,7 @@ impl Playback {
             }
             return;
         }
-        if local != self.local_active() {
+        if lane != self.lane().unwrap_or(Lane::Account) {
             return;
         }
         let current_id = self.track.as_ref().and_then(|track| track.id.as_ref());
@@ -4306,6 +4547,7 @@ impl Playback {
             BackendEvent::Playing { at, .. } => {
                 let at = self.landed(at);
                 let started = self.state != PlaybackState::Playing;
+                self.heard = self.track.as_ref().and_then(|track| track.id.clone());
                 self.intent = Intent::Play;
                 self.pressed = None;
                 self.state = PlaybackState::Playing;
@@ -4409,7 +4651,10 @@ impl Playback {
                 }
             }
             BackendEvent::Throttled { .. } => self.throttled(cx),
-            BackendEvent::Unavailable { .. } if self.ask_for_reconnect(cx) => {
+            // only the account's session can go stale; an outside song failing is about that song
+            BackendEvent::Unavailable { .. }
+                if lane == Lane::Account && self.ask_for_reconnect(cx) =>
+            {
                 self.state = PlaybackState::Loading;
                 log::warn!("playback: the provider went stale, waiting for a reconnect");
             }
@@ -4509,13 +4754,16 @@ impl Playback {
     /// track keeps playing.
     fn teardown(&mut self, cx: &mut Context<Self>) {
         self.task = None;
+        // the queue an outside song plays in is the account's, and it goes with the account
+        self.outside_task = None;
+        retire(self.outside_engine.take().map(|engine| engine.player));
         // a check of the saved queue still out belongs to the account going
         self.vetting = None;
         self.engine = None;
         self.signals.retain(|(id, _)| id.plays_locally());
         self.on_air.forget_covers();
 
-        if !self.local_active() {
+        if self.lane() != Some(Lane::Local) {
             self.load = None;
             self.fetch = None;
             self.sought = None;
@@ -4544,6 +4792,37 @@ impl Playback {
             self.stored = Duration::ZERO;
             self.sleep = None;
             self.sleep_task = None;
+        }
+        cx.notify();
+    }
+
+    /// Moves past `track` without asking its service for it, saying why under the song's name
+    /// with the Fluent `key`. Nothing takes its place: a song the listener picked stops there,
+    /// and a queue moving on carries on with its next song, up to `FAILURE_LIMIT` in a row.
+    fn pass_over(
+        &mut self,
+        track: &Track,
+        key: &'static str,
+        start: Start,
+        cx: &mut Context<Self>,
+    ) {
+        log::warn!("playback: passing over {} ({key})", track.name);
+        if let Some(id) = self.failed_toast.take() {
+            Toasts::close(id, cx);
+        }
+        let toast = Toast::new(Outcome::Failed, key)
+            .name(track.name.clone())
+            .target(song_target(track));
+        Toasts::post(toast, cx);
+        self.track = None;
+        self.state = PlaybackState::Idle;
+        self.position = Duration::ZERO;
+        self.clock.reset(Duration::ZERO, false);
+        self.failures = self.failures.saturating_add(1);
+        cx.emit(PlaybackEvent::EndedPlayback);
+        match start == Start::Pick || self.failures >= FAILURE_LIMIT {
+            true => self.hold_next(cx),
+            false => self.advance(Some(track.clone()), cx),
         }
         cx.notify();
     }
@@ -4763,7 +5042,8 @@ fn song_target(track: &Track) -> Option<Target> {
     track
         .id
         .as_ref()
-        .filter(|id| !id.is_station())
+        // a station has no page, and an outside song none in the account
+        .filter(|id| !id.is_station() && !id.is_outside())
         .map(|id| Target::Song(SharedString::from(id.to_string())))
 }
 
@@ -4872,13 +5152,162 @@ fn seek_target(at: Duration, total: Duration, forward: bool) -> Duration {
     }
 }
 
+/// Which engine reloads the current song after the engines took new settings: none unless the
+/// new ask dropped what they fetched, the guest engine for an outside song, since its fetch went
+/// too, and the account's engine otherwise, as it always has. Never both, or one song is fetched
+/// twice. With the outside switch off an outside song is not reloaded at all: reloading would
+/// ask the service again, and refused, cut short a song that may play to its end. It plays on
+/// as fetched, and the guest engine takes the new ask on its next permitted load.
+fn reloads_after_retune(refetch: bool, outside: bool, outside_allowed: bool) -> Option<Lane> {
+    match (refetch, outside, outside_allowed) {
+        (false, _, _) => None,
+        (true, true, true) => Some(Lane::Outside),
+        (true, true, false) => None,
+        (true, false, _) => Some(Lane::Account),
+    }
+}
+
+/// What turning the outside switch off does to the guest engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SwitchedOff {
+    /// The outside song still being fetched, never heard, is stopped before its fetch lands and
+    /// is passed over.
+    PassOver,
+    /// The outside song heard but being fetched again, as after a quality change, has that fetch
+    /// stopped with the guest engine and its events, and stays paused where it stood.
+    Hold,
+    /// The outside song heard plays on, and only what was fetched ahead behind it goes.
+    Unfetch,
+    /// The guest engine plays nothing heard, so all it holds goes.
+    Stop,
+}
+
+/// What turning the outside switch off does, given whether the current song is an outside one,
+/// whether the engine is `fetching` it, as it does while it loads or holds it paused for a resume,
+/// and whether the listener has `heard` it.
+fn switched_off(outside: bool, fetching: bool, heard: bool) -> SwitchedOff {
+    match (outside, fetching, heard) {
+        (false, _, _) => SwitchedOff::Stop,
+        (true, false, _) => SwitchedOff::Unfetch,
+        (true, true, false) => SwitchedOff::PassOver,
+        (true, true, true) => SwitchedOff::Hold,
+    }
+}
+
+/// Whether the track loaded now on `lane` can be loaded again while its engine is `up` or not.
+/// The guest engine is built by the load itself, so an outside song reloads without one.
+fn reloads_without(lane: Option<Lane>, up: bool) -> bool {
+    up || lane == Some(Lane::Outside)
+}
+
+/// Whether a request for `id` may reach its service while the outside switch reads
+/// `outside_allowed`. Every load, preload and paused hold asks this right before it reaches an
+/// engine, since the switch can turn off while a load waits out its debounce.
+fn may_request(id: &TrackId, outside_allowed: bool) -> bool {
+    !id.is_outside() || outside_allowed
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 
+    use music::TrackId;
+
     use super::{
-        DEFAULT_UNMUTE_VOLUME, LiveClock, MuteMemory, VOLUME_STEP, gain, seek_target, volume_after,
+        DEFAULT_UNMUTE_VOLUME, Lane, LiveClock, MuteMemory, SwitchedOff, VOLUME_STEP, gain,
+        may_request, reloads_after_retune, reloads_without, seek_target, switched_off,
+        volume_after,
     };
+
+    /// A quality change reloads a YouTube Music song through the guest engine, whose pending
+    /// fetch the new ask dropped, and through that engine alone.
+    #[test]
+    fn a_retune_reloads_the_song_through_its_own_engine() {
+        assert_eq!(reloads_after_retune(true, true, true), Some(Lane::Outside));
+        assert_eq!(reloads_after_retune(true, false, true), Some(Lane::Account));
+        assert_eq!(
+            reloads_after_retune(true, false, false),
+            Some(Lane::Account)
+        );
+        assert_eq!(reloads_after_retune(false, true, true), None);
+        assert_eq!(reloads_after_retune(false, false, true), None);
+    }
+
+    /// With the outside switch off, a quality change neither reloads the outside song still
+    /// playing out, which would ask the service again and, refused, cut it short, nor reloads
+    /// it through the account's engine.
+    #[test]
+    fn a_retune_with_the_switch_off_lets_an_outside_song_finish() {
+        assert_eq!(reloads_after_retune(true, true, false), None);
+    }
+
+    /// Turning the outside switch off never lets a song start that was not yet heard: one still
+    /// loading is stopped before its fetch can land and passed over, one heard plays on with
+    /// only its fetch-ahead dropped, and an idle guest engine lets go of everything it holds.
+    #[test]
+    fn the_outside_switch_stops_what_is_not_yet_heard() {
+        // a song loading or held for a resume that nobody heard is passed over
+        assert_eq!(switched_off(true, true, false), SwitchedOff::PassOver);
+        // one heard and fetched again, as a paused song is after a quality change, keeps its
+        // place while that fetch stops
+        assert_eq!(switched_off(true, true, true), SwitchedOff::Hold);
+        // one heard and fetched plays on, and only what lies ahead goes
+        assert_eq!(switched_off(true, false, true), SwitchedOff::Unfetch);
+        assert_eq!(switched_off(true, false, false), SwitchedOff::Unfetch);
+        for (fetching, heard) in [(false, false), (true, false), (false, true), (true, true)] {
+            assert_eq!(switched_off(false, fetching, heard), SwitchedOff::Stop);
+        }
+    }
+
+    /// A paused outside song whose engine an output rebuild retired still resumes, since its
+    /// load builds the engine again, while a track of a lane whose engine is down does not.
+    #[test]
+    fn a_paused_outside_song_reloads_without_its_engine() {
+        assert!(reloads_without(Some(Lane::Outside), false));
+        assert!(!reloads_without(Some(Lane::Account), false));
+        assert!(!reloads_without(Some(Lane::Local), false));
+        assert!(!reloads_without(None, false));
+        assert!(reloads_without(Some(Lane::Account), true));
+    }
+
+    /// The outside switch is read when a load is dispatched, not when it was scheduled: a
+    /// YouTube Music song asked for while the switch was on is not requested once it is off,
+    /// while an upload loads either way.
+    #[test]
+    fn the_outside_switch_is_read_at_dispatch() {
+        let video = TrackId::outside("youtube", "dQw4w9WgXcQ");
+        let upload = TrackId::Provider("f23859a8-cc51-4e9d-9133-039b5cf33b14".into());
+        let mut allowed = true;
+        assert!(may_request(&video, allowed), "scheduled while on");
+        allowed = false;
+        assert!(
+            !may_request(&video, allowed),
+            "dispatched after turning off"
+        );
+        assert!(may_request(&upload, allowed));
+        assert!(may_request(&TrackId::Local("a.flac".into()), allowed));
+    }
+
+    /// Each song plays through the engine its id names: an upload by its id on the account's,
+    /// a YouTube Music result by its video id on the guest engine, never one for the other.
+    #[test]
+    fn a_song_plays_through_the_engine_its_id_names() {
+        assert_eq!(
+            Lane::of(&TrackId::Provider(
+                "f23859a8-cc51-4e9d-9133-039b5cf33b14".into()
+            )),
+            Lane::Account
+        );
+        assert_eq!(
+            Lane::of(&TrackId::outside("youtube", "dQw4w9WgXcQ")),
+            Lane::Outside
+        );
+        assert_eq!(Lane::of(&TrackId::Local("a.flac".into())), Lane::Local);
+        assert_eq!(
+            Lane::of(&TrackId::Station("https://radio.example/stream".into())),
+            Lane::Local
+        );
+    }
 
     #[test]
     fn never_amplifies_past_unity() {

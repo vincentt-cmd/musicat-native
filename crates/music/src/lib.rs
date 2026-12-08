@@ -15,6 +15,7 @@ mod item_id;
 pub mod link;
 mod models;
 pub mod order;
+pub mod outside;
 pub mod potoken;
 pub mod progress;
 mod redact;
@@ -23,7 +24,7 @@ pub mod stations;
 pub mod tls;
 pub use item_id::ItemId;
 mod track_id;
-pub use track_id::TrackId;
+pub use track_id::{OutsideSong, TrackId};
 pub mod trouble;
 pub mod uploads;
 pub mod vault;
@@ -71,6 +72,9 @@ pub const LOCAL_GENRE_PREFIX: &str = "local-genre:";
 /// plays from. The address is the whole of the rest, so a queued station plays without asking
 /// anyone where it lives.
 pub const STATION_PREFIX: &str = "station:";
+/// What the track id of a song of an outside service's catalog starts with, ahead of the
+/// service's kind, a colon and the service's own id for the song.
+pub const OUTSIDE_TRACK_PREFIX: &str = "outside:";
 
 /// The most recommendations a provider hands one list of an album or artist page, so a
 /// rail never asks for or draws more than this many releases or artists.
@@ -901,6 +905,11 @@ pub trait Player: Send + Sync {
     /// altered what follows it. An engine that cannot is left as it is.
     fn unline(&self) {}
 
+    /// Drops whatever `preload` fetched or is still fetching, along with the track lined up
+    /// behind the current one, so nothing more of it downloads. The current track plays on. An
+    /// engine that fetches nothing ahead is left as it is.
+    fn unfetch(&self) {}
+
     /// Names the collection the next `load` or `load_paused_at` plays inside, given only while
     /// the queue follows that collection's own order. An engine whose service shows its queue
     /// to the account's other devices plays the track there so they see what comes next.
@@ -1420,6 +1429,13 @@ pub trait MusicProvider: Send + Sync {
     /// it can be asked beside another provider's session. Only `search` and `share_url` are
     /// asked of it. Only a provider with a public catalog answers.
     fn catalog(&self) -> Option<Arc<dyn MusicApi>> {
+        None
+    }
+    /// The engine that plays songs of the provider's public catalog with no account and keeps
+    /// no sign-in, so they can play beside another provider's session. It knows the songs by the
+    /// provider's own ids; [`outside::route`] puts it in front of outside songs. Only a provider
+    /// that answers [`MusicProvider::catalog`] answers.
+    fn catalog_playback(&self) -> Option<Arc<dyn PlaybackFactory>> {
         None
     }
     /// Reads an arbitrary file on disk as a track, for a provider whose tracks are files. Used

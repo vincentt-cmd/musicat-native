@@ -185,7 +185,7 @@ impl SongView {
         let view = self.me.clone();
         let view_cover = cover.clone().map(|cover| {
             let view = self.me.clone();
-            let owner = track.id.as_ref().map(Shelved::track);
+            let owner = track.id.as_ref().and_then(Shelved::track);
             let title = SharedString::from(track.name.clone());
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 view.update(cx, |this, cx| {
@@ -661,7 +661,8 @@ impl SongView {
     /// Opening the same song again is the retry.
     fn failure(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let id = self.detail.read(cx).id()?.to_owned();
-        let reason = match trouble::unreachable(Shelf::of_track(&id), cx) {
+        let lost = Shelf::of_track(&id).is_some_and(|shelf| trouble::unreachable(shelf, cx));
+        let reason = match lost {
             true => None,
             false => Some(self.detail.read(cx).error()?.to_owned()),
         };
@@ -687,7 +688,7 @@ impl SongView {
 impl Render for SongView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.detail.read(cx).track().map(|track| {
-            let owner = track.id.as_ref().map(Shelved::track);
+            let owner = track.id.as_ref().and_then(Shelved::track);
             (owner, self.cover(track, cx))
         });
         let (owner, cover) = shown.unwrap_or_default();
