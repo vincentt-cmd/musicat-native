@@ -768,6 +768,10 @@ impl Control {
         let refusal = match session.account(&slug) {
             None => Some(Failure::UnknownProvider(slug.clone())),
             Some((name, false)) => Some(Failure::NoAccount(name.to_owned())),
+            // refused before a switch is reserved, so it never leaves later ones busy
+            Some((name, _)) if !session.admits_slug(&slug) => {
+                Some(Failure::NotAdmitted(name.to_owned()))
+            }
             Some(_) if self.switching.is_some() || session.is_pending() => Some(Failure::Busy),
             Some(_) => None,
         };

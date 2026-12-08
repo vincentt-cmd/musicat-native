@@ -42,6 +42,7 @@ mod scrobble;
 mod search;
 mod session;
 mod settings;
+mod sharing;
 mod sheets;
 mod signal;
 mod snapshot;
@@ -114,10 +115,11 @@ pub use session::{
 };
 pub use settings::{
     AppSettings, ConnectName, DiscordBadge, DiscordName, FilterValue, FullscreenControlsAutohide,
-    LYRICS_SOURCES, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, RomanizationScripts,
-    SYSTEM_FONT, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
-    equalizer_profile_label, remember_window, window_placement,
+    LYRICS_SOURCES, MUSICAT_SOURCE, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded,
+    RomanizationScripts, SYSTEM_FONT, SideTab, ThemeFamily, ThemeOffer, ThemeVariant,
+    VisualizerScreens, YOUTUBE_SOURCE, equalizer_profile_label, remember_window, window_placement,
 };
+pub use sharing::{ShareOutcome, Sharing};
 pub use signal::{Change, Equalizing, FLOAT_BITS, Following, Signal, SignalPath};
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};
 pub use song::{SongDetail, SongPageChanged};
@@ -337,6 +339,8 @@ pub struct Sonora {
     pub updates: Entity<Updates>,
     /// The owner's uploads into the signed-in provider's cloud library.
     pub uploads: Entity<Uploads>,
+    /// The owner sharing the private songs of that library with its listeners.
+    pub sharing: Entity<Sharing>,
     pub usage: Entity<Usage>,
     pub wake: Entity<Wake>,
     pub autostart: Entity<Autostart>,
@@ -492,6 +496,15 @@ pub fn init(
             cx,
         )
     });
+    let sharing = cx.new(|cx| {
+        Sharing::new(
+            session.clone(),
+            library.clone(),
+            uploads.clone(),
+            io.clone(),
+            cx,
+        )
+    });
     let usage = cx.new(|cx| Usage::new(session.clone(), database, io.clone(), cx));
     let pins = cx.new(|cx| Pins::new(settings.clone(), library.clone(), session.clone(), cx));
     let potoken = potoken::attach(cx);
@@ -574,6 +587,7 @@ pub fn init(
         signal,
         updates,
         uploads,
+        sharing,
         usage,
         wake,
         autostart,

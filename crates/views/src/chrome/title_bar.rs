@@ -327,6 +327,8 @@ impl TitleBar {
         let mut offline = None;
         for source in session.read(cx).sources() {
             match source {
+                // only an account the app may run on is offered to switch to
+                Source::Account(info) if !info.admitted => {}
                 Source::Account(info) => infos.push(info),
                 Source::Offline { active, .. } => offline = Some(active),
             }

@@ -87,7 +87,6 @@ settings-group-output = Output
 settings-group-status = Status
 settings-group-startup = Startup
 settings-group-context-menus = Context menus
-settings-group-search = Search
 key-ctrl = Ctrl
 key-super = Super
 key-alt = Alt
@@ -472,10 +471,15 @@ settings-sessions-official = Use the official Sonora Sessions server
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Adaptive context menu
 settings-adaptive-menu-detail = Leaves out entries the row already shows, such as the album or the artist
-settings-outside-search = Search and play from YouTube Music
-settings-outside-search-detail = Sends what you type in search to YouTube Music as a guest, without a Google account, shows its results under Musicat's and plays the ones you pick. Turning it off stops new searches and stops YouTube Music songs loading or being fetched ahead; a song already playing finishes, and YouTube Music songs in your playlists stay listed but are skipped. Your library is not sent
 settings-accounts = Streaming services
-settings-accounts-detail = The services this device can play from
+settings-accounts-detail = The services this device can play from. Musicat and YouTube Music are always on; YouTube Music is searched as a guest, without a Google account, so what you type is sent to it and your library is not
+settings-source-youtube = Always on · Searched as a guest
+settings-source-disclosure = Searches are sent to YouTube Music as a guest, without a Google account. Your library is not sent.
+settings-source-forget-account = Sign out of { $account }
+settings-source-soundcloud = SoundCloud
+settings-source-musicat = Default · Always on
+settings-source-soon = Coming soon
+settings-source-picked-soon = Picked · Connection unavailable
 settings-provider-current = In use
 settings-provider-signed-in = Signed in
 settings-provider-plan-refused = In use · Needs a paid plan
@@ -653,6 +657,30 @@ settings-group-library = Library
 settings-uploads = Uploads
 settings-uploads-detail = Add FLAC files to the Musicat library. New songs start private
 settings-uploads-none = Nothing queued
+settings-share-library = Private songs
+settings-share-library-detail = Sharing a song lets every other account signed in to your Musicat library see and play it. Nobody signed out can play it. Shared songs are also looked up for lyrics on outside lyrics services, and their covers can be fetched without signing in by anyone who has a song's link, as Discord does for status pictures
+settings-share-library-counting = Counting your private songs…
+settings-share-library-count-failed = Couldn't count your private songs
+settings-share-library-none = Every song is shared with your listeners
+settings-share-library-private =
+    { $count ->
+        [one] { $count } song only you can see. Sharing it lets other signed-in Musicat users see and play it
+       *[other] { $count } songs only you can see. Sharing them lets other signed-in Musicat users see and play them
+    }
+settings-share-library-button =
+    { $count ->
+        [one] Share { $count } private song with listeners
+       *[other] Share all { $count } private songs with listeners
+    }
+settings-share-library-sharing = Sharing…
+settings-share-library-recount = Count again
+settings-share-library-shared =
+    { $count ->
+        [one] Shared { $count } song with your listeners
+       *[other] Shared { $count } songs with your listeners
+    }
+settings-share-library-unchanged = No songs were shared: Musicat didn't let this account change them
+settings-share-library-failed = Couldn't confirm the share. The count shows what is still private
 uploads-add-files = Add files
 uploads-add-folder = Add folder
 uploads-start =

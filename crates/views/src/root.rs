@@ -1401,11 +1401,10 @@ impl Render for Root {
         // An account that could not be reached is still an account, so nothing about a lost
         // network puts the sign-in page up: the workspace stays, on what the library kept and
         // on the local files.
-        let show_sign_in = match self.session.read(cx).state() {
-            SessionState::SignedOut | SessionState::Failed(_) => true,
-            SessionState::Restoring | SessionState::SignedIn(_) | SessionState::Offline(_) => false,
-            SessionState::Authorizing(_) => self.signing_in,
-        };
+        // Only a Musicat account opens the app: another provider or a local-only run keeps the
+        // welcome up.
+        let session = self.session.read(cx);
+        let show_sign_in = shows_welcome(session.state(), session.on_identity(), self.signing_in);
         self.signing_in = show_sign_in;
         // The welcome fills the window with no sidebar beside it, so the room it lays itself
         // out in is the whole window, whatever the workspace last left open.
@@ -1843,5 +1842,91 @@ impl Render for Root {
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         let root = root.child(WindowFrame::new());
         root
+    }
+}
+
+/// Whether the welcome stands in for the app: signed out, a sign-in that failed, or any session
+/// not on a Musicat account. A Musicat account that is only out of reach keeps the workspace.
+/// A sign-in in flight keeps whatever was showing when it started (`signing_in`).
+fn shows_welcome(state: &SessionState, on_identity: bool, signing_in: bool) -> bool {
+    match state {
+        SessionState::SignedOut | SessionState::Failed(_) => true,
+        SessionState::Restoring | SessionState::SignedIn(_) | SessionState::Offline(_) => {
+            !on_identity
+        }
+        SessionState::Authorizing(_) => signing_in || !on_identity,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failure() -> state::Failure {
+        state::Failure {
+            problem: None,
+            summary: "cannot reach musicat".to_owned(),
+            detail: None,
+            declined: None,
+        }
+    }
+
+    fn profile() -> music::UserProfile {
+        music::UserProfile {
+            id: "owner".to_owned(),
+            display_name: "owner".to_owned(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn no_session_and_a_sign_out_show_the_welcome() {
+        assert!(shows_welcome(&SessionState::SignedOut, true, false));
+        assert!(shows_welcome(&SessionState::SignedOut, false, false));
+    }
+
+    #[test]
+    fn a_restored_or_unreachable_musicat_account_opens_the_app() {
+        assert!(!shows_welcome(&SessionState::Restoring, true, false));
+        assert!(!shows_welcome(
+            &SessionState::SignedIn(profile()),
+            true,
+            false
+        ));
+        assert!(!shows_welcome(
+            &SessionState::Offline(failure()),
+            true,
+            false
+        ));
+    }
+
+    #[test]
+    fn a_session_off_musicat_keeps_the_welcome() {
+        assert!(shows_welcome(
+            &SessionState::SignedIn(profile()),
+            false,
+            false
+        ));
+        assert!(shows_welcome(
+            &SessionState::Offline(failure()),
+            false,
+            false
+        ));
+        assert!(shows_welcome(
+            &SessionState::Authorizing(None),
+            false,
+            false
+        ));
+    }
+
+    #[test]
+    fn a_failed_sign_in_stays_on_the_welcome() {
+        assert!(shows_welcome(&SessionState::Failed(failure()), true, false));
+        assert!(shows_welcome(&SessionState::Authorizing(None), true, true));
+        assert!(!shows_welcome(
+            &SessionState::Authorizing(None),
+            true,
+            false
+        ));
     }
 }
