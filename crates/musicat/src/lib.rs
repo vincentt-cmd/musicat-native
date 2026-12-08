@@ -10,6 +10,7 @@ mod home;
 mod invite;
 mod lyrics;
 mod playback;
+mod radio;
 
 use std::sync::Arc;
 
@@ -157,7 +158,8 @@ fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSessio
         profile,
         features: Features::default()
             .with::<dyn PlaylistOrder>(Arc::new(client.clone()))
-            .with::<dyn AccountSecurity>(Arc::new(client.clone())),
+            .with::<dyn AccountSecurity>(Arc::new(client.clone()))
+            .with::<dyn music::features::Radio>(Arc::new(radio::MusicatRadio::new(client.clone()))),
         api: Arc::new(client.clone()),
         playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),
