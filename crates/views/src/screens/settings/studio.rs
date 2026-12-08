@@ -507,8 +507,7 @@ impl SettingsView {
         let uploads = Sonora::global(cx).uploads.clone();
         let running = uploads
             .read(cx)
-            .running()
-            .filter(|running| running.id == item.id)
+            .running(&item.id)
             .map(|running| running.sent.load(std::sync::atomic::Ordering::Relaxed));
         let file = &item.file;
         let number = file

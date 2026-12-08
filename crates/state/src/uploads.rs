@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
+use futures::stream::{FuturesUnordered, StreamExt};
 use gpui::{AsyncApp, Context, Entity, Task, WeakEntity};
 use music::features::LibraryUploads;
 use music::uploads::{
@@ -20,6 +21,7 @@ use music::{SignInFailure, trouble};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use storage::Database;
+use tokio::sync::oneshot;
 
 use crate::{Io, Library, Outcome, Session, SessionEvent, Shelf, Toasts, join};
 
@@ -36,6 +38,8 @@ const LINK_TRIES: usize = 3;
 /// How many picked files are read at once: enough to keep the disk busy, few enough to leave
 /// the blocking threads for the rest of the app.
 const READ_PARALLEL: usize = 3;
+/// How many tracks Studio can send to storage at once.
+const UPLOAD_PARALLEL: usize = 2;
 
 /// How often a long run of uploads has the library read again, so new songs show up while the
 /// rest are still on their way without reading a big library after every song.
@@ -157,9 +161,10 @@ pub struct Picked {
     pub queued: usize,
 }
 
-/// The upload in flight: which item, and how much of its file has gone.
+/// An upload in flight: which item, and how much of its file has gone.
 pub struct Running {
     pub id: String,
+    sha256: String,
     pub sent: Arc<AtomicU64>,
     cancel: Arc<AtomicBool>,
 }
@@ -170,6 +175,7 @@ pub struct Uploads {
     session: Entity<Session>,
     library: Entity<Library>,
     database: Database,
+    disk_tail: Option<oneshot::Receiver<()>>,
     io: Io,
     /// The account and project the queue belongs to, while one that uploads is signed in.
     destination: Option<String>,
@@ -182,7 +188,7 @@ pub struct Uploads {
     picked: Option<Picked>,
     /// Files of the current pick still being read.
     reading: usize,
-    running: Option<Running>,
+    running: Vec<Running>,
     pick_task: Option<Task<()>>,
     run_task: Option<Task<()>>,
     load_task: Option<Task<()>>,
@@ -213,6 +219,7 @@ impl Uploads {
             session,
             library,
             database,
+            disk_tail: None,
             io,
             destination: None,
             items: Vec::new(),
@@ -221,7 +228,7 @@ impl Uploads {
             halt: None,
             picked: None,
             reading: 0,
-            running: None,
+            running: Vec::new(),
             pick_task: None,
             run_task: None,
             load_task: None,
@@ -270,8 +277,8 @@ impl Uploads {
         self.reading
     }
 
-    pub fn running(&self) -> Option<&Running> {
-        self.running.as_ref()
+    pub fn running(&self, id: &str) -> Option<&Running> {
+        self.running.iter().find(|running| running.id == id)
     }
 
     /// Whether uploads are going through now.
@@ -446,10 +453,10 @@ impl Uploads {
         cx.notify();
     }
 
-    /// Stops after the file being sent lets go. Its keys stay, so resuming carries on with it.
+    /// Stops the active transfers. Their keys stay, so resuming carries on with them.
     pub fn pause(&mut self, cx: &mut Context<Self>) {
         self.paused = true;
-        if let Some(running) = &self.running {
+        for running in &self.running {
             running.cancel.store(true, Ordering::Relaxed);
         }
         cx.notify();
@@ -466,6 +473,9 @@ impl Uploads {
     /// Queues a failed upload again. What storage already holds for it is kept. A file that
     /// changed after it was added is read and checked again, as if it were added anew.
     pub fn retry(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.running(id).is_some() {
+            return;
+        }
         let Some(index) = self.items.iter().position(|item| item.id == id) else {
             return;
         };
@@ -497,11 +507,7 @@ impl Uploads {
     /// Takes a file off the queue. One that is being sent stays until it lets go. A file
     /// storage holds for an upload that never reached the library is noted as left over.
     pub fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self
-            .running
-            .as_ref()
-            .is_some_and(|running| running.id == id)
-        {
+        if self.running(id).is_some() {
             return;
         }
         let Some(index) = self.items.iter().position(|item| item.id == id) else {
@@ -517,7 +523,10 @@ impl Uploads {
     pub fn clear_finished(&mut self, cx: &mut Context<Self>) {
         let (finished, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.items)
             .into_iter()
-            .partition(|item| matches!(item.step, Step::Done { .. } | Step::Skipped { .. }));
+            .partition(|item| {
+                self.running(&item.id).is_none()
+                    && matches!(item.step, Step::Done { .. } | Step::Skipped { .. })
+            });
         self.items = kept;
         self.shape += 1;
         for item in &finished {
@@ -547,9 +556,7 @@ impl Uploads {
         self.close(cx);
         self.destination = Some(destination.clone());
         let database = self.database.clone();
-        let read = self
-            .io
-            .spawn_blocking(move || read_queue(&database, &destination));
+        let read = self.on_disk(move || read_queue(&database, &destination));
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let loaded = join(read).await;
             this.update(cx, |this, cx| {
@@ -585,13 +592,13 @@ impl Uploads {
     /// Lets go of the queue as its account signs out. Nothing is deleted: it comes back when
     /// the same account signs in again.
     fn close(&mut self, cx: &mut Context<Self>) {
-        if let Some(running) = &self.running {
+        for running in &self.running {
             running.cancel.store(true, Ordering::Relaxed);
         }
         self.destination = None;
         self.items.clear();
         self.shape += 1;
-        self.running = None;
+        self.running.clear();
         self.run_task = None;
         self.pick_task = None;
         self.load_task = None;
@@ -693,7 +700,7 @@ impl Uploads {
         if let Some(destination) = self.destination.clone() {
             let database = self.database.clone();
             let offset = start;
-            drop(self.io.spawn_blocking(move || {
+            drop(self.on_disk(move || {
                 write_items(&database, &destination, offset, &fresh)
                     .inspect_err(|error| log::warn!("uploads: cannot save the queue: {error:#}"))
             }));
@@ -720,7 +727,7 @@ impl Uploads {
         let destination = self.destination.clone().unwrap_or_default();
         let database = self.database.clone();
         let item = item.clone();
-        self.io.spawn_blocking(move || {
+        self.on_disk(move || {
             write_items(
                 &database,
                 &destination,
@@ -744,23 +751,41 @@ impl Uploads {
                 .collect(),
         };
         let id = item.id.clone();
-        drop(self.io.spawn_blocking(move || {
+        drop(self.on_disk(move || {
             delete_item(&database, &destination, &id, &left)
                 .inspect_err(|error| log::warn!("uploads: cannot drop an upload: {error:#}"))
         }));
     }
 
     /// Notes a storage key no library row will use, so it can be cleaned up later.
-    fn orphan(&self, key: String) {
+    fn orphan(&mut self, key: String) {
         let destination = self.destination.clone().unwrap_or_default();
         let database = self.database.clone();
-        drop(self.io.spawn_blocking(move || {
+        drop(self.on_disk(move || {
             note_orphans(&database, &destination, &[key])
                 .inspect_err(|error| log::warn!("uploads: cannot note a left-over file: {error:#}"))
         }));
     }
 
-    /// Runs the waiting uploads one after another until none is left or the queue pauses.
+    /// Keeps writes in queue order even when two uploads reach a checkpoint together.
+    fn on_disk<T: Send + 'static>(
+        &mut self,
+        operation: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> tokio::task::JoinHandle<Result<T>> {
+        let (finished, next) = oneshot::channel();
+        let previous = self.disk_tail.replace(next);
+        let io = self.io.clone();
+        self.io.spawn(async move {
+            if let Some(previous) = previous {
+                let _ = previous.await;
+            }
+            let result = join(io.spawn_blocking(operation)).await;
+            let _ = finished.send(());
+            result
+        })
+    }
+
+    /// Keeps up to two uploads in flight and drains them before stopping a paused queue.
     fn run(&mut self, cx: &mut Context<Self>) {
         if self.run_task.is_some() || self.paused {
             return;
@@ -770,25 +795,40 @@ impl Uploads {
         };
         let io = self.io.clone();
         self.run_task = Some(cx.spawn(async move |this, cx| {
+            let mut active = FuturesUnordered::new();
             loop {
-                let next = this
-                    .update(cx, |this, cx| this.begin_next(cx))
-                    .ok()
-                    .flatten();
-                let Some((item, sent, cancel)) = next else {
+                while active.len() < UPLOAD_PARALLEL {
+                    let next = this
+                        .update(cx, |this, cx| this.begin_next(cx))
+                        .ok()
+                        .flatten();
+                    let Some((item, sent, cancel)) = next else {
+                        break;
+                    };
+                    let feature = feature.clone();
+                    let io = io.clone();
+                    let this = this.clone();
+                    let mut upload_cx = cx.clone();
+                    active.push(async move {
+                        let id = item.id.clone();
+                        let outcome =
+                            upload(&feature, &io, item, sent, cancel, &this, &mut upload_cx).await;
+                        (id, outcome)
+                    });
+                }
+                let Some((id, outcome)) = active.next().await else {
                     break;
                 };
-                let outcome = upload(&feature, &io, item, sent, cancel, &this, cx).await;
-                let go_on = this
-                    .update(cx, |this, cx| this.end(outcome, cx))
-                    .unwrap_or(false);
-                if !go_on {
-                    break;
+                if this
+                    .update(cx, |this, cx| this.end(&id, outcome, cx))
+                    .is_err()
+                {
+                    return;
                 }
             }
             this.update(cx, |this, cx| {
                 this.run_task = None;
-                this.running = None;
+                this.running.clear();
                 this.tick_task = None;
                 if !this.paused
                     && this
@@ -809,7 +849,7 @@ impl Uploads {
         }));
     }
 
-    /// The next waiting upload, marked as the one in flight.
+    /// Reserves the next waiting upload. Exact copies keep their original queue order.
     fn begin_next(
         &mut self,
         cx: &mut Context<Self>,
@@ -817,26 +857,34 @@ impl Uploads {
         if self.paused {
             return None;
         }
-        let item = self
-            .items
-            .iter()
-            .find(|item| item.step == Step::Waiting)?
-            .clone();
+        let item =
+            self.items
+                .iter()
+                .find(|item| {
+                    item.step == Step::Waiting
+                        && !self.running.iter().any(|running| {
+                            running.id == item.id || running.sha256 == item.file.sha256
+                        })
+                })?
+                .clone();
         let sent = Arc::new(AtomicU64::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
-        self.running = Some(Running {
+        self.running.push(Running {
             id: item.id.clone(),
+            sha256: item.file.sha256.clone(),
             sent: sent.clone(),
             cancel: cancel.clone(),
         });
-        self.tick_task = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(PROGRESS_TICK).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
+        if self.tick_task.is_none() {
+            self.tick_task = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(PROGRESS_TICK).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
                 }
-            }
-        }));
+            }));
+        }
         Some((item, sent, cancel))
     }
 
@@ -852,32 +900,26 @@ impl Uploads {
             .update(cx, |library, cx| library.refresh(Shelf::Streaming, cx));
     }
 
-    /// Applies how one upload ended. Answers whether the queue carries on.
-    fn end(&mut self, outcome: Ended, cx: &mut Context<Self>) -> bool {
-        let landed = self.running.as_ref().is_some_and(|running| {
-            self.items
-                .iter()
-                .any(|item| item.id == running.id && matches!(item.step, Step::Done { .. }))
-        });
-        if landed {
+    /// Applies one upload's result and stops its peers if the queue must halt.
+    fn end(&mut self, id: &str, outcome: Ended, cx: &mut Context<Self>) {
+        if self
+            .items
+            .iter()
+            .any(|item| item.id == id && matches!(item.step, Step::Done { .. }))
+        {
             self.added += 1;
             if self.refreshed_at.elapsed() >= LIBRARY_REFRESH {
                 self.refresh_library(cx);
             }
         }
-        self.running = None;
-        self.tick_task = None;
-        let go_on = match outcome {
-            Ended::Finished => !self.paused,
-            Ended::Halted(halt) => {
+        self.running.retain(|running| running.id != id);
+        if let Ended::Halted(halt) = outcome {
+            if self.halt.is_none() {
                 self.halt = Some(halt);
-                self.paused = true;
-                false
             }
-            Ended::Cancelled | Ended::Gone => false,
-        };
+            self.pause(cx);
+        }
         cx.notify();
-        go_on
     }
 }
 
@@ -943,6 +985,7 @@ async fn carry(
     this: &WeakEntity<Uploads>,
     cx: &mut AsyncApp,
 ) -> std::result::Result<Ended, Stop> {
+    check_cancelled(&cancel)?;
     // the file is still the one that was picked and checked
     match std::fs::metadata(&item.path) {
         Ok(meta) if meta.len() == item.file.size && unchanged(&meta, item.file.modified) => {}
@@ -1025,6 +1068,7 @@ async fn carry(
     item.step = Step::Stored;
     save(this, item, cx).await?;
 
+    check_cancelled(&cancel)?;
     let audio_key = item.audio_key.clone().ok_or(Stop::Fail(Failure::Storage))?;
     let committed = network(io, {
         let feature = feature.clone();
@@ -1093,6 +1137,7 @@ async fn store(
     cx: &mut AsyncApp,
 ) -> std::result::Result<Option<String>, Stop> {
     for _ in 0..LINK_TRIES {
+        check_cancelled(&cancel)?;
         let kept = match part.part {
             UploadPart::Audio => item.audio_key.clone(),
             UploadPart::Cover => item.cover_key.clone(),
@@ -1122,6 +1167,7 @@ async fn store(
             // kept before a byte is sent, so a crash from here on resumes under this key
             save(this, item, cx).await?;
         }
+        check_cancelled(&cancel)?;
         if stored == Some(part.size) {
             log::info!("uploads: storage already holds {key}");
         } else {
@@ -1169,6 +1215,13 @@ async fn store(
         return Ok(None);
     }
     Err(Stop::Fail(Failure::Storage))
+}
+
+fn check_cancelled(cancel: &AtomicBool) -> std::result::Result<(), Stop> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Stop::Cancelled);
+    }
+    Ok(())
 }
 
 /// Runs a request on tokio and sorts its failure into what it means for the queue.
