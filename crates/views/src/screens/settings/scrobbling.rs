@@ -203,6 +203,7 @@ impl SettingsView {
             offer,
             press,
             error: None,
+            pick: None,
             place,
         }
         .into_any_element()

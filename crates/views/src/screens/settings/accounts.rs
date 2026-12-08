@@ -10,7 +10,10 @@ use gpui::{
 use i18n::t;
 use music::{AccountChoices, ScanDepth, SignIn, SignInPrompt};
 use router::{Destination, SettingsPage, navigate};
-use state::{Failure, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts};
+use state::{
+    Failure, MUSICAT_SOURCE, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts,
+    YOUTUBE_SOURCE,
+};
 use ui::{
     ActiveTheme as _, Avatar, Button, Checkbox, ClippedText, HoverFade, Initials, LEADING, Label,
     MenuItem, Modal, Picker, Radio, Room, Skeleton, Text, Theme, mix,
@@ -860,6 +863,12 @@ impl SettingsView {
                 }
             }
         }
+        // the two sources that work today lead the list, Musicat first
+        groups.sort_by_key(|group| match group[0].kind {
+            MUSICAT_SOURCE => 0,
+            YOUTUBE_SOURCE => 1,
+            _ => 2,
+        });
         groups
             .into_iter()
             .filter_map(|group| {
@@ -970,11 +979,19 @@ impl SettingsView {
             error,
         } = account;
         let kind = music::credentials::kind(slug);
+        // every other service is only picked as a source here: no sign-in, no switch, nothing
+        // fetched, unless the session already plays from it
+        if kind != MUSICAT_SOURCE && !active {
+            return self.source_card(slug, name, place, cx);
+        }
         let several = kept.len() > 1;
         // the account in use whose plan streams nothing says so in red
         let unplayable = active && self.playback.read(cx).plan_refused();
+        // Musicat in use is the default source, always on
+        let default = kind == MUSICAT_SOURCE && stored && active && !guest;
         let status = match (active, stored, guest) {
             (_, true, true) => Some(t!("login-guest-title")),
+            (true, ..) if default && !unplayable => Some(t!("settings-source-musicat")),
             (true, ..) if unplayable => Some(t!("settings-provider-plan-refused")),
             (true, ..) => Some(t!("settings-provider-current")),
             (false, true, false) => Some(t!("settings-provider-signed-in")),
@@ -1029,6 +1046,56 @@ impl SettingsView {
             offer,
             press: press.filter(|_| !pending),
             error,
+            pick: default.then_some(true),
+            place,
+        }
+        .into_any_element()
+    }
+
+    /// The card of a service that is only picked as a source for now. YouTube Music is always
+    /// on and searched as a guest. Any other service toggles its pick and says it cannot connect
+    /// yet, so it never starts a sign-in, switches the account or reaches the network, and the
+    /// sign-in it may have kept stays as it was.
+    fn source_card(
+        &self,
+        slug: &'static str,
+        name: &'static str,
+        place: (usize, usize),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let kind = music::credentials::kind(slug);
+        let locked = kind == YOUTUBE_SOURCE;
+        let picked = self.settings.read(cx).source(kind);
+        let status = match (locked, picked) {
+            (true, _) => t!("settings-source-youtube"),
+            (false, true) => t!("settings-source-picked-soon"),
+            (false, false) => t!("settings-source-soon"),
+        };
+        let press = (!locked).then(|| -> Press {
+            Box::new(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_source(kind, !picked, cx));
+            }))
+        });
+
+        ProviderCard {
+            id: SharedString::from(format!("account-{kind}")),
+            logo: Some(ProviderMark::of(slug).logo()),
+            brand: ProviderMark::of(slug).brand(cx),
+            active: picked,
+            // only YouTube Music plays today, as a guest; a picked service is outlined, never
+            // filled like one that works
+            stored: locked,
+            name: name.into(),
+            status: Some(status),
+            alert: false,
+            offer: Offer::Choice {
+                tools: Vec::new(),
+                leave: None,
+            },
+            press,
+            error: None,
+            pick: Some(picked),
             place,
         }
         .into_any_element()
@@ -1079,6 +1146,7 @@ impl SettingsView {
             },
             press: press.filter(|_| !pending),
             error: None,
+            pick: None,
             place,
         }
         .into_any_element()
@@ -1593,8 +1661,8 @@ pub(super) enum Offer {
 /// active card, so nothing moves as it comes and goes. A sign-in error wraps under the name on a
 /// line of its own, and a status that reports trouble (`alert`) is red. Screen readers hear the
 /// card as one node named after the service, a radio button for an account to switch to, a
-/// button for one to sign in to and a group around controls of its own, with the status, hint
-/// and error as its description.
+/// button for one to sign in to, a checkbox for a service picked as a source and a group around
+/// controls of its own, with the status, hint and error as its description.
 #[derive(IntoElement)]
 pub(super) struct ProviderCard {
     pub(super) id: SharedString,
@@ -1608,6 +1676,9 @@ pub(super) struct ProviderCard {
     pub(super) offer: Offer,
     pub(super) press: Option<Press>,
     pub(super) error: Option<Failure>,
+    /// Whether the service is picked as a source, for a card that toggles its pick. Such a card
+    /// is announced as a checkbox rather than by its offer.
+    pub(super) pick: Option<bool>,
     /// The card's index in the list and the list's length.
     pub(super) place: (usize, usize),
 }
@@ -1626,13 +1697,15 @@ impl RenderOnce for ProviderCard {
             offer,
             press,
             error,
+            pick,
             place: (position, count),
         } = self;
         let theme = *cx.theme();
-        let role = match offer {
-            Offer::Choice { .. } => Role::RadioButton,
-            Offer::SignIn(_) => Role::Button,
-            Offer::Cancel(_) | Offer::Control(_) => Role::Group,
+        let role = match (pick, &offer) {
+            (Some(_), _) => Role::CheckBox,
+            (None, Offer::Choice { .. }) => Role::RadioButton,
+            (None, Offer::SignIn(_)) => Role::Button,
+            (None, Offer::Cancel(_) | Offer::Control(_)) => Role::Group,
         };
         let hint = match &offer {
             Offer::SignIn(hint) => Some(hint.clone()),
@@ -1698,6 +1771,9 @@ impl RenderOnce for ProviderCard {
             .aria_label(name.clone())
             .when(role == Role::RadioButton, |this| {
                 this.aria_toggled(Toggled::from(active))
+            })
+            .when_some(pick, |this, picked| {
+                this.aria_toggled(Toggled::from(picked))
             })
             .when(!description.is_empty(), |this| {
                 this.aria_description(description)

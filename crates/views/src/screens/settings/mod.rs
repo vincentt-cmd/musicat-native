@@ -194,7 +194,6 @@ enum Slot {
     Motion,
     Pace,
     AdaptiveMenu,
-    OutsideSearch,
     Version,
     Updates,
     AutoUpdate,
@@ -1218,10 +1217,6 @@ impl SettingsView {
                 t!("settings-adaptive-menu"),
                 t!("settings-adaptive-menu-detail"),
             ),
-            Slot::OutsideSearch => (
-                t!("settings-outside-search"),
-                t!("settings-outside-search-detail"),
-            ),
             Slot::Normalisation => (
                 t!("settings-normalisation"),
                 t!("settings-normalisation-detail"),
@@ -1458,7 +1453,6 @@ impl SettingsView {
             #[cfg(not(target_os = "macos"))]
             Slot::Side => self.side_row(window, cx),
             Slot::AdaptiveMenu => self.adaptive_menu_row(cx),
-            Slot::OutsideSearch => self.outside_search_row(cx),
             Slot::Normalisation => self.playback_row(cx),
             Slot::Gapless => self.gapless_row(cx),
             Slot::SponsorBlock => self.sponsorblock_row(cx),

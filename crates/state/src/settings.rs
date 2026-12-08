@@ -403,6 +403,10 @@ const RELOAD_DELAY: Duration = Duration::from_millis(150);
 const RELOAD_RETRY_DELAY: Duration = Duration::from_secs(1);
 const RELOAD_RETRIES: usize = 3;
 const THEMES_DIRECTORY: &str = "themes";
+/// The provider kinds that are always sources on the streaming services page: Musicat, the
+/// default, and YouTube Music, searched as a guest.
+pub const MUSICAT_SOURCE: &str = "musicat";
+pub const YOUTUBE_SOURCE: &str = "youtube";
 const DEFAULT_VOLUME: f32 = 0.7;
 /// The lowest frame rate cap settings.json can set, so a typo cannot leave the window unusable.
 const MIN_FRAME_RATE: u32 = 15;
@@ -576,9 +580,13 @@ struct Values {
     fullscreen_lyrics_scale: f32,
     romanization_scripts: RomanizationScripts,
     adaptive_menu: bool,
-    /// Whether a search also asks the outside catalogs, such as YouTube Music, which receive
-    /// the query.
+    /// What an earlier build kept for whether a search also asks YouTube Music. YouTube Music is
+    /// now always on, so a saved `false` is read and ignored.
     outside_search: bool,
+    /// The services picked as sources on the streaming services page, by provider kind. A kind
+    /// missing here falls back to `source_default`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    sources: BTreeMap<String, bool>,
     check_updates: bool,
     /// Whether a release found is downloaded in the background and installed the next time
     /// Sonora starts, rather than only offered.
@@ -948,6 +956,7 @@ impl Default for Values {
             romanization_scripts: RomanizationScripts::default(),
             adaptive_menu: false,
             outside_search: true,
+            sources: BTreeMap::new(),
             check_updates: cfg!(target_os = "windows") || updates_itself(),
             auto_update: true,
             update_channel: String::new(),
@@ -2399,12 +2408,25 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    /// Whether a search also asks the outside catalogs, such as YouTube Music. It always does for
+    /// now, whatever an earlier build saved, since YouTube Music cannot be turned off.
     pub fn outside_search(&self) -> bool {
-        self.values.outside_search
+        source_on(&self.values.sources, YOUTUBE_SOURCE)
     }
 
-    pub fn set_outside_search(&mut self, outside_search: bool, cx: &mut Context<Self>) {
-        self.values.outside_search = outside_search;
+    /// Whether provider `kind` is picked as a source. Musicat and YouTube Music always are.
+    /// Picking another service connects nothing.
+    pub fn source(&self, kind: &str) -> bool {
+        source_on(&self.values.sources, kind)
+    }
+
+    /// Picks or drops provider `kind` as a source. Musicat and YouTube Music cannot be dropped,
+    /// so asking to changes nothing.
+    pub fn set_source(&mut self, kind: &str, on: bool, cx: &mut Context<Self>) {
+        if locked_source(kind) || self.source(kind) == on {
+            return;
+        }
+        self.values.sources.insert(kind.to_owned(), on);
         self.schedule_save(cx);
     }
 
@@ -3953,6 +3975,17 @@ fn read_keybinds<'de, D: serde::Deserializer<'de>>(
 /// The saved source order with every source it does not know put in, each right after the nearest
 /// source before it in the default order, or last when the list has none of those. A source added
 /// since a list was saved then ranks where a fresh install has it.
+/// Whether provider `kind` is a source under the saved `picks`: Musicat and YouTube Music
+/// always, whatever was saved, and any other kind only once picked.
+fn source_on(picks: &BTreeMap<String, bool>, kind: &str) -> bool {
+    locked_source(kind) || picks.get(kind).copied().unwrap_or(false)
+}
+
+/// Whether provider `kind` is a source that cannot be dropped.
+fn locked_source(kind: &str) -> bool {
+    kind == MUSICAT_SOURCE || kind == YOUTUBE_SOURCE
+}
+
 fn lyrics_priority(saved: &[String]) -> Vec<String> {
     let mut order: Vec<String> = Vec::new();
     for name in saved.iter().map(String::as_str) {
@@ -4456,5 +4489,41 @@ mod tests {
         assert_eq!(read("0"), 0);
         assert_eq!(frame_interval(0), None);
         assert_eq!(frame_interval(5), Some(Duration::from_secs(1) / 15));
+    }
+
+    #[test]
+    fn musicat_and_youtube_music_are_sources_and_others_start_unpicked() {
+        let values: Values = serde_json::from_str("{}").unwrap();
+
+        assert!(source_on(&values.sources, MUSICAT_SOURCE));
+        assert!(source_on(&values.sources, YOUTUBE_SOURCE));
+        assert!(!source_on(&values.sources, "spotify"));
+        assert!(!source_on(&values.sources, "apple"));
+    }
+
+    #[test]
+    fn a_saved_off_never_drops_musicat_or_youtube_music() {
+        let values: Values = serde_json::from_str(
+            r#"{"outside_search": false, "sources": {"musicat": false, "youtube": false}}"#,
+        )
+        .unwrap();
+
+        assert!(source_on(&values.sources, MUSICAT_SOURCE));
+        assert!(source_on(&values.sources, YOUTUBE_SOURCE));
+    }
+
+    #[test]
+    fn picked_sources_round_trip_through_settings_json() {
+        let mut values: Values = serde_json::from_str("{}").unwrap();
+        values.sources.insert("spotify".to_owned(), true);
+        values.sources.insert("tidal".to_owned(), true);
+        values.sources.insert("tidal".to_owned(), false);
+
+        let encoded = serde_json::to_string(&values).unwrap();
+        let loaded: Values = serde_json::from_str(&encoded).unwrap();
+
+        assert!(source_on(&loaded.sources, "spotify"));
+        assert!(!source_on(&loaded.sources, "tidal"));
+        assert!(!source_on(&loaded.sources, "apple"));
     }
 }
