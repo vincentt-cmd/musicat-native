@@ -51,15 +51,27 @@ jobs:
         with:
           fetch-depth: 2
 
+      # A diff that fails must fail this job, and with it `ci passed`. Read as an empty list of
+      # files, it would skip every build and report green. grep exits 1 only when every file is
+      # prose, and anything above 1 is an error of its own.
       - name: decide
         id: decide
+        shell: bash
         run: |
+          set -euo pipefail
           code=true
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
-            other=$(git diff --name-only HEAD^1 HEAD | grep -vE '\.md$|^\.github/ISSUE_TEMPLATE/|^\.github/triage/|^\.github/labeler\.yml$|^\.coderabbit\.yaml$' || true)
-            [[ -n $other ]] || code=false
+            files=$(git diff --name-only HEAD^1 HEAD)
+            status=0
+            grep -qvE '\.md$|^\.github/ISSUE_TEMPLATE/|^\.github/triage/|^\.github/labeler\.yml$|^\.coderabbit\.yaml$' <<< "$files" || status=$?
+            case $status in
+              0) ;;
+              1) code=false ;;
+              *) exit "$status" ;;
+            esac
           fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "changed files:"; echo "${files:-(not a pull request)}"
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
   # A release branch only moves the version and the changelog over code main already checked,
   # and release.yml builds its merge for the tag, so neither its pull request nor its merge runs
