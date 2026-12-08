@@ -6,7 +6,8 @@
 # - read-only UI Automation and a pid-checked, verified CLI change work in the background;
 # - a UI Automation action is Blocked, even with -IsolatedSession alone or with a copied isolation
 #   configuration;
-# - an unsupported pattern stops as Blocked;
+# - a pattern the control lacks is refused for isolation first on the normal desktop (the
+#   unsupported-pattern path itself is covered by Test-IsolationRecheck.ps1);
 # - the helpers only attach: they export no launch or shutdown command and start or stop nothing;
 # - the lint refuses a script that names a forbidden API.
 #   pwsh scripts/windows-gui/Test-BackgroundSafety.ps1 -ProcessId <pid> [-OutDir dir] [-LegacyScripts dir]
@@ -111,7 +112,7 @@ try {
     }
 } finally { $env:MUSICAT_GUI_ISOLATION = $saved }
 $a = Step 'toggle' { Invoke-MusicatAction -Test $t -Name 'Songs' -ControlType Button -Pattern Toggle -Verify { $false } }
-Add-Result 'unsupported pattern (Toggle on a button) stops as Blocked' (Pass ($a.Status -eq 'Blocked' -and $a.Detail -match 'does not support')) $a.Detail
+Add-Result 'Toggle on the normal desktop is refused for isolation before the control is touched' (Pass ($a.Status -eq 'Blocked' -and $a.Detail -match 'verified isolated environment')) $a.Detail
 
 # The helpers only attach to a running instance: nothing launches or stops one.
 $lifecycle = @((Get-Module MusicatGuiTest).ExportedFunctions.Keys | Where-Object { $_ -match '^(Start|Stop)-' })

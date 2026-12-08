@@ -21,7 +21,11 @@ $module = Import-Module (Join-Path $PSScriptRoot 'MusicatGuiTest.psm1') -Force -
 $pattern = [pscustomobject]@{}
 $pattern | Add-Member ScriptMethod Invoke { $global:MusicatSent.Add('Invoke') }
 $element = [pscustomobject]@{}
-$element | Add-Member ScriptMethod TryGetCurrentPattern { param($id, [ref]$obj) $obj.Value = $pattern; $true }
+$element | Add-Member ScriptMethod TryGetCurrentPattern {
+    param($id, [ref]$obj)
+    if ($global:MusicatNoPattern) { return $false }
+    $obj.Value = $pattern; $true
+}
 $root = [pscustomobject]@{}
 $root | Add-Member ScriptMethod FindAll {
     param($scope, $cond)
@@ -37,7 +41,8 @@ function New-Handle([bool]$Requested, [int]$ProcessId = $nobody) {
 }
 
 $results = [System.Collections.Generic.List[object]]::new()
-function Invoke-Case($name, [bool]$Requested, [bool]$IsoAtStart, [bool]$LoseOnFind, [scriptblock]$Expect, [int]$ProcessId = $nobody) {
+function Invoke-Case($name, [bool]$Requested, [bool]$IsoAtStart, [bool]$LoseOnFind, [scriptblock]$Expect, [int]$ProcessId = $nobody, [bool]$NoPattern = $false) {
+    $global:MusicatNoPattern = $NoPattern
     $global:MusicatSent = [System.Collections.Generic.List[string]]::new()
     $global:MusicatFinds = 0; $global:MusicatIsoCalls = 0
     $global:MusicatIsoNow = $IsoAtStart; $global:MusicatLoseOnFind = $LoseOnFind
@@ -56,6 +61,8 @@ Invoke-Case 'isolation lost while the control is found blocks the action before 
     param($s) $s.Status -eq 'Blocked' -and $s.Sent -eq 0 -and $s.Finds -eq 1 -and $s.Detail -match 'verified isolated environment' }
 Invoke-Case 'control: with isolation verifying throughout, the action is sent once' $true $true $false {
     param($s) $s.Status -eq 'Passed' -and $s.Sent -eq 1 }
+Invoke-Case 'under verified isolation, a pattern the control lacks stops as Blocked with nothing sent' $true $true $false {
+    param($s) $s.Status -eq 'Blocked' -and $s.Sent -eq 0 -and $s.Detail -match 'does not support' } $nobody $true
 
 # The foreground guard asks the same fresh check: a cached true no longer exempts a handle whose
 # process is in front. The process in front is read, never changed.
@@ -69,7 +76,7 @@ if ($front) {
     $results.Add([pscustomobject]@{ Check = 'foreground guard rechecks isolation'; Status = 'Unavailable'; Detail = 'no foreground window to stand in for Musicat' })
 }
 
-Remove-Variable -Scope Global MusicatSent, MusicatFinds, MusicatIsoCalls, MusicatIsoNow, MusicatLoseOnFind -ErrorAction SilentlyContinue
+Remove-Variable -Scope Global MusicatSent, MusicatFinds, MusicatIsoCalls, MusicatIsoNow, MusicatLoseOnFind, MusicatNoPattern -ErrorAction SilentlyContinue
 Remove-Module MusicatGuiTest
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 220
 if ($results.Status -contains 'Failed') { exit 1 }
