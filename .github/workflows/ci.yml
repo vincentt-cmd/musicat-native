@@ -8,7 +8,8 @@ name: ci
 #   MUSICAT_INSTALLER      "true" packages the Windows installer (Musicat-Setup, with Musicat's own AppId)
 
 # A change that only touches prose, issue templates or bot configuration cannot change what
-# compiles, so it skips the run entirely.
+# compiles. A push to main skips the run entirely. A pull request still runs, so that `ci passed`
+# reports and the branch rules can require it, but the changes job skips the builds.
 on:
   push:
     branches: [main]
@@ -17,12 +18,8 @@ on:
       - .github/ISSUE_TEMPLATE/**
       - .github/triage/**
       - .github/labeler.yml
+      - .coderabbit.yaml
   pull_request:
-    paths-ignore:
-      - "**/*.md"
-      - .github/ISSUE_TEMPLATE/**
-      - .github/triage/**
-      - .github/labeler.yml
   workflow_dispatch:
 
 # A pull request event handled after the merge resolves github.ref to the base branch, so
@@ -40,15 +37,111 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
-  # A release branch only moves the version and the changelog over code main already checked,
-  # and release.yml builds its merge for the tag, so neither its pull request nor its merge runs
-  # here.
+  # Whether a pull request touches anything but the paths a push to main ignores above, or, from a
+  # release branch, anything but those and the version bump. A push or a run by hand always builds.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.decide.outputs.code }}
+    steps:
+      # A pull request checks out its merge into the base branch, whose first parent is the base.
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+
+      # A diff that fails must fail this job, and with it `ci passed`. Read as an empty list of
+      # files, it would skip every build and report green. grep exits 1 only when it selects no
+      # file, and anything above 1 is an error of its own. --no-renames lists a moved file under
+      # both its old and its new path, so moving source to a .md path still counts as source.
+      #
+      # A release branch skips the builds only when it bumps the version and nothing else, never
+      # for its name alone. The release process moves the workspace version in Cargo.toml, every
+      # workspace crate's version in Cargo.lock, CHANGELOG.md and docs/THIRD-PARTY.md, and both
+      # Cargo files must read exactly as before once the old version reads as the new one. A
+      # dependency change would also move a checksum or source line, so it runs the checks. Any
+      # doubt about the bump runs the checks too.
+      - name: decide
+        id: decide
+        shell: bash
+        run: |
+          set -euo pipefail
+          prose='\.md$|^\.github/ISSUE_TEMPLATE/|^\.github/triage/|^\.github/labeler\.yml$|^\.coderabbit\.yaml$'
+          code=true
+          why="not a pull request"
+          files=""
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            status=0
+            rest=$(grep -vE "$prose" <<< "$files") || status=$?
+            case $status in
+              0) why="touches more than prose" ;;
+              1) code=false; why="prose only" ;;
+              *) exit "$status" ;;
+            esac
+
+            if [[ $code == true && $GITHUB_HEAD_REF == release/* ]]; then
+              why="release branch that changes more than the version"
+              status=0
+              grep -qvxE 'Cargo\.toml|Cargo\.lock' <<< "$rest" || status=$?
+              case $status in
+                0) ;;
+                1)
+                  tmp=$(mktemp -d)
+                  version() { awk -F'"' '/^\[/ { table = $0 } table == "[workspace.package]" && /^version = / { print $2; exit }' "$1"; }
+                  git show HEAD^1:Cargo.toml > "$tmp/base.toml"
+                  git show HEAD:Cargo.toml > "$tmp/head.toml"
+                  old=$(version "$tmp/base.toml")
+                  new=$(version "$tmp/head.toml")
+                  bump=false
+                  if [[ -n $old && -n $new && $old != "$new" ]]; then
+                    bump=true
+                    # Cargo.toml moves the version of [workspace.package] alone. Cargo.lock moves the
+                    # workspace crates alone, the packages without a source or checksum, since an
+                    # outside crate can share the version number and keeps it.
+                    git show HEAD^1:Cargo.lock > "$tmp/base.lock"
+                    git show HEAD:Cargo.lock > "$tmp/head.lock"
+                    awk -v o="version = \"$old\"" -v n="version = \"$new\"" \
+                      '/^\[/ { table = $0 } table == "[workspace.package]" && $0 == o { $0 = n } 1' \
+                      "$tmp/base.toml" > "$tmp/bumped.toml"
+                    awk -v o="version = \"$old\"" -v n="version = \"$new\"" '
+                      { line[NR] = $0 }
+                      /^\[\[package\]\]$/ { start = NR }
+                      { block[NR] = start }
+                      /^(source|checksum) = / { outside[start] = 1 }
+                      END {
+                        for (i = 1; i <= NR; i++) {
+                          if (line[i] == o && block[i] && !outside[block[i]]) line[i] = n
+                          print line[i]
+                        }
+                      }' "$tmp/base.lock" > "$tmp/bumped.lock"
+                    cmp -s "$tmp/bumped.toml" "$tmp/head.toml" || bump=false
+                    cmp -s "$tmp/bumped.lock" "$tmp/head.lock" || bump=false
+                  fi
+                  if [[ $bump == true ]]; then
+                    code=false
+                    why="release branch that only bumps the version from $old to $new"
+                  fi
+                  ;;
+                *) exit "$status" ;;
+              esac
+            fi
+          fi
+          echo "changed files:"; echo "${files:-(none listed)}"
+          echo "decision: $why"
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
+  # A release branch that only bumps the version runs no build: the changes job decides that from
+  # its diff. release.yml builds its merge for the tag, so the merge's push to main does not run
+  # here either.
   # Lint and tests run as two jobs side by side, since they compile the workspace two different
   # ways and share nothing but the setup.
   check:
     name: ${{ matrix.name }}
+    needs: changes
     if: >-
-      !startsWith(github.head_ref, 'release/') &&
+      needs.changes.outputs.code == 'true' &&
       !contains(github.event.head_commit.message, 'from vincentt-cmd/release/')
     runs-on: ubuntu-22.04
     strategy:
@@ -125,8 +218,9 @@ jobs:
   # A push to main runs them too, only to save the cache every pull request starts from.
   windows:
     name: clippy on x86_64-pc-windows-msvc
+    needs: changes
     if: >-
-      !startsWith(github.head_ref, 'release/') &&
+      needs.changes.outputs.code == 'true' &&
       !contains(github.event.head_commit.message, 'from vincentt-cmd/release/')
     runs-on: windows-latest
     steps:
@@ -161,9 +255,10 @@ jobs:
   # the guess lets through.
   touches-macos:
     name: touches macos
+    needs: changes
     if: >-
       vars.MUSICAT_MACOS_LINT == 'true' &&
-      !startsWith(github.head_ref, 'release/') &&
+      needs.changes.outputs.code == 'true' &&
       !contains(github.event.head_commit.message, 'from vincentt-cmd/release/')
     runs-on: ubuntu-latest
     outputs:
@@ -203,6 +298,27 @@ jobs:
 
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings
+
+  # The one check main's branch rules require. It passes when every job above passed or was
+  # skipped on purpose (prose only, a release branch, macOS off), and fails on any failure or
+  # cancellation, so the rules never need to know which jobs a given change runs.
+  passed:
+    name: ci passed
+    if: always()
+    needs: [changes, check, windows, touches-macos, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: every job passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for result in $RESULTS; do
+            case $result in
+              success | skipped) ;;
+              *) exit 1 ;;
+            esac
+          done
 
   # Musicat builds the Windows executable by hand only, for trying a commit.
   build:
