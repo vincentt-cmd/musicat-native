@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Studio → Manage library shows how many of your Musicat songs are private, and one button shares them all with everyone signed in to your library. Songs you upload afterwards stay private.
 - Musicat opens on a welcome screen: sign in with your email and password, or join with an invite code.
 - Search lists your Musicat results first and YouTube Music's in a section of its own below, each section loading on its own.
 - Start a radio from any Musicat song: it plays on with songs from your Musicat library like it, favoring the ones you like and play.
