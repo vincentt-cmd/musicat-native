@@ -421,11 +421,13 @@ impl Control {
                             let wanted: HashSet<TrackId> =
                                 tracks.iter().map(TrackId::from).collect();
                             let rows = match fetched {
+                                // whole rows, so an Undo puts an outside song back as saved
                                 Ok(tracks) => Some(
                                     tracks
                                         .into_iter()
-                                        .filter_map(|track| track.id)
-                                        .filter(|track_id| wanted.contains(track_id))
+                                        .filter(|track| {
+                                            track.id.as_ref().is_some_and(|id| wanted.contains(id))
+                                        })
                                         .collect::<Vec<_>>(),
                                 ),
                                 Err(error) => {
@@ -451,7 +453,7 @@ impl Control {
                                     Some(rows) => {
                                         let started = this.library.update(cx, |library, cx| {
                                             library
-                                                .remove_tracks_from_playlist(item.clone(), rows, cx)
+                                                .remove_songs_from_playlist(item.clone(), rows, cx)
                                         });
                                         match started {
                                             true => Reply::Done,

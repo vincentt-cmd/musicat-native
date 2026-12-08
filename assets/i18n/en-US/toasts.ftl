@@ -1,4 +1,5 @@
 toast-playlist-created = Playlist created
+toast-playlist-created-partly = { $name } was made, but not every song could be added
 toast-playlist-renamed = Playlist renamed
 toast-playlist-updated = Playlist updated
 toast-playlist-cover-changed = Playlist cover changed

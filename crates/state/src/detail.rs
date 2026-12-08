@@ -487,21 +487,25 @@ impl Detail {
             return;
         }
         let named: HashSet<&TrackId> = track_ids.iter().collect();
-        let mut rows: Vec<TrackId> = self
+        // whole rows, so the Undo can put an outside song back as the page showed it
+        let mut rows: Vec<Track> = self
             .tracks
             .iter()
-            .filter_map(|track| track.id.clone())
-            .filter(|id| named.contains(id))
-            .collect();
-        let mut counted: HashSet<TrackId> = rows.iter().cloned().collect();
-        let unseen: Vec<TrackId> = track_ids
-            .iter()
-            .filter(|id| counted.insert((*id).clone()))
+            .filter(|track| track.id.as_ref().is_some_and(|id| named.contains(id)))
             .cloned()
             .collect();
+        let mut counted: HashSet<TrackId> =
+            rows.iter().filter_map(|track| track.id.clone()).collect();
+        let unseen = track_ids
+            .iter()
+            .filter(|id| counted.insert((*id).clone()))
+            .map(|id| Track {
+                id: Some(id.clone()),
+                ..Track::default()
+            });
         rows.extend(unseen);
         self.library.update(cx, |library, cx| {
-            library.remove_tracks_from_playlist(playlist_id, rows, cx);
+            library.remove_songs_from_playlist(playlist_id, rows, cx);
         });
     }
 
