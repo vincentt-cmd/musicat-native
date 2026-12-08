@@ -115,9 +115,9 @@ pub use session::{
 };
 pub use settings::{
     AppSettings, ConnectName, DiscordBadge, DiscordName, FilterValue, FullscreenControlsAutohide,
-    LYRICS_SOURCES, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, RomanizationScripts,
-    SYSTEM_FONT, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
-    equalizer_profile_label, remember_window, window_placement,
+    LYRICS_SOURCES, MUSICAT_SOURCE, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded,
+    RomanizationScripts, SYSTEM_FONT, SideTab, ThemeFamily, ThemeOffer, ThemeVariant,
+    VisualizerScreens, YOUTUBE_SOURCE, equalizer_profile_label, remember_window, window_placement,
 };
 pub use sharing::{ShareOutcome, Sharing};
 pub use signal::{Change, Equalizing, FLOAT_BITS, Following, Signal, SignalPath};
