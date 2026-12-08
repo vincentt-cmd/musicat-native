@@ -700,9 +700,9 @@ impl Listening {
 
     /// Whether this app still needs its own copy of track `id`. Only a provider whose artwork
     /// is private needs one, since the session never carries such a cover. A radio station is
-    /// no provider's, so there is nothing to read.
+    /// no provider's, so there is nothing to read, and an outside song is not this account's.
     fn unread(&self, id: &TrackId, cx: &App) -> bool {
-        !id.plays_locally() && !self.own.contains_key(id) && !self.session.read(cx).public_art()
+        id.provider().is_some() && !self.own.contains_key(id) && !self.session.read(cx).public_art()
     }
 
     /// Reads the tracks of `state` this app has no copy of with its own account, unless a read

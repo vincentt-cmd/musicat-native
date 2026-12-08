@@ -16,6 +16,7 @@ does with it. "Off" means nothing is sent unless the listener turns it on.
 | Contributors list from `api.github.com/repos/sonorahq/sonora` | `crates/state/src/contributors.rs` | When About opens | Kept: it is the upstream attribution, sends no library data, and only runs when About is opened |
 | Contributor avatars from `github.com` | `crates/views/src/screens/settings/about.rs` | When About opens | Kept, as above |
 | YouTube Music guest search | `crates/state/src/search.rs` | Every search | On by default with a disclosure and a persistent switch (Settings → General → Search) |
+| YouTube Music guest playback (stream and proof-of-origin token requests) | `crates/music/src/outside.rs`, `crates/state/src/playback.rs` | Not present | Only when the listener plays or queues a song from the On YouTube Music section, through the guest engine with no Google sign-in. The same switch as guest search stops every new load, preload and paused hold of one, and is read again when a debounced load is dispatched, so turning it off during the wait sends nothing |
 
 ## Links and identity
 

@@ -18,18 +18,19 @@ impl Shelved {
         }
     }
 
-    pub(crate) fn track(id: &TrackId) -> Self {
-        Self {
+    /// A track as a page item, `None` for an outside song, which no shelf of the app keeps.
+    pub(crate) fn track(id: &TrackId) -> Option<Self> {
+        Some(Self {
             id: id.to_string(),
-            shelf: Shelf::of_track(id),
-        }
+            shelf: Shelf::of_track(id)?,
+        })
     }
 
     /// What a pin stands for, or `None` for the liked songs, a station or a folder, which are no
     /// page item.
     pub(crate) fn pinned(pin: &Pin) -> Option<Self> {
         match pin.kind {
-            PinKind::Song => Some(Self::track(&state::pinned_track(pin))),
+            PinKind::Song => Self::track(&state::pinned_track(pin)),
             PinKind::Album | PinKind::Artist | PinKind::Playlist => {
                 Some(Self::item(&state::pinned_item(pin)))
             }

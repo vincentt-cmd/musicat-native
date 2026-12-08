@@ -847,8 +847,10 @@ impl TrackSource {
     fn liked_button(&self, cell: &Cell<TrackField>, track: &Track, cx: &App) -> Option<AnyElement> {
         let library = self.is_liked.as_ref()?;
         let id = track.id.clone()?;
+        // an outside song is none of the account's, so it has no heart to fill
+        let shelf = Shelf::of_track(&id)?;
         // on a saved shelf every listed track is a favorite, so the heart would say nothing
-        if self.shelved && !self.catalog(Shelf::of_track(&id), cx) {
+        if self.shelved && !self.catalog(shelf, cx) {
             return None;
         }
         let theme = *cx.theme();
@@ -1015,7 +1017,11 @@ impl TableSource for TrackSource {
             if self.sieve.favorites && !self.starred(track, cx) {
                 return false;
             }
-            let shelf = track.id.as_ref().map_or(Shelf::Streaming, Shelf::of_track);
+            let shelf = track
+                .id
+                .as_ref()
+                .and_then(Shelf::of_track)
+                .unwrap_or(Shelf::Streaming);
             if (self.sieve.downloaded || self.downloads_only(shelf, cx))
                 && !track
                     .provider_id()

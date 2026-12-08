@@ -812,13 +812,27 @@ impl Session {
     }
 
     /// The provider an id belongs to, whichever shelf it sits on. A radio station belongs to
-    /// none, so its address never reaches a service that asks the provider of a track.
+    /// none, so its address never reaches a service that asks the provider of a track. Nor does
+    /// an outside song, which no session of this app holds.
     pub fn provider_for(&self, id: &TrackId) -> Option<&dyn MusicProvider> {
         match id {
             TrackId::Local(_) => Some(self.local_provider.as_ref()),
             TrackId::Provider(_) => self.active.map(|index| self.providers[index].as_ref()),
-            TrackId::Station(_) => None,
+            TrackId::Station(_) | TrackId::Outside(_) => None,
         }
+    }
+
+    /// The engine that plays the outside songs of the service of kind `service`, built from
+    /// its public catalog with no sign-in. `None` for a service with no public catalog.
+    pub fn outside_playback(&self, service: &str) -> Option<Arc<dyn PlaybackFactory>> {
+        let provider = self
+            .providers
+            .iter()
+            .find(|provider| provider.kind() == service)?;
+        Some(music::outside::route(
+            provider.kind(),
+            provider.catalog_playback()?,
+        ))
     }
 
     pub fn authenticated(&self) -> bool {

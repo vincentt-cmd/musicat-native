@@ -1308,12 +1308,12 @@ impl Devices {
                 playback.reported_steered_volume(&device, level)
             });
         }
-        // playback taken for a local file, or for Soloist while observing, is never reported, so
-        // the network never releases it, and another device starting to play is what takes it
-        // back
+        // playback taken for a local file or an outside song, or for Soloist while observing, is
+        // never reported, so the network never releases it, and another device starting to play
+        // is what takes it back
         if (started || switched)
             && self.claimed
-            && (self.mode == Mode::Observe || self.playback.read(cx).local_active())
+            && (self.mode == Mode::Observe || self.playback.read(cx).plays_here_only())
         {
             self.claimed = false;
             self.here(cx, |playback, cx| playback.pause(cx));
@@ -1760,7 +1760,7 @@ impl Devices {
     fn publish(&mut self, cx: &mut Context<Self>) {
         if self.mode == Mode::Observe {
             if !self.claimed
-                && self.playback.read(cx).local_active()
+                && self.playback.read(cx).plays_here_only()
                 && self.playback.read(cx).wants_playing()
             {
                 self.claimed = true;
@@ -1847,8 +1847,9 @@ impl Devices {
         if current.as_ref() != Some(&id) {
             return None;
         }
-        // a file or a station plays only here, so it is never published to the other devices
-        let local = id.plays_locally();
+        // a file, a station or an outside song plays only here, so it is never published to the
+        // other devices, which know only the account's songs
+        let local = id.provider().is_none();
         let playing = playback.wants_playing();
         if playing && !self.claimed {
             self.claimed = true;

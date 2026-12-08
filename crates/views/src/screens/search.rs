@@ -382,6 +382,14 @@ impl SearchView {
     }
 
     fn search_text(&mut self, query: &str, cx: &mut Context<Self>) {
+        // a new query's results start at the top, Musicat's matches first and the outside
+        // sections under them, rather than wherever the last query's list was scrolled to
+        if self.search.read(cx).query() != query.trim() {
+            for bar in [&self.mixed, &self.songs, &self.artists, &self.albums] {
+                let scroll = bar.read(cx).scroll().clone();
+                scroll.set_offset(gpui::point(scroll.offset().x, Pixels::ZERO));
+            }
+        }
         self.search.update(cx, |search, cx| search.ask(query, cx));
         self.close_panel(cx);
     }
@@ -988,8 +996,9 @@ impl SearchView {
             .into_any_element()
     }
 
-    /// A song of an outside service. It keeps the service's own id and opens on the service's
-    /// page, since the signed-in account cannot play or save it.
+    /// A song of an outside service. It plays in the player and the queue through the
+    /// service's guest engine, by the service's own id, and its menu only queues it, since
+    /// nothing else about it can be asked of the signed-in account.
     fn outside_card(
         &self,
         outside: Outside,
@@ -999,12 +1008,31 @@ impl SearchView {
         cx: &Context<Self>,
     ) -> Card {
         let theme = cx.theme();
-        let link = self.search.read(cx).outside_link(outside, track);
+        let me = cx.entity().downgrade();
+        let current = track.id.is_some() && track.id == self.playback_status.0;
+        let playing = current && self.playback_status.1 == Some(true);
         let artists = SharedString::from(track.artists.clone());
         let meta = match version_names(track) {
             Some(versions) => SharedString::from(format!("{versions} · {artists}")),
             None => artists,
         };
+        let start = {
+            let me = me.clone();
+            let track = track.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                me.update(cx, |this, cx| {
+                    this.playback.update(cx, |playback, cx| match current {
+                        true => playback.toggle_play(cx),
+                        false => playback.play_radio(&track, cx),
+                    });
+                    this.leave_field(window, cx);
+                })
+                .ok();
+            }
+        };
+        let start = Rc::new(start);
+        let press = start.clone();
+        let play: Play = Box::new(move |event, window, cx| start(event, window, cx));
         Card::new((outside.kind, place), track.name.clone())
             .cover(track.cover.as_deref().map(str::to_owned))
             .fallback("icons/music.svg")
@@ -1019,12 +1047,17 @@ impl SearchView {
                     .child(clock(track.duration)),
             )
             .meta(ui::ClippedText::new("meta", meta))
-            .when_some(link, |card, url| {
-                card.press(move |_, _, cx| cx.open_url(&url))
+            .when(track.playable, |card| {
+                card.play(playing, play)
+                    .press(move |event, window, cx| press(event, window, cx))
             })
+            .on_mouse_down(
+                MouseButton::Right,
+                menu(HitMenu::Song(Box::new(track.clone())), &me),
+            )
             .aria_position_in_set(place + 1)
             .aria_size_of_set(total)
-            .aria_description(t!("search-outside-opens", source = outside.name))
+            .aria_description(t!("search-outside-plays", source = outside.name))
     }
 
     /// Whether `hit` is the song or station loaded in the player now, playing or paused.

@@ -204,7 +204,7 @@ impl Tracks for ShelfTracks {
         let streaming = track
             .id
             .as_ref()
-            .is_some_and(|id| Shelf::of_track(id) == Shelf::Streaming);
+            .is_some_and(|id| Shelf::of_track(id) == Some(Shelf::Streaming));
         let undated = streaming
             && Sonora::global(cx)
                 .session
