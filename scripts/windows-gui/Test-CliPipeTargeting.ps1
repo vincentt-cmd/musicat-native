@@ -57,7 +57,7 @@ function Test-NothingReceived($lines) { -not ($lines -match '^received \{') -and
 function Test-Abandoned($lines) { (Test-NothingReceived $lines) -and ($lines -contains 'received abandon') }
 # A test handle like Connect-MusicatTest's, pointing at a disposable process instead of Musicat.
 function New-FakeTest([int]$ProcessId) {
-    [pscustomobject]@{ ProcessId = $ProcessId; Hwnd = [IntPtr]::Zero; ExePath = 'C:\fake\debug\sonora.exe'; IsolationVerified = $false; IsolationDetail = 'test' }
+    [pscustomobject]@{ ProcessId = $ProcessId; Hwnd = [IntPtr]::Zero; ExePath = 'C:\fake\debug\sonora.exe'; IsolationRequested = $false; IsolationVerified = $false; IsolationDetail = 'test' }
 }
 $setVolume = (ConvertTo-MusicatRequest -Command volume -Arguments '33').Body
 

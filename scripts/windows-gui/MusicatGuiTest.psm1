@@ -10,10 +10,15 @@
 # commands sent over the instance pipe only after Windows confirms that the selected test process
 # serves it, with their effect verified (Invoke-MusicatCli), and capture by window handle
 # (Save-MusicatScreenshot). On the GPUI build tested on 2026-12-07, Invoke and Expand/Collapse
-# made Musicat the foreground window, so UI Automation actions and automatic launch and shutdown
-# run only in an isolated Windows environment that Test-MusicatIsolation verifies. Asking for one
-# with -IsolatedSession is a request, never proof: when the check fails, the action is Blocked
-# before anything is sent.
+# made Musicat the foreground window, so UI Automation actions run only for a handle connected with
+# -IsolatedSession, and only while Test-MusicatIsolation verifies the environment for that
+# process. It is asked again immediately before every action; a check that passed earlier never
+# lets a later action through. When it fails, the action is Blocked before anything is sent.
+#
+# The helpers only attach to a Musicat instance someone already started; they never launch or
+# stop one. A debug build shares one instance pipe and one profile folder with the person's own
+# Musicat, a release build hands a second launch over to the running instance, and neither path
+# has been validated end to end.
 #
 # Connect-MusicatTest also lints the calling script for desktop-input, focus, screen-copy and
 # clipboard APIs (see $ForbiddenPatterns) and refuses to run when it finds one. That is a lint
@@ -27,8 +32,8 @@ if (-not ('MusicatGui.Native' -as [type])) {
 using System;
 using System.Runtime.InteropServices;
 namespace MusicatGui {
-  // Read-only window queries, PrintWindow, and a launch that asks Windows not to activate the
-  // new window. Deliberately no input, focus, z-order or clipboard calls.
+  // Read-only window queries and PrintWindow. Deliberately no process launch, input, focus,
+  // z-order or clipboard calls.
   public static class Native {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
@@ -72,30 +77,6 @@ namespace MusicatGui {
       return found;
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct STARTUPINFO {
-      public int cb; public string lpReserved, lpDesktop, lpTitle;
-      public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
-      public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    static extern bool CreateProcessW(string app, System.Text.StringBuilder cmd, IntPtr pa, IntPtr ta,
-      bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
-    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
-
-    // Starts exe with SW_SHOWNOACTIVATE as its first show command and returns its process id.
-    public static int StartWithoutActivation(string exe, string cwd) {
-      var si = new STARTUPINFO(); si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
-      si.dwFlags = 0x1; si.wShowWindow = 4;
-      PROCESS_INFORMATION pi;
-      var cmd = new System.Text.StringBuilder("\"" + exe + "\"");
-      if (!CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, cwd, ref si, out pi))
-        throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-      CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
-      return pi.dwProcessId;
-    }
   }
 }
 "@
@@ -121,7 +102,6 @@ $script:WireVersion = 2
 # follow); this line is an envelope of protocol version 0, which it answers with a version
 # failure and nothing else. Pinned by a test in crates/cli/src/wire.rs.
 $script:AbandonLine = '{"v":0,"body":null}'
-$script:Launched = @{}
 # Patterns verified not to raise the Musicat window, which may run on the normal desktop. Empty
 # until a GPUI build passes Test-BackgroundSafety.ps1 for a pattern; add it here only then.
 $script:BackgroundSafePatterns = @()
@@ -138,11 +118,11 @@ function Test-GuiSafetyText {
 }
 
 function Test-GuiSafetyFile {
-    <# Lints script files for forbidden APIs. Returns the findings; empty means safe. #>
+    <# Lints script files for forbidden APIs. Returns the findings; empty means safe. Throws when a path is missing or a file cannot be read, so a failed lint never reads as clean. #>
     param([Parameter(Mandatory)][string[]]$Path)
-    foreach ($f in (Get-ChildItem -Path $Path -Recurse -File -Include *.ps1, *.psm1, *.psd1, *.cs)) {
+    foreach ($f in (Get-ChildItem -LiteralPath $Path -Recurse -File -Include *.ps1, *.psm1, *.psd1, *.cs -ErrorAction Stop)) {
         if ($f.FullName -eq $PSCommandPath) { continue }
-        Test-GuiSafetyText -Text (Get-Content -Raw -LiteralPath $f.FullName) -Source $f.FullName
+        Test-GuiSafetyText -Text ([string](Get-Content -Raw -LiteralPath $f.FullName -ErrorAction Stop)) -Source $f.FullName
     }
 }
 
@@ -170,11 +150,23 @@ function Get-ForegroundProcessId {
     [int]$pid_
 }
 
+function Test-ActionIsolation {
+    # Asks again, now, whether UI Automation actions may run against this handle: it must have been
+    # connected with -IsolatedSession, and Test-MusicatIsolation must verify the environment for its
+    # process at this moment. The result at connect time is never reused.
+    param($Test)
+    $asked = $Test.PSObject.Properties['IsolationRequested']
+    if (-not ($asked -and $asked.Value)) { return [pscustomobject]@{ Verified = $false; Detail = 'normal desktop: -IsolatedSession was not requested' } }
+    try { Test-MusicatIsolation -TargetProcessId $Test.ProcessId }
+    catch { [pscustomobject]@{ Verified = $false; Detail = "isolation not verified: $($_.Exception.Message)" } }
+}
+
 function Assert-NotForeground {
     # Throws when the Musicat test instance has become the foreground window. Nothing here should
-    # cause that, so it means the app raised itself in response to an action; the run stops.
+    # cause that, so it means the app raised itself in response to an action; the run stops. Only a
+    # handle whose isolation verifies now is exempt.
     param($Test, [string]$After)
-    if ($Test.IsolationVerified) { return }
+    if ((Test-ActionIsolation $Test).Verified) { return }
     if ((Get-ForegroundProcessId) -eq $Test.ProcessId) {
         $fg = [MusicatGui.Native]::GetForegroundWindow()
         $which = if ($fg -eq $Test.Hwnd) { 'the Musicat app window' } else { "another Musicat window (class $([MusicatGui.Native]::ClassOf($fg)))" }
@@ -232,9 +224,10 @@ function Test-MusicatIsolation {
 function Connect-MusicatTest {
     <#
     Attaches to the already-running Musicat test instance with this process id and returns the
-    handle every other helper takes. -IsolatedSession asks for UI Automation actions; they are
-    allowed only when Test-MusicatIsolation verifies the environment. Refuses when the calling
-    script names a forbidden API.
+    handle every other helper takes. -IsolatedSession asks for UI Automation actions; each one
+    runs only if Test-MusicatIsolation verifies the environment for this process right before it.
+    IsolationVerified records the check at connect time and is never used to allow an action.
+    Refuses when the calling script names a forbidden API.
     #>
     param([Parameter(Mandatory)][int]$ProcessId, [switch]$IsolatedSession)
     Assert-CallerIsSafe
@@ -249,54 +242,6 @@ function Connect-MusicatTest {
         Class = [MusicatGui.Native]::ClassOf($hwnd); ExePath = $proc.Path
         IsolationRequested = [bool]$IsolatedSession; IsolationVerified = $isolation.Verified; IsolationDetail = $isolation.Detail
     }
-}
-
-function Start-MusicatTest {
-    <#
-    Launches a test build and connects to it, only in a verified isolated environment. On the
-    normal desktop it is Blocked: a debug build shares one instance pipe and one profile folder
-    with the person's own Musicat, so a second launch hands over to their session and can raise
-    it, and there is no way to quit without input. Start the test instance yourself and pass its
-    -ProcessId to Connect-MusicatTest. Reads Musicat backend settings from -EnvFile into this
-    process's environment for the child, never printing them.
-    #>
-    param([Parameter(Mandatory)][string]$ExePath, [string]$WorkingDirectory = (Split-Path $ExePath), [string]$EnvFile)
-    Assert-CallerIsSafe
-    $isolation = Test-MusicatIsolation
-    if (-not $isolation.Verified) {
-        throw "Blocked: automatic launch is disabled on the normal desktop ($($isolation.Detail)). Start the test instance yourself and connect with -ProcessId."
-    }
-    $running = @(Get-CimInstance Win32_Process -Filter "Name='sonora.exe'" | Where-Object { $_.ExecutablePath -like '*\debug\sonora.exe' })
-    if ($running.Count) { throw "A debug Musicat instance is already running (pid $($running.ProcessId -join ', ')). Connect to it instead." }
-    if ($EnvFile) {
-        foreach ($line in Get-Content -LiteralPath $EnvFile) {
-            if ($line -match '^VITE_MUSICAT_SUPABASE_URL=(.+)$') { $env:MUSICAT_SUPABASE_URL = $Matches[1].Trim() }
-            if ($line -match '^VITE_MUSICAT_SUPABASE_KEY=(.+)$') { $env:MUSICAT_SUPABASE_KEY = $Matches[1].Trim() }
-        }
-    }
-    $before = Get-ForegroundProcessId
-    $id = [MusicatGui.Native]::StartWithoutActivation($ExePath, $WorkingDirectory)
-    $script:Launched[$id] = $true
-    $deadline = (Get-Date).AddSeconds(30)
-    while ((Get-Date) -lt $deadline -and [MusicatGui.Native]::AppWindowOf($id) -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 250 }
-    $test = Connect-MusicatTest -ProcessId $id -IsolatedSession
-    if ((Get-ForegroundProcessId) -eq $id -and $before -ne $id) {
-        Write-Warning "Musicat took the foreground at launch despite SW_SHOWNOACTIVATE."
-    }
-    $test
-}
-
-function Stop-MusicatTest {
-    <# Ends a test instance that Start-MusicatTest launched here, in a verified isolated environment. Refuses any other. #>
-    param([Parameter(Mandatory)]$Test)
-    if (-not (Test-MusicatIsolation -TargetProcessId $Test.ProcessId).Verified) {
-        throw "Blocked: automatic shutdown is disabled on the normal desktop; leaving pid $($Test.ProcessId) running."
-    }
-    if (-not $script:Launched.ContainsKey($Test.ProcessId)) {
-        throw "Pid $($Test.ProcessId) was not launched by Start-MusicatTest here; leaving it running."
-    }
-    Stop-Process -Id $Test.ProcessId
-    $script:Launched.Remove($Test.ProcessId)
 }
 
 function Find-MusicatElement {
@@ -336,6 +281,13 @@ function Invoke-MusicatAction {
     $label = "$Pattern '$Name'" + $(if ($ControlType) { " [$ControlType]" } else { '' }) + $(if ($Index) { " #$Index" } else { '' })
     $result = { param($s, $d) [pscustomobject]@{ Action = $label; Status = $s; Detail = $d } }
     Assert-NotForeground $Test 'before the action'
+    $kind = $Pattern -replace '^(Expand|Collapse)$', 'ExpandCollapse' -replace '^Scroll(Down|Up)$', 'Scroll'
+    $safe = $kind -in $script:BackgroundSafePatterns
+    $blocked = { param($why) & $result 'Blocked' "UI Automation $kind can raise the Musicat window, so it runs only in a verified isolated environment; $why" }
+    if (-not $safe) {
+        $iso = Test-ActionIsolation $Test
+        if (-not $iso.Verified) { return & $blocked $iso.Detail }
+    }
     $els = @(Find-MusicatElement -Test $Test -Name $Name -ControlType $ControlType)
     if ($els.Count -le $Index) { return & $result 'Blocked' 'control not found in the test window' }
     $el = $els[$Index]
@@ -351,9 +303,10 @@ function Invoke-MusicatAction {
     if (-not $el.TryGetCurrentPattern($id, [ref]$obj)) {
         return & $result 'Blocked' "control does not support the UI Automation $Pattern pattern; needs an isolated session"
     }
-    $kind = $Pattern -replace '^(Expand|Collapse)$', 'ExpandCollapse' -replace '^Scroll(Down|Up)$', 'Scroll'
-    if (-not $Test.IsolationVerified -and $kind -notin $script:BackgroundSafePatterns) {
-        return & $result 'Blocked' "UI Automation $kind can raise the Musicat window, so it runs only in a verified isolated environment; $($Test.IsolationDetail)"
+    # asked again immediately before the call, since isolation can be lost while the control is found
+    if (-not $safe) {
+        $iso = Test-ActionIsolation $Test
+        if (-not $iso.Verified) { return & $blocked $iso.Detail }
     }
     try {
         switch ($Pattern) {
@@ -521,5 +474,5 @@ function Save-MusicatScreenshot {
     [pscustomobject]@{ Status = 'Unavailable'; Method = $null; Detail = $why }
 }
 
-Export-ModuleMember -Function Connect-MusicatTest, Start-MusicatTest, Stop-MusicatTest, Find-MusicatElement,
+Export-ModuleMember -Function Connect-MusicatTest, Find-MusicatElement,
     Invoke-MusicatAction, Invoke-MusicatCli, ConvertTo-MusicatRequest, Send-MusicatPipeRequest, Save-MusicatScreenshot, Test-MusicatIsolation, Test-GuiSafetyText, Test-GuiSafetyFile, Get-ForegroundProcessId

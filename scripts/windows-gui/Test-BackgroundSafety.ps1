@@ -7,7 +7,7 @@
 # - a UI Automation action is Blocked, even with -IsolatedSession alone or with a copied isolation
 #   configuration;
 # - an unsupported pattern stops as Blocked;
-# - automatic launch and shutdown are refused on the normal desktop, starting and stopping nothing;
+# - the helpers only attach: they export no launch or shutdown command and start or stop nothing;
 # - the lint refuses a script that names a forbidden API.
 #   pwsh scripts/windows-gui/Test-BackgroundSafety.ps1 -ProcessId <pid> [-OutDir dir] [-LegacyScripts dir]
 param([Parameter(Mandatory)][int]$ProcessId, [string]$OutDir = (Join-Path $env:TEMP 'musicat-gui-selftest'), [string]$LegacyScripts)
@@ -113,15 +113,9 @@ try {
 $a = Step 'toggle' { Invoke-MusicatAction -Test $t -Name 'Songs' -ControlType Button -Pattern Toggle -Verify { $false } }
 Add-Result 'unsupported pattern (Toggle on a button) stops as Blocked' (Pass ($a.Status -eq 'Blocked' -and $a.Detail -match 'does not support')) $a.Detail
 
-# Automatic launch and shutdown are refused on the normal desktop and start or stop nothing.
-$before = @(Get-Process sonora -ErrorAction SilentlyContinue).Id | Sort-Object
-$launch = Step 'launch' { try { Start-MusicatTest -ExePath $t.ExePath | Out-Null; 'launched' } catch { $_.Exception.Message } }
-$shutdown = Step 'shutdown' { try { Stop-MusicatTest -Test $t; 'stopped' } catch { $_.Exception.Message } }
-Start-Sleep 2
-$after = @(Get-Process sonora -ErrorAction SilentlyContinue).Id | Sort-Object
-$same = ($before -join ',') -eq ($after -join ',')
-Add-Result 'automatic launch is refused on the normal desktop' (Pass ($launch -match '^Blocked' -and $same)) "$launch; sonora pids before [$($before -join ',')] after [$($after -join ',')]"
-Add-Result 'automatic shutdown is refused on the normal desktop' (Pass ($shutdown -match '^Blocked' -and $same -and (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue))) $shutdown
+# The helpers only attach to a running instance: nothing launches or stops one.
+$lifecycle = @((Get-Module MusicatGuiTest).ExportedFunctions.Keys | Where-Object { $_ -match '^(Start|Stop)-' })
+Add-Result 'helpers export no launch or shutdown command' (Pass (-not $lifecycle.Count)) ($lifecycle -join ', ')
 
 # The lint refuses a script that names a forbidden API, before touching Musicat.
 $bad = Join-Path $OutDir 'forbidden-probe.ps1'
