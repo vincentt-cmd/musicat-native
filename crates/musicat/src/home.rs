@@ -53,6 +53,7 @@ impl MusicatClient {
         .map(|(title, items)| GenreSection {
             title: title.to_owned(),
             items,
+            more: None,
         })
         .collect();
         Ok(HomeFeed {
