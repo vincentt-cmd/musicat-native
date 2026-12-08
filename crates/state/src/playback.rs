@@ -1411,9 +1411,13 @@ impl Playback {
                 self.resume_ready = false;
                 self.pass_over(&track, "toast-track-outside-off", Start::Pick, cx);
             }
-            // play asks for it again, and the switch turns that down with a toast
+            // The engine goes with its listener, as on an output rebuild, so an event it queued
+            // for the fetch just stopped, such as a `Loading`, never lands on the held song.
+            // Play loads it afresh through the switch, which turns that down with a toast.
             (SwitchedOff::Hold, Some(_)) => {
                 self.load = None;
+                self.outside_task = None;
+                retire(self.outside_engine.take().map(|engine| engine.player));
                 let at = self.live_position();
                 self.hold(at, cx);
             }
@@ -5170,7 +5174,7 @@ enum SwitchedOff {
     /// is passed over.
     PassOver,
     /// The outside song heard but being fetched again, as after a quality change, has that fetch
-    /// stopped and stays paused where it stood.
+    /// stopped with the guest engine and its events, and stays paused where it stood.
     Hold,
     /// The outside song heard plays on, and only what was fetched ahead behind it goes.
     Unfetch,
