@@ -622,6 +622,15 @@ impl Session {
         admitted_in(&self.kinds(), index)
     }
 
+    /// Whether the account slot `slug` may carry the app, so a switch to it can be refused
+    /// before anything waits on it. An unknown slug is not admitted.
+    pub fn admits_slug(&self, slug: &str) -> bool {
+        self.providers
+            .iter()
+            .position(|provider| provider.slug() == slug)
+            .is_some_and(|index| self.admits(index))
+    }
+
     /// Whether the session is on an account the app may run on, whatever its state. A
     /// local-only run or another provider's account is not, once an identity provider exists.
     pub fn on_identity(&self) -> bool {
