@@ -1372,9 +1372,10 @@ impl Playback {
     }
 
     /// Follows the setting that lets songs of outside services be asked for. Turned off, nothing
-    /// new reaches the service: an outside song still loading is stopped and passed over, and
-    /// whatever the guest engine fetched or is fetching ahead is dropped. A song already playing
-    /// or paused plays on until it ends or the listener moves on.
+    /// new reaches the service: an outside song still loading, or held paused for a resume not
+    /// yet asked for, is stopped and passed over, and whatever the guest engine fetched or is
+    /// fetching ahead is dropped. A song already heard plays on, or stays paused, until it ends
+    /// or the listener moves on.
     fn allow_outside(&mut self, allowed: bool, cx: &mut Context<Self>) {
         self.outside_allowed = allowed;
         if allowed {
@@ -1388,7 +1389,11 @@ impl Playback {
             self.preloaded = None;
         }
         let outside = self.lane() == Some(Lane::Outside);
-        let cut = switched_off(outside, self.state == PlaybackState::Loading);
+        let cut = switched_off(
+            outside,
+            self.state == PlaybackState::Loading,
+            self.resume_ready,
+        );
         if let Some(engine) = self.engine_of(Lane::Outside) {
             match cut {
                 SwitchedOff::PassOver | SwitchedOff::Stop => engine.stop(),
@@ -1399,6 +1404,7 @@ impl Playback {
             && let Some(track) = self.track.clone()
         {
             self.load = None;
+            self.resume_ready = false;
             return self.pass_over(&track, "toast-track-outside-off", Start::Pick, cx);
         }
         cx.notify();
@@ -3226,11 +3232,13 @@ impl Playback {
         }
     }
 
+    /// Loads the current track again at `at`. An outside song's engine may have been retired
+    /// while it was paused, as an output rebuild does, and its load builds it again.
     fn reload_and_seek(&mut self, at: Duration, cx: &mut Context<Self>) {
         let Some(track) = self.track.clone() else {
             return;
         };
-        if self.active_engine().is_none() {
+        if !reloads_without(self.lane(), self.active_engine().is_some()) {
             return;
         }
         self.load_from(&track, at, Start::Pick, cx);
@@ -5143,7 +5151,8 @@ fn reloads_after_retune(refetch: bool, outside: bool, outside_allowed: bool) -> 
 /// What turning the outside switch off does to the guest engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SwitchedOff {
-    /// The outside song still loading is stopped before its fetch lands and is passed over.
+    /// The outside song still loading, or held paused for a resume not yet asked for, is
+    /// stopped before its fetch lands and is passed over.
     PassOver,
     /// The outside song heard plays on, and only what was fetched ahead behind it goes.
     Unfetch,
@@ -5151,14 +5160,21 @@ enum SwitchedOff {
     Stop,
 }
 
-/// What turning the outside switch off does, given whether the current song is an outside one
-/// and whether it is still loading.
-fn switched_off(outside: bool, loading: bool) -> SwitchedOff {
-    match (outside, loading) {
+/// What turning the outside switch off does, given whether the current song is an outside one,
+/// whether it is still loading, and whether it is `held` paused for a resume, which the engine
+/// may still be fetching and nobody has heard since.
+fn switched_off(outside: bool, loading: bool, held: bool) -> SwitchedOff {
+    match (outside, loading || held) {
         (true, true) => SwitchedOff::PassOver,
         (true, false) => SwitchedOff::Unfetch,
         (false, _) => SwitchedOff::Stop,
     }
+}
+
+/// Whether the track loaded now on `lane` can be loaded again while its engine is `up` or not.
+/// The guest engine is built by the load itself, so an outside song reloads without one.
+fn reloads_without(lane: Option<Lane>, up: bool) -> bool {
+    up || lane == Some(Lane::Outside)
 }
 
 /// Whether a request for `id` may reach its service while the outside switch reads
@@ -5176,7 +5192,8 @@ mod tests {
 
     use super::{
         DEFAULT_UNMUTE_VOLUME, Lane, LiveClock, MuteMemory, SwitchedOff, VOLUME_STEP, gain,
-        may_request, reloads_after_retune, seek_target, switched_off, volume_after,
+        may_request, reloads_after_retune, reloads_without, seek_target, switched_off,
+        volume_after,
     };
 
     /// A quality change reloads a YouTube Music song through the guest engine, whose pending
@@ -5206,10 +5223,24 @@ mod tests {
     /// only its fetch-ahead dropped, and an idle guest engine lets go of everything it holds.
     #[test]
     fn the_outside_switch_stops_what_is_not_yet_heard() {
-        assert_eq!(switched_off(true, true), SwitchedOff::PassOver);
-        assert_eq!(switched_off(true, false), SwitchedOff::Unfetch);
-        assert_eq!(switched_off(false, true), SwitchedOff::Stop);
-        assert_eq!(switched_off(false, false), SwitchedOff::Stop);
+        assert_eq!(switched_off(true, true, false), SwitchedOff::PassOver);
+        assert_eq!(switched_off(true, false, false), SwitchedOff::Unfetch);
+        assert_eq!(switched_off(false, true, false), SwitchedOff::Stop);
+        assert_eq!(switched_off(false, false, false), SwitchedOff::Stop);
+        // a paused hold reads as paused before the engine says it is loading, and is unheard
+        assert_eq!(switched_off(true, false, true), SwitchedOff::PassOver);
+        assert_eq!(switched_off(false, false, true), SwitchedOff::Stop);
+    }
+
+    /// A paused outside song whose engine an output rebuild retired still resumes, since its
+    /// load builds the engine again, while a track of a lane whose engine is down does not.
+    #[test]
+    fn a_paused_outside_song_reloads_without_its_engine() {
+        assert!(reloads_without(Some(Lane::Outside), false));
+        assert!(!reloads_without(Some(Lane::Account), false));
+        assert!(!reloads_without(Some(Lane::Local), false));
+        assert!(!reloads_without(None, false));
+        assert!(reloads_without(Some(Lane::Account), true));
     }
 
     /// The outside switch is read when a load is dispatched, not when it was scheduled: a
