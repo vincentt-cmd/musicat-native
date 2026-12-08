@@ -4087,7 +4087,11 @@ impl Playback {
             self.preloaded = None;
         }
         // the song playing is reloaded by its own engine alone
-        let reload = reloads_after_retune(refetch, self.lane() == Some(Lane::Outside));
+        let reload = reloads_after_retune(
+            refetch,
+            self.lane() == Some(Lane::Outside),
+            self.outside_allowed,
+        );
         if self
             .local_engine
             .as_ref()
@@ -5124,12 +5128,15 @@ fn seek_target(at: Duration, total: Duration, forward: bool) -> Duration {
 /// Which engine reloads the current song after the engines took new settings: none unless the
 /// new ask dropped what they fetched, the guest engine for an outside song, since its fetch went
 /// too, and the account's engine otherwise, as it always has. Never both, or one song is fetched
-/// twice.
-fn reloads_after_retune(refetch: bool, outside: bool) -> Option<Lane> {
-    match (refetch, outside) {
-        (false, _) => None,
-        (true, true) => Some(Lane::Outside),
-        (true, false) => Some(Lane::Account),
+/// twice. With the outside switch off an outside song is not reloaded at all: reloading would
+/// ask the service again, and refused, cut short a song that may play to its end. It plays on
+/// as fetched, and the guest engine takes the new ask on its next permitted load.
+fn reloads_after_retune(refetch: bool, outside: bool, outside_allowed: bool) -> Option<Lane> {
+    match (refetch, outside, outside_allowed) {
+        (false, _, _) => None,
+        (true, true, true) => Some(Lane::Outside),
+        (true, true, false) => None,
+        (true, false, _) => Some(Lane::Account),
     }
 }
 
@@ -5176,10 +5183,22 @@ mod tests {
     /// fetch the new ask dropped, and through that engine alone.
     #[test]
     fn a_retune_reloads_the_song_through_its_own_engine() {
-        assert_eq!(reloads_after_retune(true, true), Some(Lane::Outside));
-        assert_eq!(reloads_after_retune(true, false), Some(Lane::Account));
-        assert_eq!(reloads_after_retune(false, true), None);
-        assert_eq!(reloads_after_retune(false, false), None);
+        assert_eq!(reloads_after_retune(true, true, true), Some(Lane::Outside));
+        assert_eq!(reloads_after_retune(true, false, true), Some(Lane::Account));
+        assert_eq!(
+            reloads_after_retune(true, false, false),
+            Some(Lane::Account)
+        );
+        assert_eq!(reloads_after_retune(false, true, true), None);
+        assert_eq!(reloads_after_retune(false, false, true), None);
+    }
+
+    /// With the outside switch off, a quality change neither reloads the outside song still
+    /// playing out, which would ask the service again and, refused, cut it short, nor reloads
+    /// it through the account's engine.
+    #[test]
+    fn a_retune_with_the_switch_off_lets_an_outside_song_finish() {
+        assert_eq!(reloads_after_retune(true, true, false), None);
     }
 
     /// Turning the outside switch off never lets a song start that was not yet heard: one still

@@ -780,8 +780,10 @@ async fn engine_loop<F: Fetch>(
                         segued = None;
                         waiting = None;
                         preloading = None;
-                        // a join already crossed leaves the current track there until its watch
-                        // takes it, and that one plays on
+                        // A join already crossed leaves the current track there until its watch
+                        // takes it, and that one plays on. Its first samples are already queued
+                        // behind the end of the one heard, so no unfetch can take it back: an
+                        // engine that must keep a next song from starting never lines one up.
                         ahead.take_if(|(id, _)| Some(&*id) != current.as_ref());
                         jobs.send(Job::Unqueue).ok();
                     }

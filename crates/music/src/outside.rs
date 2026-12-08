@@ -78,8 +78,13 @@ impl Player for RoutedPlayer {
         self.inner.load_paused_at(&self.inside(track_id)?, at)
     }
 
-    fn preload(&self, track_id: &TrackId, segue: bool) -> Result<()> {
-        self.inner.preload(&self.inside(track_id)?, segue)
+    /// Fetches ahead but never lines a song up for a gapless join. Once the decoder crosses into
+    /// a joined song, its first samples are already queued behind the end of the one heard, and
+    /// turning the outside switch off could no longer keep it from starting. Each next song waits
+    /// for the queue to move on at the end instead, which asks the switch again, at the cost of
+    /// the short gap a normal load takes.
+    fn preload(&self, track_id: &TrackId, _segue: bool) -> Result<()> {
+        self.inner.preload(&self.inside(track_id)?, false)
     }
 
     fn unline(&self) {
@@ -318,6 +323,47 @@ mod tests {
         async fn next(&mut self) -> Option<PlaybackEvent> {
             self.0.pop_front()
         }
+    }
+
+    /// A segue preload reaches the guest engine as a plain fetch ahead, so its decoder never
+    /// crosses into a song that was not yet heard when the switch went off.
+    #[test]
+    fn the_guest_engine_never_lines_up_a_gapless_join() {
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let player = RoutedPlayer {
+            service: "youtube",
+            inner: Box::new(Recording(asked.clone())),
+        };
+        player
+            .preload(&TrackId::outside("youtube", "next"), true)
+            .unwrap();
+        player
+            .preload(&TrackId::outside("youtube", "later"), false)
+            .unwrap();
+        assert_eq!(
+            *asked.lock().unwrap(),
+            vec![(video("next"), false), (video("later"), false)]
+        );
+    }
+
+    /// Records every preload it is asked for, with its segue flag.
+    struct Recording(Arc<std::sync::Mutex<Vec<(TrackId, bool)>>>);
+
+    impl Player for Recording {
+        fn load(&self, _: &TrackId, _: Duration, _: bool) -> Result<()> {
+            Ok(())
+        }
+        fn load_paused_at(&self, _: &TrackId, _: Duration) -> Result<()> {
+            Ok(())
+        }
+        fn preload(&self, id: &TrackId, segue: bool) -> Result<()> {
+            self.0.lock().unwrap().push((id.clone(), segue));
+            Ok(())
+        }
+        fn play(&self) {}
+        fn pause(&self) {}
+        fn seek(&self, _: Duration) {}
+        fn set_gain(&self, _: f32) {}
     }
 
     struct Silent;
