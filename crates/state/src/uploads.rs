@@ -839,13 +839,7 @@ impl Uploads {
     fn forget(&mut self, item: &UploadItem, _cx: &mut Context<Self>) {
         let destination = self.destination.clone().unwrap_or_default();
         let database = self.database.clone();
-        let left = match item.step {
-            Step::Done { .. } => Vec::new(),
-            _ => [item.audio_key.clone(), item.cover_key.clone()]
-                .into_iter()
-                .flatten()
-                .collect(),
-        };
+        let left = left_over(item);
         let id = item.id.clone();
         drop(self.on_disk(move || {
             delete_item(&database, &destination, &id, &left)
@@ -1613,6 +1607,19 @@ fn note_orphans(database: &Database, destination: &str, keys: &[String]) -> Resu
     Ok(())
 }
 
+/// The storage keys a dropped item leaves that no library row uses. Once its audio is stored,
+/// the row may already be written even though the answer never came back, so its keys are
+/// left out rather than marked for cleanup.
+fn left_over(item: &UploadItem) -> Vec<String> {
+    if matches!(item.step, Step::Done { .. }) || item.audio_stored {
+        return Vec::new();
+    }
+    [item.audio_key.clone(), item.cover_key.clone()]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1678,5 +1685,17 @@ mod tests {
         flow.reserve(&item("a", "same")).unwrap();
         assert!(flow.reserve(&item("b", "same")).is_none());
         assert!(flow.reserve(&item("c", "other")).is_some());
+    }
+
+    #[test]
+    fn a_removed_upload_whose_row_may_exist_leaves_no_keys_for_cleanup() {
+        let mut item = item("a", "aa");
+        item.audio_key = Some("audio/a.flac".into());
+        item.cover_key = Some("cover/a.jpg".into());
+        item.step = Step::Waiting;
+        assert_eq!(left_over(&item), ["audio/a.flac", "cover/a.jpg"]);
+        // a stop after the library write was sent leaves it waiting with its audio stored
+        item.audio_stored = true;
+        assert!(left_over(&item).is_empty());
     }
 }
