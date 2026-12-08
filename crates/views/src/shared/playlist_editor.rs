@@ -6,7 +6,9 @@ use gpui::{
 use i18n::t;
 use music::features::{FolderEdits, OutsideInPlaylists, PlaylistCovers};
 use music::{Filed, ItemId, Playlist, Track, TrackId};
-use state::{Addition, CoverEdit, Leaving, Outcome, Shelf, Sonora, Toasts, cover_problem};
+use state::{
+    Addition, CoverEdit, Leaving, Outcome, QueuePlan, Shelf, Sonora, Toasts, cover_problem,
+};
 use ui::{
     ActiveTheme as _, Artwork, Button, Field, Form, Input, Modal, ModalFocus, PinKind, TabBar,
 };
@@ -277,40 +279,20 @@ impl PlaylistEditor {
     }
 }
 
-/// How many places of songs the queue holds more than once a playlist of the account leaves out,
-/// keeping each song at its first place. `None` when there are none, or the account's playlists
-/// take a song twice.
-fn left_out(songs: &[Track], cx: &App) -> Option<usize> {
-    let client = Sonora::global(cx).session.read(cx).client()?;
-    if client.playlist_repeats() {
-        return None;
-    }
-    let distinct = songs
-        .iter()
-        .filter_map(|song| song.id.as_ref())
-        .collect::<std::collections::HashSet<_>>()
-        .len();
-    let repeats = songs.len() - distinct;
-    (repeats > 0).then_some(repeats)
-}
-
-/// How many outside songs of the queue the account's playlists cannot hold, said before the
-/// playlist is made rather than lost on the way.
-fn kept_out(songs: &[Track], cx: &App) -> Option<usize> {
+/// How the queue's songs would go into a new playlist of the account, worked out as the save
+/// works it out, so the dialog warns about exactly what the save leaves out. `None` while
+/// signed out.
+fn queue_plan(songs: &[Track], cx: &App) -> Option<QueuePlan> {
     let session = Sonora::global(cx).session.read(cx);
+    let client = session.client()?;
     let outside = session
         .features_of(Shelf::Streaming)
         .get::<dyn OutsideInPlaylists>();
-    let count = songs
-        .iter()
-        .filter_map(|song| song.id.as_ref()?.service())
-        .filter(|service| {
-            !outside
-                .as_ref()
-                .is_some_and(|outside| outside.takes(service))
-        })
-        .count();
-    (count > 0).then_some(count)
+    Some(QueuePlan::of(
+        songs.to_vec(),
+        |service| outside.as_ref().is_some_and(|it| it.takes(service)),
+        client.playlist_repeats(),
+    ))
 }
 
 impl PlaylistEditor {
@@ -480,10 +462,13 @@ impl Render for PlaylistEditor {
         let imports = self.imports(&edit, shelves.is_some(), cx);
         let detail = match &edit {
             Edit::SaveQueue(songs) => {
-                let repeats =
-                    left_out(songs, cx).map(|count| t!("playlist-queue-repeats", count = count));
+                let plan = queue_plan(songs, cx);
+                let (folded, unsupported) = plan
+                    .as_ref()
+                    .map_or((0, 0), |plan| (plan.folded(), plan.unsupported));
+                let repeats = (folded > 0).then(|| t!("playlist-queue-repeats", count = folded));
                 let outside =
-                    kept_out(songs, cx).map(|count| t!("playlist-queue-outside", count = count));
+                    (unsupported > 0).then(|| t!("playlist-queue-outside", count = unsupported));
                 match (repeats, outside) {
                     (Some(repeats), Some(outside)) => Some(format!("{repeats} {outside}").into()),
                     (repeats, outside) => repeats.or(outside),

@@ -640,8 +640,9 @@ impl MusicatClient {
             .await
         {
             Ok(_) => Ok(()),
+            // the add function may well be there, so its flag is left alone: clearing it would
+            // number new uploads against the uploads alone, ahead of the songs after them
             Err(error) if Refused::of(&error).is_some_and(Refused::missing) => {
-                self.item_call_missing().store(true, Ordering::Relaxed);
                 Err(error.context("this musicat project cannot reorder songs of other services"))
             }
             Err(error) => Err(error.context("musicat did not keep the order")),

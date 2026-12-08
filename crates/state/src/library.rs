@@ -505,6 +505,21 @@ async fn put_songs(
     }
 }
 
+/// `rows` with each outside song replaced by the row `saved` holds for it, the text the playlist
+/// keeps, which is what an Undo has to send back. A row `saved` lacks stays as it was.
+fn with_saved(rows: Vec<Track>, saved: &[Track]) -> Vec<Track> {
+    rows.into_iter()
+        .map(|row| match is_outside(&row) {
+            false => row,
+            true => saved
+                .iter()
+                .find(|kept| kept.id == row.id)
+                .cloned()
+                .unwrap_or(row),
+        })
+        .collect()
+}
+
 fn is_outside(song: &Track) -> bool {
     song.id.as_ref().is_some_and(TrackId::is_outside)
 }
@@ -908,16 +923,47 @@ impl SavedQueue {
     }
 }
 
-/// `tracks` with each song at its first place only, and how many later places were left out.
-fn once(tracks: Vec<Track>) -> (Vec<Track>, usize) {
-    let total = tracks.len();
-    let mut seen = HashSet::new();
-    let kept: Vec<Track> = tracks
-        .into_iter()
-        .filter(|track| track.id.clone().is_some_and(|id| seen.insert(id)))
-        .collect();
-    let folded = total - kept.len();
-    (kept, folded)
+/// How the queue's songs go into a new playlist of the account, worked out the same way for the
+/// dialog that warns and for the save that does it.
+#[derive(Debug, Default)]
+pub struct QueuePlan {
+    /// The songs that are sent, in order, each with how many later places of it are left out
+    /// because the account's playlists hold a song once.
+    pub songs: Vec<(Track, usize)>,
+    /// Outside songs of a service the account's playlists cannot hold, every place counted.
+    /// They are never sent, and never counted as repeats.
+    pub unsupported: usize,
+}
+
+impl QueuePlan {
+    /// Splits `tracks` into what is sent and what the account cannot hold. `takes` answers
+    /// whether outside songs of a service can go in, and `repeats` whether a playlist holds a
+    /// song more than once; when it does not, each song keeps its first place only.
+    pub fn of(tracks: Vec<Track>, takes: impl Fn(&str) -> bool, repeats: bool) -> Self {
+        let mut plan = Self::default();
+        let mut places: HashMap<TrackId, usize> = HashMap::new();
+        for track in tracks {
+            let Some(id) = track.id.clone() else {
+                continue;
+            };
+            if id.service().is_some_and(|service| !takes(service)) {
+                plan.unsupported += 1;
+                continue;
+            }
+            if !repeats && let Some(&at) = places.get(&id) {
+                plan.songs[at].1 += 1;
+                continue;
+            }
+            places.insert(id, plan.songs.len());
+            plan.songs.push((track, 0));
+        }
+        plan
+    }
+
+    /// How many later places of songs are left out as repeats.
+    pub fn folded(&self) -> usize {
+        self.songs.iter().map(|(_, folded)| folded).sum()
+    }
 }
 
 fn texts(ids: &[TrackId]) -> Vec<String> {
@@ -3021,17 +3067,29 @@ impl Library {
                 shelf,
             },
             move |client| async move {
-                let (tracks, folded) = match client.playlist_repeats() {
-                    true => (tracks, 0),
-                    false => once(tracks),
-                };
+                let plan = QueuePlan::of(
+                    tracks,
+                    |service| outside.as_ref().is_some_and(|it| it.takes(service)),
+                    client.playlist_repeats(),
+                );
+                if plan.unsupported > 0 {
+                    log::info!(
+                        "library: {} outside songs of the queue cannot go in this account's playlists",
+                        plan.unsupported
+                    );
+                }
                 let id = client.create_playlist(&name).await?;
-                for track in &tracks {
+                // a repeat counts as saved once only when its first place went in
+                let mut folded = 0;
+                for (track, later) in &plan.songs {
                     let added =
                         put_songs(&client, outside.as_ref(), &id, std::slice::from_ref(track))
                             .await;
-                    if let Err(error) = added {
-                        log::warn!("library: a song of the queue did not go in: {error:#}");
+                    match added {
+                        Ok(()) => folded += later,
+                        Err(error) => {
+                            log::warn!("library: a song of the queue did not go in: {error:#}")
+                        }
                     }
                 }
                 let (playlist, held) = match client.playlist(&id).await {
@@ -3058,7 +3116,8 @@ impl Library {
                 };
                 Ok(SavedQueue {
                     playlist,
-                    sent: tracks.len(),
+                    // what the account cannot hold counts too, so the toast never says it all went in
+                    sent: plan.songs.len() + plan.unsupported,
                     held,
                     folded,
                 })
@@ -3072,7 +3131,9 @@ impl Library {
         );
     }
 
-    /// Creates a playlist called `name` and fills it with `addition`, which may be empty.
+    /// Creates a playlist called `name` and fills it with `addition`, which may be empty. A
+    /// playlist made before an add failed still shows, with a lasting warning that not every song
+    /// went in, so trying again does not make a second one of the same name.
     pub fn create_playlist(
         &mut self,
         name: String,
@@ -3084,7 +3145,7 @@ impl Library {
         self.mutate_playlist(
             PlaylistMutation {
                 action: "create playlist",
-                done: Some("toast-playlist-created"),
+                done: None,
                 name: None,
                 target: None,
                 invalidated: Vec::new(),
@@ -3093,14 +3154,20 @@ impl Library {
             move |client| async move {
                 let songs = addition.resolve(&client).await?;
                 let id = client.create_playlist(&name).await?;
-                put_songs(&client, outside.as_ref(), &id, &songs).await?;
+                let short = match put_songs(&client, outside.as_ref(), &id, &songs).await {
+                    Ok(()) => false,
+                    Err(error) => {
+                        log::warn!("library: a new playlist did not take every song: {error:#}");
+                        true
+                    }
+                };
                 let tracks = song_ids(&songs);
                 let (playlist, contents) = match client.playlist(&id).await {
                     Ok(detail) => {
                         let contents = if tracks.is_empty() {
                             Some(HashSet::new())
                         } else if detail.continuation.is_none()
-                            && detail.tracks.len() >= tracks.len()
+                            && (short || detail.tracks.len() >= tracks.len())
                         {
                             Some(
                                 detail
@@ -3124,16 +3191,28 @@ impl Library {
                             id: shelf.id(id),
                             name,
                             owned: true,
-                            track_count: tracks.len() as u32,
+                            track_count: match short {
+                                true => 0,
+                                false => tracks.len() as u32,
+                            },
                             ..Default::default()
                         };
-                        let contents = tracks.is_empty().then(HashSet::new);
+                        let contents = (tracks.is_empty() && !short).then(HashSet::new);
                         (playlist, contents)
                     }
                 };
-                Ok((playlist, contents))
+                Ok((playlist, contents, short))
             },
-            move |this, (playlist, contents), cx| {
+            move |this, (playlist, contents, short), cx| {
+                match short {
+                    true => {
+                        let toast = Toast::new(Outcome::Warning, "toast-playlist-created-partly")
+                            .name(playlist.name.clone())
+                            .lasting();
+                        Toasts::post(toast, cx);
+                    }
+                    false => Toasts::show(Outcome::Done, "toast-playlist-created", cx),
+                }
                 let unread = contents.is_none();
                 if let Some(tracks) = contents {
                     this.contents.insert(
@@ -3885,8 +3964,9 @@ impl Library {
         self.remove_songs_from_playlist(playlist_id, rows.into_iter().map(bare).collect(), cx)
     }
 
-    /// [`Library::remove_tracks_from_playlist`] for rows whose songs are at hand, so the Undo
-    /// can put an outside song back with what the listener saw of it.
+    /// [`Library::remove_tracks_from_playlist`] for rows whose songs are at hand. An outside
+    /// song's Undo puts back the row the playlist saved, read just before the removal, and the
+    /// row given here only when that read fails.
     pub fn remove_songs_from_playlist(
         &mut self,
         playlist_id: ItemId,
@@ -3919,11 +3999,26 @@ impl Library {
                 invalidated: vec![playlist_id.clone()],
             },
             move |client| async move {
+                // an outside song comes back on Undo as the playlist saved it, not as the page
+                // or search the removal started from shows it, so its saved row is read first
+                let rows = match rows.iter().any(is_outside) {
+                    false => rows,
+                    true => match client.playlist_tracks(playlist_id.as_str()).await {
+                        Ok(saved) => with_saved(rows, &saved),
+                        Err(error) => {
+                            log::warn!(
+                                "library: cannot read a playlist's songs before removing: {error:#}"
+                            );
+                            rows
+                        }
+                    },
+                };
                 client
                     .remove_tracks_from_playlist(playlist_id.as_str(), &texts(&track_ids))
-                    .await
+                    .await?;
+                Ok(rows)
             },
-            move |this, (), cx| {
+            move |this, rows, cx| {
                 this.raise_rows(&emptied, name, rows, cx);
                 this.note_removed(&emptied, gone, dropped_count, cx);
             },
@@ -5321,7 +5416,7 @@ where
 mod tests {
     use music::{Track, TrackId};
 
-    use super::{Addition, bare, once, song_ids};
+    use super::{Addition, QueuePlan, bare, song_ids, with_saved};
 
     fn songs(names: &[&str]) -> Vec<Track> {
         names
@@ -5330,28 +5425,73 @@ mod tests {
             .collect()
     }
 
+    fn kept(plan: &QueuePlan) -> Vec<TrackId> {
+        plan.songs
+            .iter()
+            .filter_map(|(song, _)| song.id.clone())
+            .collect()
+    }
+
+    const VIDEO: &str = "dQw4w9WgXcQ";
+
     #[test]
     fn a_repeated_song_keeps_its_first_place_and_the_order_holds() {
-        let (kept, folded) = once(songs(&["a", "b", "a", "c", "b"]));
+        let plan = QueuePlan::of(songs(&["a", "b", "a", "c", "b"]), |_| true, false);
 
-        assert_eq!(song_ids(&kept), song_ids(&songs(&["a", "b", "c"])));
-        assert_eq!(folded, 2);
+        assert_eq!(kept(&plan), song_ids(&songs(&["a", "b", "c"])));
+        assert_eq!(plan.folded(), 2);
+        assert_eq!(plan.unsupported, 0);
     }
 
     #[test]
-    fn a_video_repeated_in_the_queue_is_folded_like_an_upload_and_never_dropped_otherwise() {
-        let video = TrackId::outside("youtube", "dQw4w9WgXcQ");
+    fn a_video_repeated_in_the_queue_is_folded_like_an_upload() {
+        let video = TrackId::outside("youtube", VIDEO);
         let mut queue = songs(&["a"]);
         queue.push(bare(video.clone()));
         queue.extend(songs(&["b"]));
         queue.push(bare(video.clone()));
-        let (kept, folded) = once(queue);
+        let plan = QueuePlan::of(queue, |service| service == "youtube", false);
 
-        assert_eq!(
-            song_ids(&kept),
-            [TrackId::from("a"), video, TrackId::from("b")]
-        );
-        assert_eq!(folded, 1);
+        assert_eq!(kept(&plan), [TrackId::from("a"), video, TrackId::from("b")]);
+        assert_eq!(plan.folded(), 1);
+    }
+
+    #[test]
+    fn a_song_the_account_cannot_hold_is_unsupported_and_never_a_repeat() {
+        let video = TrackId::outside("youtube", VIDEO);
+        let mut queue = songs(&["a"]);
+        queue.push(bare(video.clone()));
+        queue.push(bare(video));
+        let plan = QueuePlan::of(queue, |_| false, false);
+
+        assert_eq!(kept(&plan), [TrackId::from("a")]);
+        assert_eq!(plan.unsupported, 2);
+        assert_eq!(plan.folded(), 0);
+    }
+
+    #[test]
+    fn undo_takes_an_outside_song_as_the_playlist_saved_it() {
+        let video = TrackId::outside("youtube", VIDEO);
+        let shown = Track {
+            id: Some(video.clone()),
+            name: "Search title".to_owned(),
+            ..Track::default()
+        };
+        let saved = Track {
+            id: Some(video.clone()),
+            name: "Saved title".to_owned(),
+            ..Track::default()
+        };
+        let mut rows = songs(&["a"]);
+        rows.push(shown);
+        let rows = with_saved(rows, &[saved, bare(TrackId::from("a"))]);
+
+        assert_eq!(rows[1].name, "Saved title");
+        assert_eq!(rows[1].id, Some(video));
+        assert_eq!(rows[0].id, Some(TrackId::from("a")));
+        // a row the playlist no longer lists keeps what was given
+        let missing = with_saved(songs(&["b"]), &[]);
+        assert_eq!(missing[0].id, Some(TrackId::from("b")));
     }
 
     #[test]

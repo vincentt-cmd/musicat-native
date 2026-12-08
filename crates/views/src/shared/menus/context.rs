@@ -432,8 +432,9 @@ impl ItemMenu {
                 self.playlist_submenu.clone(),
             )
         });
-        // Songs of an outside service are none of the account's: they queue and play, and go in
-        // a playlist that holds them, and nothing else here can be asked of the account.
+        // Songs of an outside service are none of the account's: they queue and play, go in and
+        // come out of a playlist that holds them, and nothing else here can be asked of the
+        // account.
         if tracks
             .iter()
             .all(|track| track.id.as_ref().is_some_and(TrackId::is_outside))
@@ -441,7 +442,7 @@ impl ItemMenu {
             return sections(
                 item_shell("track-context-menu", Vec::new()),
                 vec![
-                    add_to_playlist.into_iter().collect(),
+                    add_to_playlist.into_iter().chain(library_action).collect(),
                     vec![next, queue, last],
                     trailing.into_iter().collect(),
                 ],
