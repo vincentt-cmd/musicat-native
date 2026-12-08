@@ -1,16 +1,20 @@
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Div, PathPromptOptions, Pixels, SharedString, div, px};
+use gpui::{
+    AnyElement, App, Context, Div, Hsla, PathPromptOptions, Pixels, SharedString, Stateful, div,
+    px, svg,
+};
 use i18n::t;
 use router::{Destination, SettingsPage, navigate};
 use state::{Decision, Halt, Match, Sonora, Step, UploadFailure, UploadItem, Uploads, Verdict};
-use ui::{ActiveTheme as _, Artwork, Button, Text};
+use ui::{ActiveTheme as _, Artwork, Button, Label, Perch, TabBar, Text, Tipped as _};
 
-use super::rows::{drill, mark, segmented};
 use super::{Group, SettingsView, Slot};
+use crate::shared::row_button::RowButton as _;
 
 /// How tall the bar of the file being sent stands. It does not scale with the text.
 const BAR: Pixels = px(3.);
@@ -73,7 +77,10 @@ impl SettingsView {
             0 => t!("settings-uploads-none"),
             count => t!("count-uploads-waiting", count = count),
         };
-        drill("settings-uploads", t!("settings-uploads"), Some(value), cx)
+        Button::new("settings-uploads")
+            .label(t!("settings-uploads"))
+            .detail(value)
+            .drill(cx)
             .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::Uploads), cx))
             .into_any_element()
     }
@@ -326,7 +333,8 @@ impl SettingsView {
             })
             .collect::<Vec<_>>();
         let empty = items.is_empty().then(|| {
-            ui::spoken("uploads-empty", t!("uploads-empty"))
+            Label::new(t!("uploads-empty"))
+                .spoken("uploads-empty")
                 .flex()
                 .items_center()
                 .min_h(theme.metrics.list_row)
@@ -413,14 +421,15 @@ impl SettingsView {
             if several && shown_disc != Some(disc) {
                 shown_disc = Some(disc);
                 rows.push(
-                    ui::spoken(
-                        SharedString::from(format!("uploads-disc-{}-{disc}", album.key)),
-                        t!("uploads-disc", number = disc),
-                    )
-                    .pt_2()
-                    .text_size(theme.text(Text::Small))
-                    .text_color(theme.muted_foreground)
-                    .into_any_element(),
+                    Label::new(t!("uploads-disc", number = disc))
+                        .spoken(SharedString::from(format!(
+                            "uploads-disc-{}-{disc}",
+                            album.key
+                        )))
+                        .pt_2()
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground)
+                        .into_any_element(),
                 );
             }
             rows.push(self.upload_row(item, (place, total), cx));
@@ -557,7 +566,7 @@ impl SettingsView {
             }
             (Step::Review, Verdict::Possible(_)) => {
                 let chosen = item.decision;
-                segmented(
+                TabBar::segmented(
                     "uploads-decision",
                     [
                         (Some(Decision::Skip), t!("uploads-skip")),
@@ -572,6 +581,7 @@ impl SettingsView {
                         uploads.update(cx, |uploads, cx| uploads.decide(&id, choice, cx));
                     },
                 )
+                .flex_none()
                 .into_any_element()
             }
             (Step::Review, Verdict::New) => {
@@ -819,7 +829,8 @@ fn album_counts(album: &Album<'_>, discs: usize) -> SharedString {
 /// A line of muted text, read out as it is.
 fn status_line(id: &'static str, text: SharedString, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    ui::spoken(id, text)
+    Label::new(text)
+        .spoken(id)
         .text_size(theme.text(Text::Small))
         .text_color(theme.muted_foreground)
         .into_any_element()
@@ -906,4 +917,33 @@ fn size_text(bytes: u64) -> SharedString {
     } else {
         t!("unit-mb", value = format!("{mb:.1}"))
     }
+}
+
+/// A small mark of `icon` in `color` that shows `words` the moment the pointer reaches it, for a
+/// note that would crowd the row written out. Screen readers hear it as an image named by its
+/// words.
+fn mark(
+    id: SharedString,
+    icon: &'static str,
+    color: Hsla,
+    words: SharedString,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+
+    div()
+        .id(id)
+        .role(Role::Image)
+        .aria_label(words.clone())
+        .flex_none()
+        .flex()
+        .items_center()
+        .child(
+            svg()
+                .path(icons::path(icon))
+                .size(theme.text(Text::Label))
+                .text_color(color),
+        )
+        .tip_label(words, Perch::Below)
+        .tooltip_show_delay(Duration::ZERO)
 }

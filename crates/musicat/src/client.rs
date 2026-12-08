@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::{
-    Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, MediaKind, MusicApi, Playlist,
+    Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, ItemId, MediaKind, MusicApi, Playlist,
     PlaylistDetail, ReleaseDate, SavedArtist, SignInFailure, SignInProblem, Track, TrackId,
     UserProfile,
 };
@@ -491,14 +491,15 @@ impl MusicatClient {
             playable: true,
             artist_refs: vec![ArtistRef {
                 name: artist.clone(),
-                id: Some(format!("{ARTIST}{album_artist}")),
+                id: Some(ItemId::provider(format!("{ARTIST}{album_artist}"))),
                 channel: false,
-            }],
-            artists: artist,
-            album: row.album.clone().unwrap_or_default(),
-            album_id: Some(row.album_id()),
-            album_artist,
-            cover: Some(self.cover(&row.id)),
+            }]
+            .into(),
+            artists: artist.into(),
+            album: row.album.clone().unwrap_or_default().into(),
+            album_id: Some(ItemId::provider(row.album_id())),
+            album_artist: album_artist.into(),
+            cover: Some(self.cover(&row.id).into()),
             duration: row.length().unwrap_or_default(),
             release_date: row.year(),
             explicit: row.explicit.unwrap_or(false),
@@ -513,7 +514,7 @@ impl MusicatClient {
     fn albums_of(&self, rows: &[Row]) -> Vec<Album> {
         let mut albums: Vec<Album> = Vec::new();
         for row in rows {
-            let id = row.album_id();
+            let id = ItemId::provider(row.album_id());
             match albums.iter_mut().find(|album| album.id == id) {
                 Some(album) => album.track_count += 1,
                 None => {
@@ -523,7 +524,7 @@ impl MusicatClient {
                         name: row.album.clone().unwrap_or_default(),
                         artist_refs: vec![ArtistRef {
                             name: artist.clone(),
-                            id: Some(format!("{ARTIST}{artist}")),
+                            id: Some(ItemId::provider(format!("{ARTIST}{artist}"))),
                             channel: false,
                         }],
                         artists: artist,
@@ -601,6 +602,11 @@ impl MusicApi for MusicatClient {
     /// project and get no link.
     fn share_url(&self, kind: MediaKind, id: &str) -> Option<String> {
         matches!(kind, MediaKind::Track).then(|| format!("{}{id}", crate::TRACK_LINK))
+    }
+
+    /// Musicat keeps no credits beyond a track's artist yet.
+    async fn credits(&self, _track_id: &str) -> Result<Vec<music::Credit>> {
+        Ok(Vec::new())
     }
 
     /// The account's profile row, which also proves the kept session still works.
@@ -746,7 +752,7 @@ impl MusicApi for MusicatClient {
                 continue;
             }
             artists.push(SavedArtist {
-                id: format!("{ARTIST}{name}"),
+                id: ItemId::provider(format!("{ARTIST}{name}")),
                 name,
                 cover: Some(self.cover(&row.id)),
                 added_at: None,
@@ -765,7 +771,7 @@ impl MusicApi for MusicatClient {
         let album = self
             .albums_of(&rows)
             .into_iter()
-            .find(|album| album.id == album_id)
+            .find(|album| album.id.as_str() == album_id)
             .with_context(|| format!("musicat has no album {album_id}"))?;
         Ok(AlbumDetail {
             tracks: self.album_songs(&rows, album_id),

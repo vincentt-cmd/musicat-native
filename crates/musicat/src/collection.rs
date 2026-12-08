@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::PlaylistOrder;
-use music::{Playlist, PlaylistDetail, Track, TrackId};
+use music::{ItemId, Playlist, PlaylistDetail, Track, TrackId};
 use reqwest::Method;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -206,7 +206,7 @@ impl MusicatClient {
     fn playlist_of(&self, row: PlaylistRow, track_count: u32, label: &str) -> Playlist {
         let owned = row.owner_id == self.user_id();
         Playlist {
-            id: row.id,
+            id: ItemId::provider(row.id),
             name: row.name,
             // only the account's own name is known here
             owner: match owned {
@@ -302,9 +302,9 @@ impl MusicatClient {
         for external in externals {
             let track = Track {
                 name: external.title,
-                artists: external.artists,
-                album: external.album.unwrap_or_default(),
-                cover: external.cover_url,
+                artists: external.artists.into(),
+                album: external.album.unwrap_or_default().into(),
+                cover: external.cover_url.map(Into::into),
                 duration: std::time::Duration::from_millis(external.duration_ms.unwrap_or(0)),
                 explicit: external.explicit,
                 added_at: music::iso_8601_to_epoch(Some(&external.added_at)),
