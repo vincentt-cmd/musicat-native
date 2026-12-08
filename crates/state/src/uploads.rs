@@ -43,6 +43,8 @@ const READ_PARALLEL: usize = 3;
 const UPLOAD_PARALLEL: usize = 2;
 /// How often a library write waiting on the network looks whether the queue stopped it.
 const CANCEL_POLL: Duration = Duration::from_millis(100);
+/// How often files read during a restore look whether the saved queue is back yet.
+const RESTORE_WAIT: Duration = Duration::from_millis(50);
 
 /// How often a long run of uploads has the library read again, so new songs show up while the
 /// rest are still on their way without reading a big library after every song.
@@ -367,12 +369,7 @@ impl Uploads {
         if self.pick_task.is_some() {
             return;
         }
-        let queued: HashSet<PathBuf> = self
-            .items
-            .iter()
-            .filter(|item| !matches!(item.step, Step::Done { .. } | Step::Skipped { .. }))
-            .map(|item| comparable(&item.path))
-            .collect();
+        let queued = self.queued_paths();
         let io = self.io.clone();
         self.flow.halt = self.flow.halt.filter(|halt| *halt != Halt::Library);
         self.picked = None;
@@ -441,9 +438,30 @@ impl Uploads {
                 })
                 .ok();
             }
+            // files read while the account's saved queue is still coming back wait for it, so
+            // the restore never drops them and the checks below see the whole queue. They stay
+            // counted as being read until then
+            while this
+                .update(cx, |this, cx| {
+                    let restoring = this.load_task.is_some();
+                    if restoring && this.reading != read.len() {
+                        this.reading = read.len();
+                        cx.notify();
+                    }
+                    restoring
+                })
+                .unwrap_or(false)
+            {
+                cx.background_executor().timer(RESTORE_WAIT).await;
+            }
             this.update(cx, |this, cx| {
                 this.pick_task = None;
                 this.reading = 0;
+                // the restore may have brought back some of these files
+                let queued_now = this.queued_paths();
+                let before = read.len();
+                read.retain(|(path, _)| !queued_now.contains(&comparable(path)));
+                let queued = queued + (before - read.len());
                 let added = this.add(read, &library, cx);
                 this.picked = Some(Picked {
                     added,
@@ -606,6 +624,15 @@ impl Uploads {
             self.forget(item, cx);
         }
         cx.notify();
+    }
+
+    /// The files the queue still holds work for, as two picks of one file compare.
+    fn queued_paths(&self) -> HashSet<PathBuf> {
+        self.items
+            .iter()
+            .filter(|item| !matches!(item.step, Step::Done { .. } | Step::Skipped { .. }))
+            .map(|item| comparable(&item.path))
+            .collect()
     }
 
     fn feature(&self, cx: &gpui::App) -> Option<Arc<dyn LibraryUploads>> {
