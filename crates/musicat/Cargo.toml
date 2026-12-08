@@ -7,7 +7,9 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
+bytes.workspace = true
 engine.workspace = true
+http-body.workspace = true
 jiff.workspace = true
 lofty.workspace = true
 log.workspace = true

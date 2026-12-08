@@ -161,6 +161,9 @@ impl SettingsView {
                 .into_any_element(),
             );
         }
+        if uploads.stopping() {
+            notes.push(status_line("uploads-stopping", t!("uploads-stopping"), cx));
+        }
         if uploads.reading() > 0 {
             notes.push(status_line(
                 "uploads-reading",
@@ -208,6 +211,7 @@ impl SettingsView {
 
         let active = uploads.active();
         let paused = uploads.paused();
+        let stopping = uploads.stopping();
         let busy = uploads.reading() > 0;
         let actions = div()
             .flex()
@@ -241,6 +245,7 @@ impl SettingsView {
                         .icon("icons/upload.svg")
                         .small()
                         .primary()
+                        .disabled(stopping)
                         .on_click(move |_, _, cx| entity.update(cx, Uploads::start)),
                 )
             })
@@ -255,7 +260,7 @@ impl SettingsView {
                         .on_click(move |_, _, cx| entity.update(cx, Uploads::pause)),
                 )
             })
-            .when(!active && paused && waiting > 0, |row| {
+            .when(!active && !stopping && paused && waiting > 0, |row| {
                 let entity = entity.clone();
                 row.child(
                     Button::new("uploads-resume")
@@ -507,8 +512,7 @@ impl SettingsView {
         let uploads = Sonora::global(cx).uploads.clone();
         let running = uploads
             .read(cx)
-            .running()
-            .filter(|running| running.id == item.id)
+            .running(&item.id)
             .map(|running| running.sent.load(std::sync::atomic::Ordering::Relaxed));
         let file = &item.file;
         let number = file
