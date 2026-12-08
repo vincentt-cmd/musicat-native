@@ -14,6 +14,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Search results name the version of a song, such as Live, Session, Acoustic, Edit or Remaster, and songs with the same name show their album.
 - When a song cannot be played, the message offers Find another version, which searches for the song so you can pick another recording.
 - Turn off Also search YouTube Music under Settings → General to keep what you type in search inside Musicat. It is on by default, and the setting says that your searches go to YouTube Music.
+- Put a `banner.jpg`, `banner.jpeg`, `banner.png` or `banner.webp` file in a local artist's folder to set the banner on their artist page.
+- With Apple Music and Spotify, an Editors' Picks shelf on Home opens a page of what the service's editors picked as new: fresh albums, new songs and updated playlists, with Apple's featured picks in a larger row at the top. Add the page to the sidebar from Customize panels.
+- A New Releases shelf on Home shows the latest from the artists you follow and opens the full list from its title.
+- With Apple Music, a Home shelf that has more to show, such as Recently Played, opens in full from its title.
 - Copy a cover's image address from the full-size cover view.
 - Rearrange the title bar, sidebar and player bar: right-click the title bar and pick Customize panels, then drag buttons between the bars, back onto the page to remove them, or in from the page to add new ones like Equalizer, Quick search and Members.
 - Turn on Open at login in Settings → General to have Sonora start when you log in to your computer.
@@ -26,9 +30,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Song pages list who wrote, produced, mixed and mastered the song on Spotify, Apple Music, Deezer, Tidal, YouTube Music and Navidrome, and from the credit tags of local files.
 - Classical albums from Navidrome group their movements under the name of each work, such as a symphony or suite.
 - Playlist folders from Spotify, Apple Music and Tidal show in Your Library and the sidebar. A folder opens a page with the playlists and folders inside it and a Shuffle button for all of them.
+- Make, rename and delete playlist folders on Spotify, Apple Music and Tidal, and move playlists and folders between them with Move to folder. Deleting a folder keeps the playlists that were in it.
 - Turn on Block AI music under Settings → Playback to keep songs marked as made by AI out of your queue and radio on Spotify, Deezer, Tidal, Apple Music and YouTube Music.
-- Reorder the songs of your own YouTube Music playlists by dragging them.
+- Reorder the songs of your own playlists on YouTube Music, Apple Music, Tidal, Deezer, Jellyfin and Plex by dragging them.
 - Navidrome smart playlists can match on mood, composer, grouping, release type and record label, and Custom field lets a rule test any other tag your server reads.
+- `"frame_cap"` under `appearance` in settings.json caps how many frames a second Sonora draws from the next start, to spare the GPU on a high refresh rate display, such as `"frame_cap": 120`.
+- Listens sent to ListenBrainz from a streaming service name the service and link to the song on it, and every listen carries the credited artists, the track and disc number and the MusicBrainz release group and track when they are known.
+- Opening an M3U or M3U8 playlist file plays the music files it lists, and dropping one on the queue queues them all. Sonora shows up in Open With for playlist files as well. Dropping a folder on the queue adds all the music files directly inside it.
 
 ### Changed
 
@@ -38,21 +46,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Your Discord status no longer carries a Get Sonora button, is named after the service you listen on, and leaves out a link that only Musicat can open.
 - Your Discord status finds a cover online or uploads one only when you turn on Find covers online or Upload covers, and uploads go to Sonora's cover server only if you turn that on.
 - The window, taskbar, tray and system media controls say Musicat, and so do the app's messages.
+- Throttle inactive window moved out of Settings into settings.json, where `battery_saver` now takes a frame rate, such as `"battery_saver": 30`.
 - Clearing the search in a song list scrolls back to the song you picked.
+- Local artist pages and the More by row of local albums list releases newest first instead of by name.
 - New Releases is no longer in the sidebar by default. Add it back from Customize panels.
+- New Releases groups releases under This week, Last week and each month before instead of a heading for every day.
+- Playing a song you found with a song list's search queues the whole list after it, and the search no longer changes the song count and runtime at the top. Filters still narrow both.
+- Spotify through Soloist plays on the output device picked in Settings → Sound instead of always on the system default, unless the device is set to play directly.
 
 ### Fixed
 
 - Musicat search finds a song by words from its title and artist together, such as "coffee beabadoobee".
-
+- Spotify playlists keep their queue when Soloist moves to the next queued song a few seconds early.
 - Lyrics from LRCLIB no longer run seconds behind the song on tracks where its word timing is off.
 - Deezer songs by several artists credit all of them again, not only the first.
 - On Linux, a title or lyric with a character none of your fonts has no longer makes Sonora load every installed font and keep it in memory, which took close to 200 MB on a computer with many fonts.
 - Background vocals in lyrics from Navidrome and other Subsonic servers keep the spaces between their words.
 - With Row height set to Compact, song lists show artists in their own column again instead of under the title, and their rows are as short as they used to be.
 - When songs of one album each have their own cover, your Discord status shows each song's cover instead of keeping the first one for the whole album.
+- Local albums whose files have no track number tag play in the order of the numbers their file names start with, such as `11 - Title.flac`, instead of alphabetically. Click Rescan next to your local folders in Settings to reorder albums you already have.
 - With the Centered player bar, a song with many artists cuts their names short instead of running them over the buttons.
 - With Soloist 2.0, songs from a shuffled queue or from Liked Songs play again instead of stopping at 0:00.
+- A Spotify song no longer stops after about 10 seconds and skips to the next one when Spotify was briefly rate limiting while the song was lined up next.
 - Local MP3 and WAV files whose year tag holds a full date, such as 2020-05-01, show their year again, and the tag editor shows and saves the whole date instead of only the year.
 - When a Soloist update cannot start a song, Sonora starts it another way and goes back to the Soloist build you had before.
 - In the fullscreen player, songs dragged within the queue and files dragged in from another app land where you drop them again, even after the cursor rests for a moment.
@@ -459,7 +474,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Skip sponsors, self-promotion and non-music sections on YouTube Music with SponsorBlock, with sections marked on the seek bar.
 - Subsonic lyrics provider can now read OpenSubsonic's enhanced cueLine data for karaoke lyrics.
 - Play or queue a local song, album, artist or playlist from the command line with `sonora play -s <name> --local`, or `add` and `play-next` with `--local`.
-- Reorder the songs of a playlist you own by dragging them, with Alt+Up and Alt+Down, or with Move up and Move down in a song's menu.
+- Reorder the songs of a playlist you own by dragging them or with Alt+Up and Alt+Down.
 - Pick the service Sonora opens with under Settings, General, or keep the one you used last.
 - Set Sonora up on NixOS with the flake's NixOS module, next to the Home Manager one.
 
