@@ -36,6 +36,6 @@ Recorded 2026-12-07. This is the baseline to keep while Musicat moves into daily
 - The duplicate `settings-group-library` entry in `assets/i18n/en-US/settings.ftl`, which logs a warning on launch but changes nothing on screen.
 - Owner Studio access in the installed build: not yet exercised with the owner account.
 - Client and backend contract validation, failure simulation, privacy and storage docs, and installer and release automation (CI's `MUSICAT_INSTALLER` stays off until it gets the build-time values).
-- Open documentation PRs #7, #8, #10, #13, #14 and #19. CI PRs #21 (CodeRabbit config) and #22 (the "ci passed" check, needed before branch rulesets).
+- Open documentation PRs #7, #8, #10, #13, #14 and #19. CI PRs #21 (CodeRabbit config) and #22 (the "ci passed" check) are merged, and main's ruleset now requires "ci passed".
 - music-app PRs #5 (track removals privacy) and #6 (duplicates hide): their migrations carry older timestamps than the deployed one.
 - A playlist owner can still delete an entry and re-add it under any `added_by` in their own playlist (cosmetic, own data only).
