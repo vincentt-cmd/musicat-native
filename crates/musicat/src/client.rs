@@ -6,9 +6,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::{
-    Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, ItemId, MediaKind, MusicApi, Playlist,
-    PlaylistDetail, ReleaseDate, SavedArtist, SignInFailure, SignInProblem, Track, TrackId,
-    UserProfile,
+    Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, HomeFeed, ItemId, MediaKind, MusicApi,
+    Playlist, PlaylistDetail, ReleaseDate, SavedArtist, SignInFailure, SignInProblem, Track,
+    TrackId, UserProfile,
 };
 use reqwest::header::AUTHORIZATION;
 use reqwest::{Method, StatusCode};
@@ -22,7 +22,7 @@ pub(crate) const APIKEY: &str = "apikey";
 /// The columns Musicat Desktop lists a track with, which row-level security lets any signed-in
 /// account read for the tracks it may see.
 pub(crate) const COLUMNS: &str = "id,title,artist,album_artist,album,track_no,disc_no,duration,format,\
-                       lossless,sample_rate,bit_depth,bitrate,explicit,year";
+                       lossless,sample_rate,bit_depth,bitrate,explicit,year,created_at";
 /// How many rows one listing request asks for, the page Musicat Desktop reads by.
 const PAGE: usize = 1000;
 /// How long a listing is reused before the project is asked again.
@@ -86,6 +86,8 @@ pub(crate) struct Row {
     pub bitrate: Option<f64>,
     explicit: Option<bool>,
     year: Option<f64>,
+    /// When the song was uploaded, as Supabase writes the time.
+    pub created_at: Option<String>,
 }
 
 /// Where one track plays from, as the media function's `play-batch` answers. Both addresses are
@@ -422,7 +424,7 @@ impl MusicatClient {
     }
 
     /// Every track the account may see, in the order of their ids, read a page at a time.
-    async fn listing(&self) -> Result<Arc<Vec<Row>>> {
+    pub(crate) async fn listing(&self) -> Result<Arc<Vec<Row>>> {
         let held = self
             .0
             .listing
@@ -523,7 +525,7 @@ impl MusicatClient {
 
     /// The albums the rows make, grouped by album artist and album name the way Musicat Desktop
     /// builds them, in the order of those names.
-    fn albums_of(&self, rows: &[Row]) -> Vec<Album> {
+    pub(crate) fn albums_of(&self, rows: &[Row]) -> Vec<Album> {
         let mut albums: Vec<Album> = Vec::new();
         for row in rows {
             let id = ItemId::provider(row.album_id());
@@ -626,6 +628,10 @@ impl MusicApi for MusicatClient {
     }
 
     /// The account's profile row, which also proves the kept session still works.
+    async fn home(&self) -> Result<HomeFeed> {
+        self.home_feed().await
+    }
+
     async fn profile(&self) -> Result<UserProfile> {
         let rows: Vec<ProfileRow> = self
             .rows(
