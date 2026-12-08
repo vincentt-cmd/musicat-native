@@ -7,12 +7,16 @@
 use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::task::{Context, Poll, ready};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use bytes::Bytes;
+use http_body::{Frame, SizeHint};
 use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::picture::{MimeType, PictureType};
 use lofty::prelude::{Accessor, ItemKey};
@@ -26,6 +30,7 @@ use music::uploads::{
 use reqwest::Method;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
+use tokio::io::{AsyncRead as _, ReadBuf};
 
 use crate::MusicatClient;
 use crate::client::{Refused, checked};
@@ -37,6 +42,8 @@ const LIBRARY_COLUMNS: &str = "id,title,artist,album_artist,album,track_no,disc_
 const PAGE: usize = 1000;
 /// How much of a file is read at a time while it is checksummed or sent.
 const CHUNK: usize = 256 * 1024;
+/// How often a put waiting for storage's answer looks whether the queue stopped it.
+const CANCEL_POLL: Duration = Duration::from_millis(100);
 /// The names of a folder's cover image, in the order they are preferred.
 const FOLDER_COVERS: [&str; 6] = [
     "cover.jpg",
@@ -170,34 +177,7 @@ impl LibraryUploads for MusicatClient {
         sent: Arc<dyn Fn(u64) + Send + Sync>,
         cancelled: Arc<AtomicBool>,
     ) -> std::result::Result<(), SendFailure> {
-        let file = File::open(path).map_err(|error| SendFailure::Unreadable(error.to_string()))?;
-        let body = Counted {
-            inner: file,
-            sent: 0,
-            report: sent,
-            cancelled: cancelled.clone(),
-        };
-        // the blocking client streams the file from disk with its length known, as storage
-        // needs for one PUT, and lets the reader above stop it
-        let client = reqwest::blocking::Client::builder()
-            .timeout(None)
-            .build()
-            .map_err(|error| SendFailure::Network(error.to_string()))?;
-        let response = client
-            .put(url)
-            .header("Content-Type", content_type)
-            .body(reqwest::blocking::Body::sized(body, size))
-            .send();
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(SendFailure::Cancelled);
-        }
-        let response = response.map_err(|error| SendFailure::Network(format!("{error:#}")))?;
-        let status = response.status();
-        if status.is_success() {
-            return Ok(());
-        }
-        log::warn!("musicat: storage answered the upload with {status}");
-        Err(SendFailure::Refused(status.as_u16()))
+        send_file(url, path, size, content_type, sent, cancelled)
     }
 
     async fn committed(&self, audio_key: &str) -> Result<Option<String>> {
@@ -315,22 +295,45 @@ impl LibraryRow {
 }
 
 /// A file being sent, counting what storage has read and stopping once the upload is cancelled.
-struct Counted<R> {
-    inner: R,
+struct Counted {
+    inner: tokio::fs::File,
+    size: u64,
     sent: u64,
+    chunk: Vec<u8>,
     report: Arc<dyn Fn(u64) + Send + Sync>,
     cancelled: Arc<AtomicBool>,
 }
 
-impl<R: Read> Read for Counted<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.cancelled.load(Ordering::Relaxed) {
-            return Err(io::Error::other("the upload was cancelled"));
+impl http_body::Body for Counted {
+    type Data = Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<io::Result<Frame<Bytes>>>> {
+        let this = &mut *self;
+        if this.cancelled.load(Ordering::Relaxed) {
+            return Poll::Ready(Some(Err(io::Error::other("the upload was cancelled"))));
         }
-        let read = self.inner.read(buf)?;
-        self.sent += read as u64;
-        (self.report)(self.sent);
-        Ok(read)
+        if this.chunk.is_empty() {
+            this.chunk = vec![0; CHUNK];
+        }
+        let mut buffer = ReadBuf::new(&mut this.chunk);
+        ready!(Pin::new(&mut this.inner).poll_read(cx, &mut buffer))?;
+        let read = buffer.filled().len();
+        if read == 0 {
+            return Poll::Ready(None);
+        }
+        let mut chunk = std::mem::take(&mut this.chunk);
+        chunk.truncate(read);
+        this.sent += read as u64;
+        (this.report)(this.sent);
+        Poll::Ready(Some(Ok(Frame::data(Bytes::from(chunk)))))
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.size.saturating_sub(self.sent))
     }
 }
 
@@ -515,4 +518,138 @@ fn now_iso() -> String {
     jiff::Timestamp::from_second(now.as_secs() as i64)
         .map(|stamp| stamp.to_string())
         .unwrap_or_default()
+}
+
+/// Sends a file to a storage link on a runtime of its own that ends with this call, so a stop
+/// drops the request and its connection at once, even once the whole body has gone and storage
+/// holds its answer back. Nothing is left running to pile up over pauses, and the key stays kept
+/// for a resume to ask what storage holds.
+fn send_file(
+    url: &str,
+    path: &Path,
+    size: u64,
+    content_type: &str,
+    report: Arc<dyn Fn(u64) + Send + Sync>,
+    cancelled: Arc<AtomicBool>,
+) -> std::result::Result<(), SendFailure> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| SendFailure::Network(error.to_string()))?;
+    runtime.block_on(put(url, path, size, content_type, report, cancelled))
+}
+
+/// Sends a file to a storage link, giving up as soon as the upload is cancelled. Dropping the
+/// request on a stop closes its connection, so a storage that never answers holds nothing.
+async fn put(
+    url: &str,
+    path: &Path,
+    size: u64,
+    content_type: &str,
+    report: Arc<dyn Fn(u64) + Send + Sync>,
+    cancelled: Arc<AtomicBool>,
+) -> std::result::Result<(), SendFailure> {
+    let file = tokio::fs::File::open(path)
+        .await
+        .map_err(|error| SendFailure::Unreadable(error.to_string()))?;
+    let body = Counted {
+        inner: file,
+        size,
+        sent: 0,
+        chunk: Vec::new(),
+        report,
+        cancelled: cancelled.clone(),
+    };
+    let client = reqwest::Client::builder()
+        .build()
+        .map_err(|error| SendFailure::Network(error.to_string()))?;
+    let request = client
+        .put(url)
+        .header(reqwest::header::CONTENT_TYPE, content_type)
+        .header(reqwest::header::CONTENT_LENGTH, size)
+        .body(reqwest::Body::wrap(body))
+        .send();
+    let stopped = async {
+        while !cancelled.load(Ordering::Relaxed) {
+            tokio::time::sleep(CANCEL_POLL).await;
+        }
+    };
+    let response = tokio::select! {
+        biased;
+        () = stopped => return Err(SendFailure::Cancelled),
+        response = request => response,
+    };
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(SendFailure::Cancelled);
+    }
+    let response = response.map_err(|error| SendFailure::Network(format!("{error:#}")))?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    log::warn!("musicat: storage answered the upload with {status}");
+    Err(SendFailure::Refused(status.as_u16()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    use super::*;
+
+    /// A put whose storage takes the whole file and never answers ends on a stop, and its
+    /// connection goes with it, so pausing again and again leaves no request behind.
+    #[test]
+    fn a_stop_ends_a_put_storage_never_answers() {
+        rustls::crypto::ring::default_provider()
+            .install_default()
+            .ok();
+        let file = std::env::temp_dir().join(format!("musicat-put-{}.flac", std::process::id()));
+        std::fs::write(&file, vec![7u8; 64 * 1024]).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/audio/song.flac", listener.local_addr().unwrap());
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let held = std::thread::spawn({
+            let cancelled = cancelled.clone();
+            move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut read = Vec::new();
+                let mut buffer = [0u8; 16 * 1024];
+                while read.len() < 64 * 1024 {
+                    let got = socket.read(&mut buffer).unwrap();
+                    assert_ne!(got, 0, "the put closed before its body was sent");
+                    read.extend_from_slice(&buffer[..got]);
+                }
+                cancelled.store(true, Ordering::Relaxed);
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                // the put closes its side once it is let go, without an answer ever written
+                loop {
+                    match socket.read(&mut buffer) {
+                        Ok(0) => break true,
+                        Ok(_) => {}
+                        Err(_) => break false,
+                    }
+                }
+            }
+        });
+        let started = Instant::now();
+        let outcome = send_file(
+            &url,
+            &file,
+            64 * 1024,
+            "audio/flac",
+            Arc::new(|_| {}),
+            cancelled,
+        );
+        assert!(matches!(outcome, Err(SendFailure::Cancelled)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(
+            held.join().unwrap(),
+            "the held put kept its connection open"
+        );
+        std::fs::remove_file(file).ok();
+    }
 }

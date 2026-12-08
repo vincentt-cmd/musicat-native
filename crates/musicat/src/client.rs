@@ -247,9 +247,30 @@ impl MusicatClient {
     }
 
     /// An access token that still works, bought with the refresh token when the one held is
-    /// about to run out. The fresh pair is written to disk before it is used, since the old
-    /// refresh token is spent.
+    /// about to run out. A refresh runs on a task of its own, so a caller that stops waiting,
+    /// such as an upload the queue halts, never cuts one short after the service spent the old
+    /// refresh token.
     async fn token(&self) -> Result<String> {
+        {
+            let kept = self.0.kept.lock().await;
+            if kept.expires_at - now() > TOKEN_MARGIN {
+                return Ok(kept.access_token.clone());
+            }
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return self.refreshed().await;
+        };
+        let this = self.clone();
+        runtime
+            .spawn(async move { this.refreshed().await })
+            .await
+            .context("the musicat token refresh stopped")?
+    }
+
+    /// The access token after a refresh, unless another caller refreshed it while this one
+    /// waited. The fresh pair is written to disk before it is used, since the old refresh token
+    /// is spent.
+    async fn refreshed(&self) -> Result<String> {
         let mut kept = self.0.kept.lock().await;
         if kept.expires_at - now() > TOKEN_MARGIN {
             return Ok(kept.access_token.clone());

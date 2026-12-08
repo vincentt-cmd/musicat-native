@@ -662,6 +662,7 @@ uploads-start =
     }
 uploads-pause = Pause
 uploads-resume = Resume
+uploads-stopping = Stopping the uploads in progress…
 uploads-skip-possible = Skip all possible duplicates
 uploads-keep-possible = Keep all possible duplicates
 uploads-clear-finished = Clear finished
