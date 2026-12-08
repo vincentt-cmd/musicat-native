@@ -59,7 +59,6 @@ nav-search = Kërko
 nav-library = Biblioteka jote
 sidebar-library = Biblioteka
 nav-settings = Cilësimet
-account-manage = Menaxho llogaritë
 account-label-numbered = { $label } ({ $number })
 nav-songs = Këngë
 nav-albums = Albume

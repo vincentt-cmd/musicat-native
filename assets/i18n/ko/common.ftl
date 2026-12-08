@@ -60,7 +60,6 @@ nav-search = 검색
 nav-library = 내 라이브러리
 sidebar-library = 라이브러리
 nav-settings = 설정
-account-manage = 계정 관리
 account-label-numbered = { $label } ({$number })
 nav-songs = 곡
 nav-albums = 앨범

@@ -49,6 +49,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The account button opens Profile, Settings and Log Out: Profile shows your Musicat email and password settings, and Log Out signs you out of Musicat and back to the welcome screen. Other services are managed in Settings.
 - Musicat no longer looks for or installs updates, since the updates it followed were Sonora's. It returns once Musicat has its own update service.
 - Musicat no longer offers to count its installation on Sonora's server.
 - Sessions start only once you choose a server in Settings → Sessions: your own, or Sonora's official server if you turn it on.

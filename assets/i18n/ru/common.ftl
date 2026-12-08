@@ -59,7 +59,6 @@ nav-search = Поиск
 nav-library = Моя медиатека
 sidebar-library = Медиатека
 nav-settings = Настройки
-account-manage = Мои аккаунты
 account-label-numbered = { $label } ({ $number })
 nav-songs = Треки
 nav-albums = Альбомы

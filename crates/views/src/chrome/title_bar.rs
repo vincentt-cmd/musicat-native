@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use gpui::Decorations;
 use gpui::accesskit::Role;
@@ -11,19 +9,15 @@ use gpui::{
 };
 use ui::TrafficLightControls;
 use ui::WindowControls;
-use ui::{
-    ActiveTheme as _, Badge, Button, Menu, MenuItem, Picker, Popovers, Popup, Slots, Spin,
-    SubmenuState,
-};
+use ui::{ActiveTheme as _, Badge, Button, Menu, MenuItem, Picker, Popovers, Popup, Slots, Spin};
 
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
 use crate::chrome::panels;
-use crate::shared::marks::ProviderMark;
 use i18n::t;
 use input::Refresh;
-use router::{Destination, Navigation, Screen, SettingsPage, navigate, open_settings};
-use state::{AppSettings, Item, ProviderInfo, Session, Slot, Sonora, Source};
+use router::{Destination, Navigation, SettingsPage, navigate, open_settings};
+use state::{AppSettings, Item, Slot, Sonora};
 
 const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
 /// The rule between the current screen's controls and the account and sidebar segment.
@@ -104,9 +98,6 @@ pub(crate) struct TitleBar {
     downloads: Entity<DownloadsButton>,
     /// The account menu's group, so it closes when another of the bar's menus opens.
     popovers: Popovers,
-    /// The account menu's submenu for each provider with several accounts, by the provider's
-    /// slug, kept between frames so an open one stays open.
-    providers: HashMap<&'static str, SubmenuState>,
     /// Where a right click on the bar opened its menu.
     context_menu: Option<Point<Pixels>>,
 }
@@ -141,7 +132,6 @@ impl TitleBar {
             slots: Slots::new(HISTORY_GAP),
             downloads: cx.new(DownloadsButton::new),
             popovers: Popovers::default(),
-            providers: HashMap::new(),
             context_menu: None,
         }
     }
@@ -302,116 +292,10 @@ impl TitleBar {
             )
     }
 
-    /// Keeps one submenu state for every provider that keeps an account per server and has one,
-    /// and drops the states of providers that no longer do.
-    fn keep_provider_menus(&mut self, cx: &App) {
-        let kinds: Vec<&'static str> = Sonora::global(cx)
-            .session
-            .read(cx)
-            .providers()
-            .filter(|info| info.spare || info.several)
-            .map(|info| info.kind)
-            .collect();
-        self.providers.retain(|kind, _| kinds.contains(kind));
-        for kind in kinds {
-            self.providers.entry(kind).or_default();
-        }
-    }
-
-    /// The account button and the menu it opens: the connected services to switch between, a
-    /// stored guest session, offline, a way to manage them, then Settings. Guest mode
-    /// itself starts from its provider's sign-in.
-    fn account(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let session = Sonora::global(cx).session.clone();
-        let mut infos: Vec<ProviderInfo> = Vec::new();
-        let mut offline = None;
-        for source in session.read(cx).sources() {
-            match source {
-                // only an account the app may run on is offered to switch to
-                Source::Account(info) if !info.admitted => {}
-                Source::Account(info) => infos.push(info),
-                Source::Offline { active, .. } => offline = Some(active),
-            }
-        }
-        let guest = || {
-            infos.iter().find(|info| info.guest).map(|info| {
-                switch_item(&session, info.slug, t!("login-guest-title"), info.active)
-                    .icon("icons/hat-glasses.svg")
-            })
-        };
-        let stored: Vec<&ProviderInfo> = infos
-            .iter()
-            .filter(|info| info.stored && !info.guest)
-            .collect();
-        let mut groups: Vec<Vec<&ProviderInfo>> = Vec::new();
-        for &info in &stored {
-            match groups.iter_mut().find(|group| group[0].kind == info.kind) {
-                Some(group) => group.push(info),
-                None => groups.push(vec![info]),
-            }
-        }
-        let spares: Vec<(&'static str, &'static str)> = infos
-            .iter()
-            .filter(|info| info.spare)
-            .map(|info| (info.kind, info.slug))
-            .collect();
-        // A provider with accounts on several servers opens a submenu of them, each under the
-        // name that tells it apart, and a way to add another. One with a single account switches
-        // at once, like any other provider.
-        let mut services: Vec<MenuItem> = Vec::new();
-        for group in groups {
-            let (kind, name) = (group[0].kind, group[0].name);
-            let spare = spares
-                .iter()
-                .find(|(spared, _)| *spared == kind)
-                .map(|(_, slug)| *slug);
-            let Some(state) = self
-                .providers
-                .get(kind)
-                .filter(|_| group.len() > 1)
-                .cloned()
-            else {
-                services.extend(group.into_iter().map(|info| {
-                    switch_item(&session, info.slug, info.name.into(), info.active)
-                        .icon(ProviderMark::of(info.slug).logo())
-                }));
-                continue;
-            };
-            let active = group.iter().any(|info| info.active);
-            let accounts = group.iter().map(|info| {
-                let label = crate::shared::account_label(info)
-                    .unwrap_or_else(|| SharedString::from(info.name));
-                switch_item(&session, info.slug, label, info.active)
-            });
-            let add = spare.map(|spare| {
-                MenuItem::new(
-                    SharedString::from(format!("account-{kind}-add")),
-                    t!("settings-provider-add-server"),
-                )
-                .icon("icons/plus.svg")
-                .on_click(move |_, _, cx| crate::screens::settings::add_server(spare, cx))
-            });
-            let rule = add
-                .as_ref()
-                .map(|_| MenuItem::separator(SharedString::from(format!("account-{kind}-rule"))));
-            services.push(
-                MenuItem::new(SharedString::from(format!("account-{kind}-group")), name)
-                    .icon(ProviderMark::of(kind).logo())
-                    .selected(active)
-                    .submenu(
-                        Menu::new(SharedString::from(format!("account-{kind}-menu")))
-                            .w(Picker::REGULAR)
-                            .name(name)
-                            .items(accounts)
-                            .items(rule)
-                            .items(add),
-                        state,
-                    ),
-            );
-        }
-        services.extend(guest());
-        services.extend(offline.map(|active| offline_item(&session, active)));
-
+    /// The account button and the menu it opens: Profile, the Musicat account's own page in
+    /// settings, then Settings, then Log Out, which signs the Musicat account out and comes back
+    /// to the welcome. Other services and kept accounts are managed in settings, not here.
+    fn account(&self, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_none()
@@ -423,20 +307,26 @@ impl TitleBar {
                     .tooltip("tool-account")
                     .name(t!("tool-account"))
                     .width(Picker::REGULAR)
-                    .items(services)
-                    .item(MenuItem::separator("account-services"))
                     .item(
-                        MenuItem::new("account-manage", t!("account-manage"))
+                        MenuItem::new("account-profile", t!("account-profile"))
                             .icon("icons/user-round.svg")
                             .on_click(|_, _, cx| {
                                 navigate(Destination::Settings(SettingsPage::Accounts), cx)
                             }),
                     )
-                    .item(MenuItem::separator("account-pages"))
                     .item(
                         MenuItem::new("account-settings", t!("nav-settings"))
                             .icon("icons/settings.svg")
                             .on_click(|_, _, cx| open_settings(cx)),
+                    )
+                    .item(MenuItem::separator("account-leave"))
+                    .item(
+                        MenuItem::new("account-log-out", t!("account-log-out"))
+                            .icon("icons/log-out.svg")
+                            .on_click(|_, _, cx| {
+                                let session = Sonora::global(cx).session.clone();
+                                session.update(cx, |session, cx| session.sign_out(cx));
+                            }),
                     ),
             )
     }
@@ -481,7 +371,6 @@ impl TitleBar {
 
 impl Render for TitleBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.keep_provider_menus(cx);
         panels::animate(window, cx);
         let turn = self.turn(window, cx);
         let start = self.items(Slot::TitleStart, turn, window, cx);
@@ -738,13 +627,6 @@ fn dev_badge() -> impl IntoElement {
         .child(Badge::text(text).justify_start().overflow_hidden())
 }
 
-/// Opens the screen chosen as the startup page in Settings, where a newly switched provider lands.
-fn open_startup(cx: &mut App) {
-    let startup = Sonora::global(cx).settings.read(cx).startup().to_owned();
-    let screen = Screen::from_id(&startup).unwrap_or(Screen::Home);
-    navigate(screen.destination(), cx);
-}
-
 /// The window controls Sonora draws. `traffic_light` holds whether the dots are reversed when
 /// they are drawn as traffic lights, and is `None` for the plain controls.
 fn window_controls(leading: bool, traffic_light: Option<bool>) -> AnyElement {
@@ -763,44 +645,4 @@ fn titlebar_double_click(window: &Window) {
     window.titlebar_double_click();
     #[cfg(not(target_os = "macos"))]
     window.zoom_window();
-}
-
-/// The account menu row that switches to the account `slug`, and opens the start screen once the
-/// switch takes.
-fn switch_item(
-    session: &Entity<Session>,
-    slug: &'static str,
-    label: SharedString,
-    active: bool,
-) -> MenuItem {
-    let session = session.clone();
-    MenuItem::new(SharedString::from(format!("account-{slug}")), label)
-        .selected(active)
-        .on_click(move |_, _, cx| {
-            let before = session.read(cx).provider_slug();
-            session.update(cx, |session, cx| session.switch(slug, cx));
-            if session.read(cx).provider_slug() != before {
-                open_startup(cx);
-            }
-        })
-}
-
-/// The account menu's offline entry. Picking it with no music folder chosen asks for one first.
-fn offline_item(session: &Entity<Session>, active: bool) -> MenuItem {
-    let session = session.clone();
-    MenuItem::new("account-offline", t!("login-offline-title"))
-        .icon(crate::shared::blend::LOCAL_MARK)
-        .selected(active)
-        .on_click(move |_, _, cx| {
-            if session.read(cx).local_only() {
-                return;
-            }
-            match session.read(cx).local_paths().is_empty() {
-                true => crate::shared::local::choose_offline_folder(open_startup, cx),
-                false => {
-                    session.update(cx, |session, cx| session.use_local(cx));
-                    open_startup(cx);
-                }
-            }
-        })
 }

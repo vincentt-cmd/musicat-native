@@ -59,7 +59,6 @@ nav-search = 検索
 nav-library = ライブラリ
 sidebar-library = ライブラリ
 nav-settings = 設定
-account-manage = アカウントを管理
 account-label-numbered = { $label }（{ $number }）
 nav-songs = 曲
 nav-albums = アルバム

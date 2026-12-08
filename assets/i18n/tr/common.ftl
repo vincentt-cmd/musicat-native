@@ -59,7 +59,6 @@ nav-search = Ara
 nav-library = Kitaplığın
 sidebar-library = Kitaplık
 nav-settings = Ayarlar
-account-manage = Hesapları yönet
 account-label-numbered = { $label } ({ $number })
 nav-songs = Şarkılar
 nav-albums = Albümler

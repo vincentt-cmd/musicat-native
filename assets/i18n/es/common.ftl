@@ -60,7 +60,6 @@ nav-search = Buscar
 nav-library = Tu biblioteca
 sidebar-library = Biblioteca
 nav-settings = Ajustes
-account-manage = Gestionar cuentas
 account-label-numbered = { $label } ({ $number })
 nav-songs = Canciones
 nav-albums = Álbumes
