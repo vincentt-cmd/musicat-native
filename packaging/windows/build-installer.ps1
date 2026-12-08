@@ -1,7 +1,9 @@
 param(
     [string]$Version = "0.0.0",
     [string]$Executable = "target/release/sonora.exe",
-    [string]$Output = "dist"
+    [string]$Output = "dist",
+    [string]$Setup = "Musicat-Setup",
+    [string]$Arch = "x64compatible"
 )
 
 $ErrorActionPreference = "Stop"
@@ -21,6 +23,9 @@ if (-not $iscc) {
 $env:SONORA_VERSION = $Version.TrimStart("v")
 $env:SONORA_EXE = $source.Path
 $env:SONORA_DIST = (Resolve-Path $outputPath).Path
+# CI sets these per target; a local build gets the x64 installer.
+if (-not $env:SONORA_SETUP) { $env:SONORA_SETUP = $Setup }
+if (-not $env:SONORA_ARCH) { $env:SONORA_ARCH = $Arch }
 
 & $iscc (Join-Path $PSScriptRoot "sonora.iss")
 if ($LASTEXITCODE -ne 0) {

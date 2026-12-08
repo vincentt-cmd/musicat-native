@@ -5,7 +5,7 @@ name: ci
 # and every other build target stay off until the repository variables below turn them on:
 #   MUSICAT_MACOS_LINT     "true" lints the macOS code as Sonora does, on GitHub's macOS runners
 #   MUSICAT_BUILD_TARGETS  a JSON list of {target, os, arch, setup} to build, Sonora's list below
-#   MUSICAT_INSTALLER      "true" packages the Windows installer, once it has Musicat's own app id
+#   MUSICAT_INSTALLER      "true" packages the Windows installer (Musicat-Setup, with Musicat's own AppId)
 
 # A change that only touches prose, issue templates or bot configuration cannot change what
 # compiles, so it skips the run entirely.
@@ -224,10 +224,10 @@ jobs:
       #   {"target":"aarch64-unknown-linux-gnu","os":"ubuntu-22.04-arm"}
       #   {"target":"aarch64-apple-darwin","os":"macos-15"}
       #   {"target":"x86_64-apple-darwin","os":"macos-15"}
-      #   {"target":"x86_64-pc-windows-msvc","os":"windows-latest","arch":"x64compatible","setup":"Sonora-Setup"}
-      #   {"target":"aarch64-pc-windows-msvc","os":"windows-11-arm","arch":"arm64","setup":"Sonora-Setup-arm64"}
+      #   {"target":"x86_64-pc-windows-msvc","os":"windows-latest","arch":"x64compatible","setup":"Musicat-Setup"}
+      #   {"target":"aarch64-pc-windows-msvc","os":"windows-11-arm","arch":"arm64","setup":"Musicat-Setup-arm64"}
       matrix:
-        include: ${{ fromJSON(vars.MUSICAT_BUILD_TARGETS || '[{"target":"x86_64-pc-windows-msvc","os":"windows-latest","arch":"x64compatible","setup":"Musicat-Native-Setup"}]') }}
+        include: ${{ fromJSON(vars.MUSICAT_BUILD_TARGETS || '[{"target":"x86_64-pc-windows-msvc","os":"windows-latest","arch":"x64compatible","setup":"Musicat-Setup"}]') }}
     steps:
       - uses: actions/checkout@v7
 
