@@ -50,6 +50,10 @@ impl LibrarySharing for MusicatClient {
             .map(|row| row.created_at.parse::<Timestamp>())
             .transpose()
             .context("musicat answered an upload time that is not one")?;
+        // a count of some with no newest song to bound the share by is no count at all
+        if count > 0 && newest.is_none() {
+            anyhow::bail!("musicat counted {count} private songs but answered none of them");
+        }
         Ok(PrivateSongs { count, newest })
     }
 

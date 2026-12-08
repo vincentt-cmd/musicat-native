@@ -442,6 +442,10 @@ impl SettingsView {
             this.remeasure(cx)
         })
         .detach();
+        cx.observe(&Sonora::global(cx).sharing.clone(), |this, _, cx| {
+            this.remeasure(cx)
+        })
+        .detach();
         cx.observe(&Scan::global(cx), |this, _, cx| this.remeasure(cx))
             .detach();
         let chrome = Chrome::entity(cx);
