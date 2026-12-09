@@ -3953,8 +3953,10 @@ impl Playback {
     /// Removes every cached track, downloads aside, and measures the vault again after.
     pub fn clear_cache(&mut self, cx: &mut Context<Self>) {
         let vault = self.vault.clone();
+        let pages = crate::kept_pages::forget(None);
         self.measured(cx, move || {
             vault.forget();
+            pages();
             vault.usage()
         });
     }

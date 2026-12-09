@@ -8,13 +8,15 @@ use music::{
     Album, AlbumCatalogue, AlbumDetail, ArtistRef, Contributor, ItemId, Playlist, PlaylistDetail,
     PlaylistPreview, ReleaseType, SavedArtist, Track, TrackId,
 };
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
 use crate::catalog::album_release_ended;
+use crate::kept_pages::Kept;
 use crate::{
-    Io, Library, LibraryEvent, Network, Outcome, Session, SessionEvent, SessionState, Shelf,
-    Sonora, Toasts, join, mosaic,
+    Io, Library, LibraryEvent, LibraryPart, LibraryState, Network, Outcome, Session, SessionEvent,
+    SessionState, Shelf, Sonora, Toasts, join, mosaic,
 };
 
 /// How long a released album waits before asking again while its provider still holds tracks
@@ -32,6 +34,16 @@ pub enum Collection {
 enum Loaded {
     Album(Arc<AlbumDetail>),
     Playlist(Arc<PlaylistDetail>),
+}
+
+/// A playlist whose every row came from the provider, as `cache.sqlite` keeps it for the next
+/// visit. `listed` says the library listed the playlist then, so a library that no longer does
+/// means it was deleted, unfollowed or taken away.
+#[derive(Serialize, Deserialize)]
+struct KeptPlaylist {
+    playlist: Playlist,
+    tracks: Vec<Track>,
+    listed: bool,
 }
 
 /// Whether the tracks on a page can be dragged into a new order.
@@ -129,6 +141,16 @@ pub struct Detail {
     /// Whether a load of the playlist was put off while its new order waits to be written, so it
     /// runs once the order is written.
     reload_after_order: bool,
+    /// Where the open playlist is kept between visits.
+    kept: Option<Kept>,
+    /// Reads the kept playlist while the provider's is on its way.
+    restoring: Option<Task<()>>,
+    /// Whether the page shows the kept playlist while the provider's is on its way. The
+    /// provider's first rows then wait for the whole list rather than add to the kept ones.
+    restored: bool,
+    /// Whether the page shows a kept playlist the provider could not be asked again for, so its
+    /// rows may be out of date and nothing edits them.
+    stale: bool,
 }
 
 impl EventEmitter<DetailEvent> for Detail {}
@@ -142,6 +164,11 @@ impl Detail {
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedOut => {
+                // what the account kept goes with it, and nothing still on its way lands after
+                if let Some(kept) = this.kept.take() {
+                    let forget = crate::kept_pages::forget(Some(kept.scope().to_owned()));
+                    drop(this.io.spawn_blocking(forget));
+                }
                 if !this.id.as_ref().is_some_and(ItemId::is_local) {
                     this.clear();
                     cx.notify();
@@ -180,6 +207,15 @@ impl Detail {
             if this.loading && this.task.is_none() && !restoring {
                 this.loading = false;
                 cx.notify();
+            }
+        })
+        .detach();
+
+        // A kept playlist that was edited, reordered or deleted is out of date, whichever page is
+        // open; the open one is kept again once it has loaded whole.
+        cx.subscribe(&library, |this, _, event, cx| {
+            if let Some(id) = edited(event) {
+                this.forget_kept(id, cx);
             }
         })
         .detach();
@@ -294,6 +330,10 @@ impl Detail {
             release: None,
             release_tries: 0,
             reload_after_order: false,
+            kept: None,
+            restoring: None,
+            restored: false,
+            stale: false,
         }
     }
 
@@ -365,6 +405,8 @@ impl Detail {
             && !self.loading_more
             && self.continuation.is_none()
             && self.error.is_none()
+            && !self.restored
+            && !self.stale
     }
 
     /// Appends provider pages in sequence while keeping the first page immediately usable.
@@ -405,6 +447,7 @@ impl Detail {
                             this.header = Some(playlist_header(playlist));
                         }
                         this.load_more(cx);
+                        this.keep_complete(cx);
                     }
                     Err(error) => log::warn!("detail: cannot load more playlist tracks: {error:#}"),
                 }
@@ -680,7 +723,81 @@ impl Detail {
         }
 
         self.load(kind, id.to_owned(), false, cx);
+        if kind == Collection::Playlist {
+            self.restore(id, cx);
+        }
         true
+    }
+
+    /// Puts the playlist kept from an earlier visit on the page while the provider's is on its
+    /// way, unless the provider's rows landed first, pages were dropped since it was asked for,
+    /// or the library has since let go of a playlist it listed, which drops it instead.
+    fn restore(&mut self, id: &ItemId, cx: &mut Context<Self>) {
+        self.kept = Kept::playlist(self.session.read(cx), id);
+        let Some(kept) = self.kept.clone() else {
+            return;
+        };
+        let id = id.clone();
+        let io = self.io.clone();
+        self.restoring = Some(cx.spawn(async move |this, cx| {
+            let read = {
+                let kept = kept.clone();
+                io.spawn_blocking(move || kept.read::<KeptPlaylist>()).await
+            };
+            let Ok(Some((_, page))) = read else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let waiting = this.id.as_ref() == Some(&id) && this.loading;
+                if !waiting || !this.tracks.is_empty() || !kept.current() {
+                    return;
+                }
+                let library = this.library.read(cx);
+                let shelf = Shelf::of(&id);
+                let settled = matches!(library.state(shelf), LibraryState::Ready(_))
+                    && !library.loading(shelf, LibraryPart::Playlists);
+                if page.listed && settled && library.playlist(&id).is_none() {
+                    drop(this.io.spawn_blocking(move || kept.forget()));
+                    return;
+                }
+                let mut playlist = page.playlist;
+                playlist.cover = this.playlist_cover(&playlist, cx);
+                this.header = Some(playlist_header(&playlist));
+                this.playlist = Some(playlist);
+                this.tracks = page.tracks;
+                this.continuation = None;
+                this.restored = true;
+                this.loaded = true;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Keeps the open playlist for the next visit once every row of it came from the provider.
+    fn keep_complete(&self, cx: &App) {
+        if !self.playlist_tracks_complete() {
+            return;
+        }
+        let (Some(kept), Some(playlist)) = (self.kept.clone(), self.playlist.clone()) else {
+            return;
+        };
+        if self.id.as_ref() != Some(&playlist.id) {
+            return;
+        }
+        let page = KeptPlaylist {
+            listed: self.library.read(cx).playlist(&playlist.id).is_some(),
+            playlist,
+            tracks: self.tracks.clone(),
+        };
+        drop(self.io.spawn_blocking(move || kept.keep(&page)));
+    }
+
+    /// Drops the kept copy of playlist `id`.
+    fn forget_kept(&self, id: &ItemId, cx: &App) {
+        if let Some(kept) = Kept::playlist(self.session.read(cx), id) {
+            drop(self.io.spawn_blocking(move || kept.forget()));
+        }
     }
 
     /// Fetches the page from the catalog. A `fresh` load drops the cached page first, and an
@@ -757,11 +874,23 @@ impl Detail {
             this.update(cx, |this, cx| {
                 this.loading = false;
                 this.request = None;
+                let restored = std::mem::take(&mut this.restored);
                 match crate::settled(loaded, cx) {
-                    Ok(Some(detail)) => this.adopt(detail, cx),
+                    Ok(Some(detail)) => {
+                        this.stale = false;
+                        this.adopt(detail, cx);
+                        this.keep_complete(cx);
+                    }
                     Ok(None) => {
                         this.clear();
                         cx.emit(DetailEvent::AlbumGone(id));
+                    }
+                    // the kept rows stay up when the provider cannot be asked, read only
+                    Err(reason) if restored => {
+                        log::warn!(
+                            "detail: cannot load the playlist, showing the kept one: {reason}"
+                        );
+                        this.stale = true;
                     }
                     Err(reason) => match kept(kind, &id, cx) {
                         Some(kept) => this.adopt(kept, cx),
@@ -779,6 +908,9 @@ impl Detail {
 
     /// Adds ready rows while retaining the load in progress until the full snapshot arrives.
     fn preview_playlist(&mut self, batch: PlaylistPreview, cx: &mut Context<Self>) {
+        if self.restored {
+            return;
+        }
         if self.tracks.is_empty() {
             let mut playlist = batch.playlist;
             playlist.cover = self.playlist_cover(&playlist, cx);
@@ -916,6 +1048,9 @@ impl Detail {
         self.loaded = false;
         self.filling = false;
         self.error = None;
+        self.restoring = None;
+        self.restored = false;
+        self.stale = false;
     }
 
     /// Asks the provider for the rest of an album page once its tracks are up: related
@@ -1040,6 +1175,19 @@ fn playlist_header(playlist: &Playlist) -> Header {
         track_count: playlist.track_count,
         cover: playlist.cover.clone(),
         cover_preview: None,
+    }
+}
+
+/// The playlist an event says was edited, reordered or deleted.
+fn edited(event: &LibraryEvent) -> Option<&ItemId> {
+    match event {
+        LibraryEvent::PlaylistGone(id)
+        | LibraryEvent::PlaylistChanged(id)
+        | LibraryEvent::PlaylistChangedRemotely(id, _)
+        | LibraryEvent::PlaylistReordered(id)
+        | LibraryEvent::TrackAdded { playlist: id }
+        | LibraryEvent::TracksDropped { playlist: id, .. } => Some(id),
+        _ => None,
     }
 }
 
