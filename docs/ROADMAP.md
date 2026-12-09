@@ -57,7 +57,7 @@ reversible owner corrections.
 | Part | State on December 9, 2026 | Evidence | Next action |
 |---|---|---|---|
 | Backend (music-app #11) | Deployed to production from `2fe2071`; draft, **not merged** | [Deployment record](https://github.com/vincentt-cmd/music-app/pull/11#issuecomment-7541435160) | Review, then merge with owner approval |
-| Native client (musicat-native #52) | Draft, **not merged**, conflicts with `main` in `CHANGELOG.md`; in no release; installed builds not checked | Pull request diff | Rebase, review, run `ci passed` on the new head, merge with owner approval |
+| Native client (musicat-native #52) | Draft, **not merged**, in no release; `main` merged into it, no conflicts (head `06941d17`); installed builds not checked | Pull request on GitHub; its own tests and workspace clippy reported passing (Claude report) | Review, wait for `ci passed` on this head, merge with owner approval |
 | Signed-in end to end | **Not run**: no user token was available | Database side checked as owner and listener (deployment record) | Run once a token is available |
 | Screenshots | **None**. The old "backend undeployed" blocker is resolved; no isolated signed-in capture route exists | None | Capture once a route exists, or leave the gap to the owner at merge |
 | Original title and right-click symptom | Not reproduced | None | Reproduce or close |
