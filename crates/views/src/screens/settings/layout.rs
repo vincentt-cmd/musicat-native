@@ -218,9 +218,8 @@ impl RenderOnce for SettingsFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let layout = Layout::of(window, cx);
         let theme = *cx.theme();
-        // the title keeps clear of the close button in the pane's corner
+        // the title keeps clear of the dialog's close button in the pane's corner
         let header = div()
-            .relative()
             .flex_none()
             .flex()
             .justify_center()
@@ -232,20 +231,6 @@ impl RenderOnce for SettingsFrame {
                     .w(layout.width)
                     .pr(theme.metrics.control_small)
                     .child(title(&self.destination, self.named, self.trailing, cx)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(theme.metrics.pad)
-                    .right(theme.metrics.pad)
-                    .child(
-                        Button::new("settings-close")
-                            .icon("icons/x.svg")
-                            .small()
-                            .ghost()
-                            .tooltip("settings-close")
-                            .on_click(|_, _, cx| router::close_settings(cx)),
-                    ),
             );
 
         div()

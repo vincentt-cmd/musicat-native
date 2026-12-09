@@ -1,6 +1,6 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, AnyView, App, Context, Entity, Render, Window, div};
+use gpui::{AnyElement, AnyView, App, Context, Entity, FocusHandle, Render, Window, div};
 use i18n::t;
 use router::{Destination, SettingsPage, SettingsTab, navigate};
 use ui::{ActiveTheme as _, Button, Modal};
@@ -13,8 +13,8 @@ use crate::shared::nav::{nav_icon, nav_row};
 /// The dialog settings open in, centred over the page they were opened on: the search and the
 /// categories in a column of their own, and the page of the category on show beside them. A
 /// dialog too narrow for that column puts the search across its top and the categories in a
-/// rail of icons. Escape and a click outside step out of whatever is open inside it first, and
-/// close it once nothing is, back onto the page beneath.
+/// rail of icons. Escape, the close button and a click outside step out of whatever is open
+/// inside it first, and close it once nothing is, back onto the page beneath.
 pub struct SettingsModal {
     view: Entity<SettingsView>,
     /// The equalizer's page, which opens from Sound in the same pane.
@@ -22,6 +22,9 @@ pub struct SettingsModal {
     /// The category clicked last, kept free of the hover shade until the pointer leaves it, so
     /// the change of selection never flashes.
     calm: Option<SettingsTab>,
+    /// What holds the keyboard while the equalizer is on show, since its page has no focus of
+    /// its own to hold it in the dialog.
+    focus: FocusHandle,
 }
 
 impl SettingsModal {
@@ -37,6 +40,16 @@ impl SettingsModal {
             view,
             equalizer,
             calm: None,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    /// What holds the keyboard while settings are open, so keys and Tab stay in the dialog: the
+    /// settings page's own focus, or the dialog's while the equalizer is on show.
+    pub(crate) fn dialog_focus(&self, cx: &App) -> FocusHandle {
+        match router::trail(cx).read(cx).current() {
+            Destination::Equalizer => self.focus.clone(),
+            _ => self.view.read(cx).dialog_focus(),
         }
     }
 
@@ -121,8 +134,23 @@ impl Render for SettingsModal {
             Destination::Equalizer => self.equalizer.clone().into(),
             _ => self.view.clone().into(),
         };
-        let pane = div().relative().flex_1().min_w_0().h_full().child(page);
         let pad = theme.metrics.pad;
+        let close = {
+            let (view, equalizer) = (self.view.clone(), self.equalizer.clone());
+            Button::new("settings-close")
+                .icon("icons/x.svg")
+                .small()
+                .ghost()
+                .tooltip("settings-close")
+                .on_click(move |_, _, cx| dismiss(&view, &equalizer, cx))
+        };
+        let pane = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(page)
+            .child(div().absolute().top(pad).right(pad).child(close));
 
         let body: AnyElement = match layout.nav {
             Nav::Column => div()
@@ -182,7 +210,7 @@ impl Render for SettingsModal {
         let view = self.view.clone();
         let equalizer = self.equalizer.clone();
         Modal::new("settings-dialog", t!("nav-settings"))
-            .pane(body)
+            .pane(div().size_full().track_focus(&self.focus).child(body))
             .on_dismiss(move |_, _, cx| dismiss(&view, &equalizer, cx))
             .w(layout.dialog.width)
             .h(layout.dialog.height)
@@ -190,9 +218,10 @@ impl Render for SettingsModal {
 }
 
 /// Steps out of whatever is open in the page on show, a dialog, a menu, the search or a shortcut
-/// being recorded, and closes settings once nothing is.
+/// being recorded, and closes settings once nothing is. The equalizer's own menus go first, then
+/// the search the dialog shares across its pages.
 fn dismiss(view: &Entity<SettingsView>, equalizer: &Entity<EqualizerView>, cx: &mut App) {
-    let stepped = match router::trail(cx).read(cx).current() {
+    let equalized = match router::trail(cx).read(cx).current() {
         Destination::Equalizer => equalizer.update(cx, |view, cx| {
             let stepped = view.escape();
             if stepped {
@@ -200,8 +229,9 @@ fn dismiss(view: &Entity<SettingsView>, equalizer: &Entity<EqualizerView>, cx: &
             }
             stepped
         }),
-        _ => view.update(cx, |view, cx| view.escape(cx)),
+        _ => false,
     };
+    let stepped = equalized || view.update(cx, |view, cx| view.escape(cx));
     if !stepped {
         router::close_settings(cx);
     }

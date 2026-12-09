@@ -1139,7 +1139,6 @@ impl Root {
     /// destination opens the settings dialog over the page beneath it, and closing settings back
     /// onto that page leaves the page as it was.
     fn show(&mut self, destination: Destination, cx: &mut Context<Self>) -> bool {
-        clear_listing(cx);
         let opening = matches!(destination, Destination::Fullscreen);
         if opening != matches!(self.view, RootView::Fullscreen) {
             self.os_follow = Some(opening);
@@ -1157,6 +1156,7 @@ impl Root {
         let closing = self.screens.settings_open && !settings;
         self.follow_settings(&destination, cx);
         if let Destination::Fullscreen = destination {
+            clear_listing(cx);
             self.screens
                 .home
                 .update(cx, |view, cx| view.set_visible(false, cx));
@@ -1195,10 +1195,13 @@ impl Root {
             (Destination::Search, Some(Focus::Search)) => Focus::Search,
             _ => Focus::Workspace,
         });
+        // the page beneath keeps its listing claimed while settings stand over it, since the
+        // workspace holds back the list keys while a dialog is up, so closing finds them working
         if kept {
             cx.notify();
             return shell;
         }
+        clear_listing(cx);
         self.screens.beneath = Some(page.clone());
 
         let mut toolbar = None;
@@ -1464,7 +1467,7 @@ impl Render for Root {
                 .fullscreen
                 .update(cx, |fullscreen, cx| fullscreen.focus(window, cx)),
             Some(Focus::Settings) => {
-                let focus = self.screens.settings.read(cx).dialog_focus();
+                let focus = self.screens.settings_modal.read(cx).dialog_focus(cx);
                 window.focus(&focus, cx);
             }
             None => {}
