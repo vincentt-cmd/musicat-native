@@ -99,18 +99,37 @@ Where every session starts and what keeps the music going.
 | 31 | Quiet the playlist relationship probe that warns on every launch | Incomplete | S | `collection.rs:170-194`. |
 | 32 | Surface a restore failure instead of signing out silently | Broken | S | `crates/musicat/src/lib.rs:106-109`. |
 
+## Proposed: not yet ranked
+
+Added December 7, 2026 at the owner's request, from the investigation in
+[`docs/research/musicat-audio-cache.md`](https://github.com/vincentt-cmd/musicat-native/blob/docs/architecture-synthesis/docs/research/musicat-audio-cache.md)
+(PR #13). Neither is scheduled. **Current state, December 9, 2026:** neither is on `main`, where the
+Musicat provider streams each play through `music::vault::Recording::through` without keeping it
+(`crates/musicat/src/playback.rs`). Both are implemented together in musicat-native #64, an open,
+unmerged pull request; they are not deployed or released.
+
+| # | Item | Status | Size | Notes |
+|---|---|---|---|---|
+| 33 | Musicat audio cache: a played track is kept so the next play needs no download | Missing on `main`; built in #64 (open) | M | Owner decisions of December 9, 2026: the cache keeps the same bytes that streamed, in Sonora's vault on a shelf scoped to the Musicat account and project, so one account never reads another's. A complete cached track plays offline. There is no lease and no per-play blocking check: an online play uses the cached bytes at once, and a refused track or one the server no longer answers for is removed when the library next reconciles. Signing out removes that account's cache. The size limit stays configurable (`cache_gb`). |
+| 34 | Downloads: songs, albums and playlists the listener chooses play with no network | Missing on `main`; built in #64 (open) | M–L | Same scoped shelf, in the downloads place, through the existing Download and Remove download actions. A single song is its own pin next to the albums and playlists that hold it; removing the last pin moves the song into the evictable cache rather than deleting it. No expiry. Signing out removes the account's downloads. |
+
+Superseded proposal, kept as history (December 7, 2026): item 33 authorized every play through
+`media` before using cached bytes and never played cached tracks offline; item 34 played offline for
+30 days after the last successful authorization and was deleted when an online check was refused.
+The owner replaced both on December 9, 2026 with the rows above.
+
 ## Parked: waits on an open investigation or a decision
 
 | Item | Waits for |
 |---|---|
-| Listen Together on Musicat's Realtime, replacing Sonora Sessions | The synchronization investigation |
+| Listen Together in native: Sonora's session client with an adapted Sonora Sessions server under Musicat's control. Host-controlled playback by default, optional shared controls, members may add to the queue, host-only moderation, transfer and removal, with removal taking effect at once (membership revoked, connection closed, further commands refused); authenticated Musicat accounts only, with the room code as an invitation. Desktop keeps its Realtime rooms during the transition, with no cross-client rooms | A local prototype after the search benchmark (never publicly hosted), then the release requirements in PR #13's sessions review, section 13: authentication, roles, no private metadata leakage, revisioned state, concurrent queue edits, missed messages, membership revocation |
 | Plays reported to Musicat, so history and "play again" follow the listener across devices | The synchronization investigation (it writes the shared activity tables) |
 | Saving albums and artists | A backend decision: there are no album or artist like tables |
 | Genres in Browse and genre pages | `tracks` has `genre` and `created_at` columns (checked December 7 on the local stack), so a genre list and "new" shelves need only a client read. Not scheduled yet. |
 | Server-side search, artist and playlist search tabs | The search benchmark and decisions 0004 and 0005 |
 | Lyrics fallback to LRCLIB for Musicat tracks with no suitable lyrics | Allowed by the owner, subject to recording verification, privacy requirements and the lyrics research |
-| Downloads and offline play | A decision on keeping signed uploads on the device |
-| Remaining owner tools (songs table, health, backups) in native | After the listener path reaches parity |
+| Downloads and offline play | Now proposed as item 34; the 30-day authorization decided December 7 was replaced on December 9, 2026 by downloads with no expiry |
+| Remaining owner tools (songs table, health, backups, and viewing and retrying parked lyrics jobs) in native | After the listener path reaches parity |
 
 ## Not planned
 
