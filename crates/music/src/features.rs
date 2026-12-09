@@ -491,6 +491,10 @@ pub struct ArtistDossier {
     /// When the artist began and, when it has, stopped, as dates or years.
     pub active: Option<(String, Option<String>)>,
     pub links: Vec<ArtistLink>,
+    /// The kind, place, years and links came through a match the provider made as a best guess,
+    /// so they may belong to another artist of the same name. False says only that the match
+    /// was not a guess, not that anyone confirmed it.
+    pub tentative: bool,
 }
 
 /// A text or address from a named source, with what the source asks a page to show beside it.
@@ -504,6 +508,9 @@ pub struct Attributed {
     pub attribution: Option<String>,
     /// The page the value was read from, which a credit links to.
     pub page: Option<String>,
+    /// The value came through a best-guess match of the artist, so it may be about another
+    /// artist of the same name. A correction the provider's owner made never is.
+    pub tentative: bool,
 }
 
 /// A page about the artist elsewhere. `kind` is the source's word for it, such as `official`.

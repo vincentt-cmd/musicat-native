@@ -29,6 +29,7 @@ pub(crate) struct AboutArtist {
     biography: Option<String>,
     credit: Option<SharedString>,
     status: Option<SharedString>,
+    note: Option<SharedString>,
     on_open: Option<Open>,
 }
 
@@ -41,6 +42,7 @@ impl AboutArtist {
             biography: None,
             credit: None,
             status: None,
+            note: None,
             on_open: None,
         }
     }
@@ -54,6 +56,12 @@ impl AboutArtist {
     /// What shows instead of the fallback while there is no biography yet but one may come.
     pub(crate) fn status(mut self, status: Option<SharedString>) -> Self {
         self.status = status;
+        self
+    }
+
+    /// A caution under the credit, such as that the details shown rest on a best-guess match.
+    pub(crate) fn note(mut self, note: Option<SharedString>) -> Self {
+        self.note = note;
         self
     }
 
@@ -86,6 +94,7 @@ impl RenderOnce for AboutArtist {
             _ => blurb(self.biography),
         };
         let credit = self.credit;
+        let note = self.note;
 
         div()
             .id(self.id)
@@ -96,7 +105,11 @@ impl RenderOnce for AboutArtist {
                 false => Role::Group,
             })
             .aria_label(name)
-            .aria_description(about.clone())
+            // A button reads out its description rather than the lines inside it.
+            .aria_description(match &note {
+                Some(note) => SharedString::from(format!("{about} {note}")),
+                None => about.clone(),
+            })
             .flex()
             .items_center()
             .gap_5()
@@ -130,6 +143,9 @@ impl RenderOnce for AboutArtist {
                     )
                     .when_some(credit, |this, credit| {
                         this.child(credit_line("artist-about-credit", credit, cx))
+                    })
+                    .when_some(note, |this, note| {
+                        this.child(credit_line("artist-about-note", note, cx))
                     }),
             )
     }

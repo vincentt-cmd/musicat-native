@@ -1193,10 +1193,13 @@ impl ArtistView {
             .clone()
             .or_else(|| profiled.map(|biography| biography.value.clone()));
         // The profile's portrait is of the artist, where the songs only lend a cover.
-        let cover = dossier
-            .and_then(|dossier| dossier.portrait.as_ref())
+        let portrait = dossier.and_then(|dossier| dossier.portrait.as_ref());
+        let cover = portrait
             .map(|portrait| portrait.value.clone())
             .or_else(|| artist.cover_large.clone());
+        // Say so when what the card shows from the profile came through a best-guess match.
+        let guessed = portrait.is_some_and(|portrait| portrait.tentative)
+            || (artist.biography.is_none() && profiled.is_some_and(|bio| bio.tentative));
         let looking = dossier.is_some_and(|dossier| {
             matches!(
                 dossier.enrichment,
@@ -1213,6 +1216,7 @@ impl ArtistView {
                     .flatten(),
             )
             .status(looking.then(|| t!("artist-about-looking")))
+            .note(guessed.then(|| t!("artist-about-tentative")))
             .biography(biography)
             .on_open(cx.listener(|this, _, _, cx| {
                 this.about_open = true;
@@ -1557,12 +1561,22 @@ fn profile_details(
         .as_ref()
         .filter(|portrait| portrait.license.is_some());
     let count = dossier.links.len();
+    let guessed = dossier.tentative
+        || biography.is_some_and(|bio| bio.tentative)
+        || portrait.is_some_and(|portrait| portrait.tentative);
 
     div()
         .flex()
         .flex_col()
         .gap_2()
         .pt(theme.metrics.pad)
+        .when(guessed, |this| {
+            this.child(credit_line(
+                "artist-about-tentative",
+                t!("artist-about-tentative"),
+                cx,
+            ))
+        })
         .when(!facts.is_empty(), |this| {
             this.child(credit_line(
                 "artist-about-facts",

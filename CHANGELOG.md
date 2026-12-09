@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Musicat artist pages tell you about the artist: a short biography from Wikipedia, a photo from Wikimedia Commons, where and when they started and links to their own pages, each credited to its source. The page opens at once with your songs, the rest fills in a moment later, and going back to an artist shows it straight away.
 - Artist names on YouTube Music songs are links: in the player, the queue, search and Musicat playlists they open the artist's page in Musicat at once, with what Musicat knows about them filling in after.
 - Two different artists with the same name get pages of their own once the library owner tells them apart, and each page lists only that artist's songs.
+- When Musicat could only make a best guess at which artist a page is about, the page says so beside the biography and the details.
 - Close a running Musicat from the command line with `quit`, which saves your queue and settings just like Quit in the app.
 - Settings → About shows the commit an installed Musicat build was made from beside its version, so two builds of the same version can be told apart.
 - Choose Musicat's streaming quality from the Streaming quality menu under Settings → Playback: Low, Normal, High or Very high (Opus at 32, 96, 160 or 320 kbps) to use less data, or Original, the file as uploaded, which stays the default. A song without a copy at your level plays the nearest one it has, or the original file.

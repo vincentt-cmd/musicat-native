@@ -292,6 +292,7 @@ artist-about = About the artist
 artist-about-fallback = Explore the artist's popular songs and releases.
 artist-about-open = Go to artist
 artist-about-looking = Looking up more about this artist…
+artist-about-tentative = Matched as a best guess, so these details may be about another artist with the same name.
 artist-about-credit = From { $source }
 artist-about-credit-license = From { $source } · { $license }
 artist-about-credit-author = From { $source } · { $author }

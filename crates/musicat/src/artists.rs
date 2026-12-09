@@ -39,6 +39,10 @@ struct Answer {
     name: String,
     #[serde(default)]
     enrichment: Option<Progress>,
+    /// Which MusicBrainz artist the facts come from, and whether linking it was a best guess.
+    /// A project from before best guesses leaves it out.
+    #[serde(default, rename = "match")]
+    matched: Option<Match>,
     #[serde(default)]
     facts: Vec<Fact>,
     #[serde(default)]
@@ -47,6 +51,12 @@ struct Answer {
 
 #[derive(Deserialize)]
 struct Progress {
+    #[serde(default)]
+    state: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Match {
     #[serde(default)]
     state: Option<String>,
 }
@@ -63,6 +73,9 @@ struct Fact {
     attribution: Option<String>,
     #[serde(default)]
     source_url: Option<String>,
+    /// The fact came through a best-guess match of the artist.
+    #[serde(default)]
+    tentative: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -247,6 +260,10 @@ fn named(artist_id: &str) -> Named<'_> {
 
 impl Answer {
     fn dossier(self) -> ArtistDossier {
+        let guessed = self
+            .matched
+            .as_ref()
+            .is_some_and(|matched| matched.state.as_deref() == Some("tentative"));
         let fact = |kind: &str| self.facts.iter().find(|fact| fact.kind == kind);
         let plain = |kind: &str| {
             fact(kind)
@@ -255,14 +272,21 @@ impl Answer {
         };
         let biography = match text(self.overrides.biography.as_ref(), "text") {
             Some(text) => Some(own(text)),
-            None => fact("biography").and_then(|fact| fact.attributed("text")),
+            None => fact("biography").and_then(|fact| fact.attributed("text", guessed)),
         };
         let portrait = match text(self.overrides.image.as_ref(), "url").filter(|url| https(url)) {
             Some(url) => Some(own(url)),
             None => fact("image")
-                .and_then(|fact| fact.attributed("url"))
+                .and_then(|fact| fact.attributed("url", guessed))
                 .filter(|portrait| https(&portrait.value)),
         };
+        // The kind, place, years and links shown are sourced facts like the rest.
+        let tentative = self.facts.iter().any(|fact| {
+            matches!(
+                fact.kind.as_str(),
+                "type" | "area" | "begin" | "end" | "link"
+            ) && (guessed || fact.tentative)
+        });
         let mut links: Vec<ArtistLink> = Vec::new();
         for fact in self.facts.iter().filter(|fact| fact.kind == "link") {
             let Some(url) = text(Some(&fact.value), "url").filter(|url| web(url)) else {
@@ -295,6 +319,7 @@ impl Answer {
             biography,
             portrait,
             links,
+            tentative,
             id: self.id,
             name: self.name,
         }
@@ -302,14 +327,16 @@ impl Answer {
 }
 
 impl Fact {
-    /// The fact's `field` with its source and the credit its licence asks for.
-    fn attributed(&self, field: &str) -> Option<Attributed> {
+    /// The fact's `field` with its source and the credit its licence asks for, tentative when
+    /// the fact or the artist's match says it is a best guess.
+    fn attributed(&self, field: &str, guessed: bool) -> Option<Attributed> {
         Some(Attributed {
             value: text(Some(&self.value), field)?,
             source: source_name(&self.source).to_owned(),
             license: self.license.clone(),
             attribution: self.attribution.clone(),
             page: self.source_url.clone().filter(|url| web(url)),
+            tentative: guessed || self.tentative,
         })
     }
 }
