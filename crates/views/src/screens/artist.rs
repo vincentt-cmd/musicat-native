@@ -1503,15 +1503,32 @@ fn chevron(expanded: bool) -> &'static str {
     }
 }
 
-/// The credit a biography's licence asks for: its source, and the licence when it names one.
+/// The credit a biography's licence asks for: its source, who to credit when the source names
+/// someone, and the licence when it names one.
 fn biography_credit(biography: &Attributed) -> SharedString {
-    match &biography.license {
-        Some(license) => t!(
-            "artist-about-credit-license",
-            source = biography.source.clone(),
-            license = license.clone()
+    let source = biography.source.clone();
+    let author = biography
+        .attribution
+        .clone()
+        .filter(|author| !author.trim().is_empty());
+    match (author, biography.license.clone()) {
+        (Some(author), Some(license)) => t!(
+            "artist-about-credit-author-license",
+            source = source,
+            author = author,
+            license = license
         ),
-        None => t!("artist-about-credit", source = biography.source.clone()),
+        (Some(author), None) => t!(
+            "artist-about-credit-author",
+            source = source,
+            author = author
+        ),
+        (None, Some(license)) => t!(
+            "artist-about-credit-license",
+            source = source,
+            license = license
+        ),
+        (None, None) => t!("artist-about-credit", source = source),
     }
 }
 
