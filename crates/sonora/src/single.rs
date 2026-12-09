@@ -23,6 +23,8 @@ pub enum Asked {
     /// `sonora watch`, answered again on every change until the command line hangs up and the
     /// receiver goes with it.
     Watch(Watch, UnboundedSender<Reply>),
+    /// `sonora quit`, already answered, so the reply is written before the app goes away.
+    Quit,
 }
 
 pub enum Instance {
@@ -164,6 +166,13 @@ fn serve(
     if command {
         let reply = match wire::receive::<Request>(&mut reader) {
             Ok(Request::Watch(watch)) => return follow(&connection, watch, commands),
+            Ok(Request::Quit) => {
+                if let Err(error) = wire::send(&mut &connection, &Reply::Done) {
+                    log::warn!("single: cannot answer a command: {error}");
+                }
+                commands.send(Asked::Quit).ok();
+                return;
+            }
             Ok(request) => {
                 let (reply, answered) = oneshot::channel();
                 if commands.send(Asked::Once(request, reply)).is_err() {
