@@ -49,7 +49,7 @@ any signed-in account can open, and looks it up the same way, except that MusicB
 receives YouTube's channel id for the artist, to find the MusicBrainz artist linked to that channel.
 Such a profile never shows which library songs credit the artist. The same page also asks YouTube
 Music, as a guest without any account, for that artist's own page by YouTube's id for the artist,
-and shows the description, picture and popular songs YouTube gives, credited to YouTube Music. A
+and shows the description, picture and popular songs YouTube gives. A
 library artist's page asks YouTube Music the same way only when its profile is linked for sure to
 a YouTube artist. The profile and what YouTube Music answers are kept as text in the app's
 cache file on this device, filed under the signed-in account, so going back to the artist, even

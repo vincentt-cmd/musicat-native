@@ -27,7 +27,6 @@ pub(crate) struct AboutArtist {
     name: SharedString,
     cover: Option<String>,
     biography: Option<String>,
-    credit: Option<SharedString>,
     status: Option<SharedString>,
     again: Option<(SharedString, Open)>,
     note: Option<SharedString>,
@@ -41,18 +40,11 @@ impl AboutArtist {
             name: name.into(),
             cover: None,
             biography: None,
-            credit: None,
             status: None,
             again: None,
             note: None,
             on_open: None,
         }
-    }
-
-    /// Who the biography comes from, as its licence asks to be shown beneath it.
-    pub(crate) fn credit(mut self, credit: Option<SharedString>) -> Self {
-        self.credit = credit;
-        self
     }
 
     /// What shows instead of the fallback while there is no biography yet but one may come.
@@ -72,7 +64,7 @@ impl AboutArtist {
         self
     }
 
-    /// A caution under the credit, such as that the details shown rest on a best-guess match.
+    /// A caution under the biography, such as that the details shown rest on a best-guess match.
     pub(crate) fn note(mut self, note: Option<SharedString>) -> Self {
         self.note = note;
         self
@@ -106,7 +98,6 @@ impl RenderOnce for AboutArtist {
             (None, Some(status)) => (status, self.again),
             _ => (blurb(self.biography), None),
         };
-        let credit = self.credit;
         let note = self.note;
 
         div()
@@ -164,9 +155,6 @@ impl RenderOnce for AboutArtist {
                                     .on_click(move |event, window, cx| again(event, window, cx)),
                             ),
                         )
-                    })
-                    .when_some(credit, |this, credit| {
-                        this.child(credit_line("artist-about-credit", credit, cx))
                     })
                     .when_some(note, |this, note| {
                         this.child(credit_line("artist-about-note", note, cx))

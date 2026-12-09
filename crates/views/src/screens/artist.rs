@@ -145,6 +145,8 @@ pub(crate) struct ArtistView {
     scrollbar: Entity<Scrollbar>,
     about_bar: Entity<Scrollbar>,
     about_open: bool,
+    /// Whether the About dialog shows the credits its sources' licences ask for.
+    credits_open: bool,
     /// The owner's dialog for linking the artist to their page on another service.
     link_dialog: Entity<ArtistLinkDialog>,
     favorites_open: bool,
@@ -314,6 +316,7 @@ impl ArtistView {
             scrollbar,
             about_bar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
             about_open: false,
+            credits_open: false,
             link_dialog,
             favorites_open: false,
             table,
@@ -1239,13 +1242,6 @@ impl ArtistView {
         };
         let card = AboutArtist::new("artist-about", detail.title()?.to_owned())
             .cover(cover)
-            .credit(
-                artist
-                    .biography
-                    .is_none()
-                    .then(|| profiled.map(biography_credit))
-                    .flatten(),
-            )
             .status(status)
             .when_some(again, |card, (label, again)| {
                 let detail = self.detail.clone();
@@ -1262,6 +1258,7 @@ impl ArtistView {
             .biography(biography)
             .on_open(cx.listener(|this, _, _, cx| {
                 this.about_open = true;
+                this.credits_open = false;
                 cx.notify();
             }));
 
@@ -1313,21 +1310,18 @@ impl ArtistView {
                 cx,
             )
             .when_some(dossier, |modal, dossier| {
-                modal.child(profile_details(dossier, profiled, cx))
-            })
-            .when_some(
-                profiled.and_then(|biography| {
-                    Some((biography.source.clone(), biography.page.clone()?))
-                }),
-                |modal, (source, page)| {
-                    modal.action(
-                        Button::new("artist-about-source")
-                            .label(t!("artist-about-source", source = source))
-                            .outline()
-                            .on_click(move |_, _, cx| cx.open_url(&page)),
+                let open = self.credits_open;
+                let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.credits_open = !open;
+                    cx.notify();
+                });
+                modal
+                    .child(profile_details(dossier, profiled, cx))
+                    .when_some(
+                        credits(dossier, profiled, open, toggle, cx),
+                        |modal, credits| modal.child(credits),
                     )
-                },
-            )
+            })
             .when(detail.can_link(cx) && !detail.is_linking(), |modal| {
                 modal.action(
                     Button::new("artist-about-link")
@@ -1595,9 +1589,8 @@ fn biography_credit(biography: &Attributed) -> SharedString {
     }
 }
 
-/// What the profile adds under the biography in the About dialog: who the biography and the
-/// portrait come from under which licence, the artist's kind, place and years, and its pages
-/// elsewhere.
+/// What the profile adds under the biography in the About dialog: the artist's kind, place and
+/// years, and its pages elsewhere.
 fn profile_details(
     dossier: &ArtistDossier,
     biography: Option<&Attributed>,
@@ -1643,28 +1636,6 @@ fn profile_details(
                 cx,
             ))
         })
-        .when_some(biography, |this, biography| {
-            this.child(credit_line(
-                "artist-about-bio-credit",
-                biography_credit(biography),
-                cx,
-            ))
-        })
-        .when_some(portrait, |this, portrait| {
-            this.child(credit_line(
-                "artist-about-portrait-credit",
-                t!(
-                    "artist-about-portrait-credit",
-                    author = portrait
-                        .attribution
-                        .clone()
-                        .unwrap_or_else(|| portrait.source.clone()),
-                    license = portrait.license.clone().unwrap_or_default(),
-                    source = portrait.source.clone()
-                ),
-                cx,
-            ))
-        })
         .when(count > 0, |this| {
             this.child(
                 div()
@@ -1694,6 +1665,111 @@ fn profile_details(
             )
         })
         .into_any_element()
+}
+
+/// The credits the licences of the profile's biography and portrait ask for, behind one small
+/// toggle, so the dialog shows no source labels of its own until asked. Each credit links the
+/// page it was read from and its licence when the source gives them. Nothing shows when neither
+/// carries a licence.
+fn credits(
+    dossier: &ArtistDossier,
+    biography: Option<&Attributed>,
+    open: bool,
+    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Option<AnyElement> {
+    let biography = biography
+        .filter(|biography| biography.license.is_some())
+        .map(|biography| ("bio", biography_credit(biography), biography));
+    let portrait = dossier
+        .portrait
+        .as_ref()
+        .filter(|portrait| portrait.license.is_some())
+        .map(|portrait| {
+            let credit = t!(
+                "artist-about-portrait-credit",
+                author = portrait
+                    .attribution
+                    .clone()
+                    .unwrap_or_else(|| portrait.source.clone()),
+                license = portrait.license.clone().unwrap_or_default(),
+                source = portrait.source.clone()
+            );
+            ("portrait", credit, portrait)
+        });
+    let credited: Vec<_> = biography.into_iter().chain(portrait).collect();
+    if credited.is_empty() {
+        return None;
+    }
+    let theme = cx.theme();
+
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pt(theme.metrics.pad)
+            .child(
+                div().child(
+                    Button::new("artist-about-credits")
+                        .label(t!("artist-about-credits"))
+                        .trailing(chevron(open))
+                        .small()
+                        .ghost()
+                        .aria_expanded(open)
+                        .on_click(toggle),
+                ),
+            )
+            .when(open, |this| {
+                this.children(credited.into_iter().map(|(kind, credit, piece)| {
+                    let page = piece.page.clone();
+                    let license = piece.license_url.clone();
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        // Shown whole once asked for, since a credit cut short credits no one.
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("artist-about-{kind}-credit")))
+                                .role(Role::Label)
+                                .aria_label(credit.clone())
+                                .text_size(theme.text(ui::Text::Small))
+                                .text_color(theme.muted_foreground)
+                                .child(credit),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_1()
+                                .when_some(page, |row, page| {
+                                    row.child(
+                                        Button::new(SharedString::from(format!(
+                                            "artist-about-{kind}-page"
+                                        )))
+                                        .label(t!("artist-about-credit-page"))
+                                        .ghost()
+                                        .small()
+                                        .on_click(move |_, _, cx| cx.open_url(&page)),
+                                    )
+                                })
+                                .when_some(license, |row, license| {
+                                    row.child(
+                                        Button::new(SharedString::from(format!(
+                                            "artist-about-{kind}-license"
+                                        )))
+                                        .label(t!("artist-about-credit-license-link"))
+                                        .ghost()
+                                        .small()
+                                        .on_click(move |_, _, cx| cx.open_url(&license)),
+                                    )
+                                }),
+                        )
+                }))
+            })
+            .into_any_element(),
+    )
 }
 
 /// A link's name on its button: the kind of page when the source says it, its host otherwise.

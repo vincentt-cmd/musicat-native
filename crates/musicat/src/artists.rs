@@ -87,6 +87,8 @@ struct Fact {
     #[serde(default)]
     license: Option<String>,
     #[serde(default)]
+    license_url: Option<String>,
+    #[serde(default)]
     attribution: Option<String>,
     #[serde(default)]
     source_url: Option<String>,
@@ -413,6 +415,7 @@ impl Fact {
             value: text(Some(&self.value), field)?,
             source: source_name(&self.source).to_owned(),
             license: self.license.clone(),
+            license_url: self.license_url.clone().filter(|url| web(url)),
             attribution: self.attribution.clone(),
             page: self.source_url.clone().filter(|url| web(url)),
             tentative: guessed || self.tentative,

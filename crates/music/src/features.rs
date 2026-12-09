@@ -537,6 +537,8 @@ pub struct Attributed {
     /// The source's name as shown, such as `Wikipedia`.
     pub source: String,
     pub license: Option<String>,
+    /// Where the licence can be read, which a credit links to.
+    pub license_url: Option<String>,
     /// Who to credit, as the source words it.
     pub attribution: Option<String>,
     /// The page the value was read from, which a credit links to.
