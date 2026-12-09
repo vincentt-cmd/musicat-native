@@ -13,9 +13,9 @@ use crate::chrome::Chrome;
 use crate::shared::blend::Joined;
 use crate::shared::format;
 use i18n::t;
-use music::features::{ArtistDossier, Attributed, Enrichment, Playcounts};
+use music::features::{ArtistDossier, Attributed, Playcounts};
 use music::{ItemId, MediaKind, SavedArtist, Track};
-use state::{AppSettings, ArtistDetail, Origin, Playback, Shelf, Sonora};
+use state::{AppSettings, ArtistDetail, Network, Origin, Playback, ProfileCheck, Shelf, Sonora};
 use ui::ActiveTheme as _;
 use ui::Listing as _;
 use ui::{
@@ -1200,12 +1200,21 @@ impl ArtistView {
         // Say so when what the card shows from the profile came through a best-guess match.
         let guessed = portrait.is_some_and(|portrait| portrait.tentative)
             || (artist.biography.is_none() && profiled.is_some_and(|bio| bio.tentative));
-        let looking = dossier.is_some_and(|dossier| {
-            matches!(
-                dossier.enrichment,
-                Enrichment::Pending | Enrichment::Retrying
-            )
-        });
+        let pending = dossier.is_some_and(|dossier| dossier.enrichment.is_pending());
+        // Once the automatic asks have stopped, the card says why and offers to ask again, which
+        // only means something while there is a network to ask over.
+        let lost = Network::lost(cx);
+        let (status, again) = match detail.profile_check() {
+            ProfileCheck::Failed if !lost && (pending || dossier.is_none()) => (
+                Some(t!("artist-about-failed")),
+                Some(t!("artist-about-retry")),
+            ),
+            ProfileCheck::Waiting if !lost && pending => (
+                Some(t!("artist-about-waiting")),
+                Some(t!("artist-about-check-again")),
+            ),
+            _ => (pending.then(|| t!("artist-about-looking")), None),
+        };
         let card = AboutArtist::new("artist-about", detail.title()?.to_owned())
             .cover(cover)
             .credit(
@@ -1215,7 +1224,14 @@ impl ArtistView {
                     .then(|| profiled.map(biography_credit))
                     .flatten(),
             )
-            .status(looking.then(|| t!("artist-about-looking")))
+            .status(status)
+            .when_some(again, |card, again| {
+                let detail = self.detail.clone();
+                card.again(again, move |_, _, cx| {
+                    cx.stop_propagation();
+                    detail.update(cx, |detail, cx| detail.check_profile(cx));
+                })
+            })
             .note(guessed.then(|| t!("artist-about-tentative")))
             .biography(biography)
             .on_open(cx.listener(|this, _, _, cx| {

@@ -29,6 +29,7 @@ pub(crate) struct AboutArtist {
     biography: Option<String>,
     credit: Option<SharedString>,
     status: Option<SharedString>,
+    again: Option<(SharedString, Open)>,
     note: Option<SharedString>,
     on_open: Option<Open>,
 }
@@ -42,6 +43,7 @@ impl AboutArtist {
             biography: None,
             credit: None,
             status: None,
+            again: None,
             note: None,
             on_open: None,
         }
@@ -56,6 +58,17 @@ impl AboutArtist {
     /// What shows instead of the fallback while there is no biography yet but one may come.
     pub(crate) fn status(mut self, status: Option<SharedString>) -> Self {
         self.status = status;
+        self
+    }
+
+    /// A button under the status that asks for the profile again, labelled `label`, shown only
+    /// while the status is.
+    pub(crate) fn again(
+        mut self,
+        label: SharedString,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.again = Some((label, Rc::new(handler)));
         self
     }
 
@@ -89,9 +102,9 @@ impl RenderOnce for AboutArtist {
         let theme = *cx.theme();
         let pressable = self.on_open.is_some();
         let name = self.name.clone();
-        let about = match (&self.biography, self.status) {
-            (None, Some(status)) => status,
-            _ => blurb(self.biography),
+        let (about, again) = match (&self.biography, self.status) {
+            (None, Some(status)) => (status, self.again),
+            _ => (blurb(self.biography), None),
         };
         let credit = self.credit;
         let note = self.note;
@@ -141,6 +154,17 @@ impl RenderOnce for AboutArtist {
                             .text_color(theme.muted_foreground)
                             .child(about),
                     )
+                    .when_some(again, |this, (label, again)| {
+                        this.child(
+                            div().flex().child(
+                                Button::new(SharedString::from(format!("{}-again", self.id)))
+                                    .label(label)
+                                    .outline()
+                                    .small()
+                                    .on_click(move |event, window, cx| again(event, window, cx)),
+                            ),
+                        )
+                    })
                     .when_some(credit, |this, credit| {
                         this.child(credit_line("artist-about-credit", credit, cx))
                     })

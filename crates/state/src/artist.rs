@@ -8,16 +8,32 @@ use music::{Album, Artist, ArtistCatalogue, ItemId, Track};
 use tokio::task::AbortHandle;
 
 use crate::catalog::album_release_ended;
-use crate::{Io, Library, LibraryEvent, Session, SessionEvent, Shelf, join};
+use crate::{Io, Library, LibraryEvent, Network, Session, SessionEvent, Shelf, join};
 
 /// How long a kept artist profile is shown without asking the provider again.
 const DOSSIER_FRESH: Duration = Duration::from_secs(10 * 60);
 /// How many times a profile the provider is still filling in is asked for again while its page
-/// stays open, the first after `DOSSIER_WAIT` and each later one after twice the wait before.
+/// is shown, the first after `DOSSIER_WAIT` and each later one after twice the wait before.
+/// Past the last, the page offers to check again rather than asking on its own.
 const DOSSIER_ROUNDS: u32 = 5;
 const DOSSIER_WAIT: Duration = Duration::from_secs(2);
 /// How many artists' profiles are kept for going back to them.
 const DOSSIERS_KEPT: usize = 64;
+
+/// Where asking for the open artist's profile stands, so the page can say what it is waiting
+/// for and offer to ask again once it has stopped asking on its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProfileCheck {
+    /// Nothing is out, and nothing more is expected.
+    #[default]
+    Idle,
+    /// An ask is out, or waiting for its turn among the automatic ones.
+    Asking,
+    /// The automatic asks ran out while the provider was still filling the profile in.
+    Waiting,
+    /// The last ask failed, so the profile shown may be behind.
+    Failed,
+}
 
 /// Signals that a local artist no longer has a page after the library changes.
 pub enum ArtistDetailEvent {
@@ -51,6 +67,12 @@ pub struct ArtistDetail {
     /// Profiles already read, by artist, and when, so going back to an artist shows its profile
     /// at once. Dropped whenever the account changes.
     dossiers: HashMap<ItemId, (Instant, Arc<ArtistDossier>)>,
+    check: ProfileCheck,
+    /// Whether the page is on screen. A hidden page asks nothing on its own, and the asks
+    /// leaving it stopped are taken up again when it comes back.
+    shown: bool,
+    /// Whether hiding the page stopped the automatic asks for its profile.
+    paused: bool,
 }
 
 /// The parts of a landed artist page whose asks going offline stopped.
@@ -137,12 +159,20 @@ impl ArtistDetail {
             dossier_task: None,
             dossier_request: None,
             dossiers: HashMap::new(),
+            check: ProfileCheck::Idle,
+            shown: true,
+            paused: false,
         }
     }
 
     /// The provider's own profile of the open artist, once it has answered.
     pub fn dossier(&self) -> Option<&ArtistDossier> {
         self.dossier.as_deref()
+    }
+
+    /// Where asking for the open artist's profile stands.
+    pub fn profile_check(&self) -> ProfileCheck {
+        self.check
     }
 
     pub fn artist(&self) -> Option<&Artist> {
@@ -214,6 +244,10 @@ impl ArtistDetail {
 
     pub fn open(&mut self, id: &ItemId, cx: &mut Context<Self>) {
         if self.id.as_ref() == Some(id) && (self.loading || self.artist.is_some()) {
+            if std::mem::take(&mut self.paused) {
+                self.enrich(id, cx);
+                cx.notify();
+            }
             return;
         }
 
@@ -270,10 +304,8 @@ impl ArtistDetail {
         round: u32,
         cx: &mut Context<Self>,
     ) {
-        let wait = match round {
-            0 => Duration::ZERO,
-            _ => DOSSIER_WAIT * 2u32.pow(round - 1),
-        };
+        let wait = round_wait(round);
+        self.check = ProfileCheck::Asking;
         let request = self.io.spawn({
             let id = id.clone();
             let profiles = profiles.clone();
@@ -308,17 +340,65 @@ impl ArtistDetail {
                         this.dossiers
                             .insert(id.clone(), (Instant::now(), dossier.clone()));
                         this.dossier = Some(dossier);
-                        if pending && round < DOSSIER_ROUNDS {
-                            this.ask_dossier(id, profiles, round + 1, cx);
+                        this.check = ProfileCheck::Idle;
+                        match (pending, round < DOSSIER_ROUNDS, this.shown) {
+                            (false, _, _) => {}
+                            (true, true, true) => this.ask_dossier(id, profiles, round + 1, cx),
+                            (true, true, false) => this.paused = true,
+                            (true, false, _) => this.check = ProfileCheck::Waiting,
                         }
                     }
-                    Ok(None) => this.dossier = None,
-                    Err(error) => log::warn!("artist: cannot read the artist's profile: {error:#}"),
+                    Ok(None) => {
+                        this.dossier = None;
+                        this.check = ProfileCheck::Idle;
+                    }
+                    Err(error) => {
+                        log::warn!("artist: cannot read the artist's profile: {error:#}");
+                        this.check = ProfileCheck::Failed;
+                    }
                 }
                 cx.notify();
             })
             .ok();
         }));
+    }
+
+    /// Asks for the open artist's profile again at once, past the kept one, after the automatic
+    /// asks failed or ran out. Nothing is asked while another ask is out or the network is gone,
+    /// and a profile still being filled in starts a fresh round of automatic asks.
+    pub fn check_profile(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.id.clone().filter(|id| !id.is_local()) else {
+            return;
+        };
+        if self.dossier_request.is_some() || self.artist.is_none() || Network::lost(cx) {
+            return;
+        }
+        let Some(profiles) = self
+            .session
+            .read(cx)
+            .features_of(Shelf::of(&id))
+            .get::<dyn ArtistProfiles>()
+        else {
+            return;
+        };
+        self.paused = false;
+        self.ask_dossier(id, profiles, 0, cx);
+        cx.notify();
+    }
+
+    /// Says whether the page is on screen. Hiding it stops the automatic asks for its profile,
+    /// and showing the same artist again takes them up from the first round.
+    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.shown == shown {
+            return;
+        }
+        self.shown = shown;
+        if !shown && self.check == ProfileCheck::Asking && self.dossier_request.is_some() {
+            self.stop_dossier();
+            self.check = ProfileCheck::Idle;
+            self.paused = true;
+            cx.notify();
+        }
     }
 
     /// Drops the page and fetches it again from the provider, past the catalog cache, so it
@@ -533,6 +613,9 @@ impl ArtistDetail {
     /// Stops a profile ask that is waiting or out, along with the rounds it would ask again.
     fn stop_dossier(&mut self) {
         self.dossier_task = None;
+        if self.check == ProfileCheck::Asking {
+            self.check = ProfileCheck::Idle;
+        }
         if let Some(request) = self.dossier_request.take() {
             request.abort();
         }
@@ -596,6 +679,8 @@ impl ArtistDetail {
         self.release = None;
         self.dossier_task = None;
         self.dossier = None;
+        self.check = ProfileCheck::Idle;
+        self.paused = false;
         for request in [
             self.request.take(),
             self.filling_request.take(),
@@ -614,5 +699,29 @@ impl ArtistDetail {
         self.filling = false;
         self.stopped = Stopped::default();
         self.error = None;
+    }
+}
+
+/// How long round `round` of the automatic asks for a profile waits before asking: nothing for
+/// the first, then `DOSSIER_WAIT`, doubling each round.
+fn round_wait(round: u32) -> Duration {
+    match round {
+        0 => Duration::ZERO,
+        _ => DOSSIER_WAIT * 2u32.pow(round - 1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The automatic asks wait longer each round and all of them together stay near a minute,
+    /// so a profile that never fills in stops being asked for rather than polled forever.
+    #[test]
+    fn the_automatic_profile_asks_back_off_and_end() {
+        let waits: Vec<_> = (0..=DOSSIER_ROUNDS).map(round_wait).collect();
+        assert!(waits.windows(2).all(|pair| pair[0] < pair[1]));
+        let total: Duration = waits.iter().sum();
+        assert!(total <= Duration::from_secs(90), "{total:?}");
     }
 }
