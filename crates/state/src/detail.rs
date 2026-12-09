@@ -756,8 +756,9 @@ impl Detail {
     }
 
     /// Puts the playlist kept from an earlier visit on the page while the provider's is on its
-    /// way, unless the provider's rows landed first, pages were dropped since it was asked for,
-    /// or the library has since let go of a playlist it listed, which drops it instead.
+    /// way, or read only in its place when the provider already failed, unless the provider's
+    /// rows landed first, pages were dropped since it was asked for, or the library has since let
+    /// go of a playlist it listed, which drops it instead.
     fn restore(&mut self, id: &ItemId, cx: &mut Context<Self>) {
         self.kept = Kept::playlist(self.session.read(cx), id);
         let Some(kept) = self.kept.clone() else {
@@ -774,7 +775,9 @@ impl Detail {
                 return;
             };
             this.update(cx, |this, cx| {
-                let waiting = this.id.as_ref() == Some(&id) && this.loading;
+                // the provider's answer is still coming, or it failed with nothing to show
+                let failed = !this.loading && this.error.is_some();
+                let waiting = this.id.as_ref() == Some(&id) && (this.loading || failed);
                 if !waiting || !this.tracks.is_empty() || !kept.current() {
                     return;
                 }
@@ -783,7 +786,13 @@ impl Detail {
                     return;
                 }
                 this.show_kept(page, cx);
-                this.restored = true;
+                match failed {
+                    true => {
+                        this.error = None;
+                        this.stale = true;
+                    }
+                    false => this.restored = true,
+                }
                 cx.notify();
             })
             .ok();
