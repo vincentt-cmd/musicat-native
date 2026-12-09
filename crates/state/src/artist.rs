@@ -73,7 +73,10 @@ impl ArtistDetail {
                     cx.notify();
                 }
             }
-            SessionEvent::Reconnected | SessionEvent::WentOffline => {}
+            SessionEvent::Reconnected => {}
+            // Offline sends nothing, so a profile ask still waiting stops while the one on
+            // screen stays.
+            SessionEvent::WentOffline => this.stop_dossier(),
             SessionEvent::LocalChanged => {
                 if let Some(id) = this.id.clone().filter(ItemId::is_local) {
                     this.clear();
@@ -507,6 +510,14 @@ impl ArtistDetail {
         }
         if !catalogue.appears_on.is_empty() {
             self.appears_on = catalogue.appears_on.clone();
+        }
+    }
+
+    /// Stops a profile ask that is waiting or out, along with the rounds it would ask again.
+    fn stop_dossier(&mut self) {
+        self.dossier_task = None;
+        if let Some(request) = self.dossier_request.take() {
+            request.abort();
         }
     }
 
