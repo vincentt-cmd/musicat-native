@@ -70,6 +70,7 @@ mod veil;
 mod view;
 mod visualizer;
 mod waves;
+mod window_drag;
 
 pub use arrow_ring::ArrowRing;
 pub use artwork::{
@@ -171,3 +172,4 @@ pub use veil::{VeilEdge, VeilRamp, effects, veil};
 pub use view::Mode;
 pub use visualizer::{Levels, Visualizer, VisualizerStyle};
 pub use waves::Waves;
+pub use window_drag::{CaptionButtons, WindowDrag};

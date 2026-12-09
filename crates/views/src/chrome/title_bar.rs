@@ -4,11 +4,12 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, SharedString, Window, div, px};
 use gpui::{
-    AnyView, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Rems, Render,
+    AnyView, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Pixels, Point, Rems,
+    Render,
 };
 use ui::TrafficLightControls;
 use ui::WindowControls;
+use ui::WindowDrag as _;
 use ui::{ActiveTheme as _, Badge, Button, Menu, MenuItem, Picker, Popovers, Popup, Slots, Spin};
 
 use crate::chrome::SidebarRight;
@@ -20,7 +21,6 @@ use input::Refresh;
 use router::{Destination, Navigation, navigate, open_settings};
 use state::{AppSettings, Item, Slot, Sonora};
 
-const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
 /// The rule between the current screen's controls and the account and sidebar segment.
 const SEGMENT_RULE: Pixels = px(1.);
 /// The room between the back, forward and refresh buttons.
@@ -88,7 +88,6 @@ pub(crate) struct TitleBar {
     navigation: Entity<Navigation>,
     settings: Entity<AppSettings>,
     options: TitleBarOptions,
-    grabbed: bool,
     /// Set by a refresh and dropped once the page has its data or the user moves on, so the
     /// refresh button turns for exactly that long.
     busy: Option<Busy>,
@@ -127,7 +126,6 @@ impl TitleBar {
             navigation,
             settings,
             options: TitleBarOptions::default(),
-            grabbed: false,
             busy: None,
             spin: Spin::default(),
             slots: Slots::new(HISTORY_GAP),
@@ -376,7 +374,7 @@ impl Render for TitleBar {
         let end = self.items(Slot::TitleEnd, turn, window, cx);
         self.slots.settle();
         let menu = self.menu(window, cx);
-        let theme = cx.theme();
+        let theme = *cx.theme();
         let height = ui::snapped(theme.metrics.title_bar, window);
         let navigation = self.options.navigation;
         let sidebar_right = self
@@ -406,6 +404,10 @@ impl Render for TitleBar {
         let radius = crate::chrome::window_radius(settings, cx, window);
         #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
         let radius: Option<Pixels> = None;
+        // a modal over the window leaves Windows' own caption buttons uncovered
+        let caption = (cfg!(target_os = "windows") && decorated && traffic_light.is_none())
+            .then_some(leading);
+        cx.set_global(ui::CaptionButtons { leading: caption });
 
         div()
             .id("title-bar")
@@ -435,34 +437,13 @@ impl Render for TitleBar {
                 true => theme.title_bar_border,
                 false => gpui::transparent_black(),
             })
-            .window_control_area(gpui::WindowControlArea::Drag)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(
-                    |this, event: &MouseDownEvent, window, _| match event.click_count {
-                        1 => this.grabbed = true,
-                        2 if !SYSTEM_ZOOMS => titlebar_double_click(window),
-                        _ => {}
-                    },
-                ),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.grabbed = false),
-            )
+            .window_drag("title-bar-grab", window, cx)
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     this.open_menu(event.position, cx);
                 }),
             )
-            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, _| this.grabbed = false))
-            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, window, _| {
-                if this.grabbed {
-                    this.grabbed = false;
-                    window.start_window_move();
-                }
-            }))
             .child(
                 div()
                     .flex()
@@ -635,13 +616,4 @@ fn window_controls(leading: bool, traffic_light: Option<bool>) -> AnyElement {
             .into_any_element(),
         None => WindowControls::new(leading).into_any_element(),
     }
-}
-
-/// Runs the title bar's double-click action. macOS performs the action set in System Settings;
-/// the window zooms everywhere else, since there is no such preference.
-fn titlebar_double_click(window: &Window) {
-    #[cfg(target_os = "macos")]
-    window.titlebar_double_click();
-    #[cfg(not(target_os = "macos"))]
-    window.zoom_window();
 }

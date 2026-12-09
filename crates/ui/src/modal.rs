@@ -21,6 +21,7 @@ use crate::scrollbar::Scrollbar;
 use crate::scroller::MiddleScrolling as _;
 use crate::shield::Shield;
 use crate::theme::ActiveTheme as _;
+use crate::window_drag::{CaptionButtons, WindowDrag as _};
 
 /// How many covers wide a dialog is.
 const WIDTH: f32 = 2.75;
@@ -357,17 +358,26 @@ impl RenderOnce for Modal {
             .child(
                 Linger::new(
                     ElementId::NamedChild(Arc::new(id.clone()), "scrim".into()),
-                    Shield::new(id.clone())
+                    div()
                         .absolute()
                         .inset_0()
-                        .bg(theme.overlay)
-                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            cx.stop_propagation();
-                            if let Some(outside) = &outside {
-                                outside(&(), window, cx);
-                            }
-                        }),
+                        .child(
+                            Shield::new(id.clone())
+                                .absolute()
+                                .top(chrome)
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .bg(theme.overlay)
+                                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(outside) = &outside {
+                                        outside(&(), window, cx);
+                                    }
+                                }),
+                        )
+                        .child(title_band(&id, chrome, window, cx)),
                 )
                 .fading(),
             )
@@ -545,6 +555,43 @@ impl RenderOnce for Modal {
             None => popup.into_any_element(),
         }
     }
+}
+
+/// The scrim over the title bar, `height` tall. It moves the window as the bar under it does, so
+/// a dialog never pins the window in place, and it neither dismisses the dialog nor lets a press
+/// through to the bar's buttons. Windows' caption buttons stay uncovered and keep working.
+fn title_band(id: &ElementId, height: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = *cx.theme();
+    let caption = CaptionButtons::room(height, window, cx);
+    let gap = |leading: bool| {
+        caption
+            .filter(|(side, _)| *side == leading)
+            .map(|(_, width)| div().flex_none().w(width).h_full().bg(theme.overlay))
+    };
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(height)
+        .flex()
+        .children(gap(true))
+        .child(
+            div()
+                .id(ElementId::NamedChild(Arc::new(id.clone()), "band".into()))
+                .flex_1()
+                .h_full()
+                .bg(theme.overlay)
+                .occlude()
+                .window_drag(
+                    ElementId::NamedChild(Arc::new(id.clone()), "band-grab".into()),
+                    window,
+                    cx,
+                )
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()),
+        )
+        .children(gap(false))
+        .into_any_element()
 }
 
 /// The corner radius of a large floating surface for a theme radius: `ROUNDING` times it, capped
