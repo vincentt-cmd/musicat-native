@@ -17,9 +17,6 @@ use anyhow::{Context as _, Result, bail};
 use gpui::{App, AppContext as _, AsyncApp, Task};
 use music::vault::{MASTER, Vault};
 
-/// The keychain entry the master key is stored under.
-const KEYCHAIN_URL: &str = "musicat-prototype://kept-tracks";
-const KEYCHAIN_USER: &str = "musicat-prototype";
 /// How many gigabytes the cache of played tracks may take until the listener says otherwise.
 pub(crate) const CACHE_GB: u32 = 2;
 /// The bounds of that setting.
@@ -64,7 +61,7 @@ pub(crate) fn unlock(vault: Arc<Vault>, cx: &mut App) -> Task<()> {
 /// moved into the keychain. Any other keychain error is taken as passing, so with no key file
 /// the vault stays locked rather than sealing tracks under a key the next launch will not find.
 async fn master(vault: &Arc<Vault>, cx: &mut AsyncApp) -> Result<Vec<u8>> {
-    let read = cx.update(|cx| cx.read_credentials(KEYCHAIN_URL)).await;
+    let read = cx.update(|cx| cx.read_credentials(&key_entry().0)).await;
     match read {
         Ok(Some((_, master))) if master.len() == MASTER => Ok(master),
         Ok(Some(_)) => bail!("the keychain holds a key of the wrong length"),
@@ -113,7 +110,10 @@ async fn fresh(vault: &Arc<Vault>, keychain: bool, cx: &mut AsyncApp) -> Result<
     let master = Vault::new_master()?;
     if keychain {
         let written = cx
-            .update(|cx| cx.write_credentials(KEYCHAIN_URL, KEYCHAIN_USER, &master))
+            .update(|cx| {
+                let (url, user) = key_entry();
+                cx.write_credentials(&url, &user, &master)
+            })
             .await;
         match written {
             Ok(()) => return Ok(master.to_vec()),
@@ -132,7 +132,10 @@ async fn fresh(vault: &Arc<Vault>, keychain: bool, cx: &mut AsyncApp) -> Result<
 /// holds it. A keychain that will not store it leaves the file where it is.
 async fn into_keychain(master: &[u8], cx: &mut AsyncApp) {
     let written = cx
-        .update(|cx| cx.write_credentials(KEYCHAIN_URL, KEYCHAIN_USER, master))
+        .update(|cx| {
+            let (url, user) = key_entry();
+            cx.write_credentials(&url, &user, master)
+        })
         .await;
     if let Err(error) = written {
         log::warn!("vault: the keychain will not store the key, keeping the file: {error:#}");
@@ -189,7 +192,13 @@ fn write_file(master: &[u8]) -> Result<()> {
 fn key_file() -> Option<PathBuf> {
     Some(
         dirs::data_local_dir()?
-            .join("musicat-prototype")
+            .join(instance::Instance::current().folder())
             .join("vault.key"),
     )
+}
+
+/// The keychain entry, as its URL and user, that this instance keeps the master key under, so
+/// a test instance never reads or replaces the person's own key.
+fn key_entry() -> (String, String) {
+    instance::Instance::current().keychain()
 }

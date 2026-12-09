@@ -33,12 +33,12 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use storage::Database;
 use ui::{
-    Layout, Look, Mode, Pace, Pin, Rounding, RowSize, Saver, Sorting, Stillness, ThemeKind,
-    ThemeOverrides,
+    Layout, Look, Mode, Pace, Pin, Rounding, RowSize, Sorting, Stillness, ThemeKind, ThemeOverrides,
 };
 
 use self::equalizer::Profile;
 use crate::equalizer::DeviceRule;
+use crate::panels::{Item, Panels, StoredPanels};
 use crate::pins::PinSort;
 use crate::queue::{Resume, gap_target};
 use crate::updates::{Channel, updates_itself};
@@ -75,6 +75,61 @@ impl ConnectName {
             Self::Computer => "settings-spotify-connect-name-computer",
             Self::Custom => "settings-spotify-connect-name-custom",
         }
+    }
+}
+
+/// The small picture on the Discord status's cover. `Provider` is the service the track came
+/// from, `Artist` the track's first artist's picture and `Sonora` the app's icon. Settings saved
+/// before the choice existed read `true` as `Provider` and `false` as `Off`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscordBadge {
+    #[default]
+    Off,
+    Provider,
+    Artist,
+    Sonora,
+}
+
+impl DiscordBadge {
+    pub const ALL: [Self; 4] = [Self::Provider, Self::Artist, Self::Sonora, Self::Off];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Provider => "provider",
+            Self::Artist => "artist",
+            Self::Sonora => "sonora",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Off => "settings-discord-badge-off",
+            Self::Provider => "settings-discord-badge-provider",
+            Self::Artist => "settings-discord-badge-artist",
+            Self::Sonora => "common-sonora",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|badge| badge.id() == id)
+    }
+}
+
+impl<'de> Deserialize<'de> for DiscordBadge {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Toggle(bool),
+            Choice(String),
+        }
+        Ok(match Saved::deserialize(deserializer)? {
+            Saved::Toggle(true) => Self::Provider,
+            Saved::Toggle(false) => Self::Off,
+            Saved::Choice(id) => Self::from_id(&id).unwrap_or_default(),
+        })
     }
 }
 
@@ -336,6 +391,9 @@ fn system_font() -> String {
 const SAVE_DELAY: Duration = Duration::from_millis(300);
 /// The `app_state` row of the runtime state.
 const RUNTIME: &str = "runtime";
+/// How many signed-out accounts keep their queue for when they sign in again.
+const SHELVED: usize = 4;
+
 /// The `app_state` row of the resumed track's position, newer than the runtime state's own.
 const RESUME_POSITION: &str = "resume_position";
 const SAVE_RETRY_DELAY: Duration = Duration::from_secs(1);
@@ -345,7 +403,13 @@ const RELOAD_DELAY: Duration = Duration::from_millis(150);
 const RELOAD_RETRY_DELAY: Duration = Duration::from_secs(1);
 const RELOAD_RETRIES: usize = 3;
 const THEMES_DIRECTORY: &str = "themes";
+/// The provider kinds that are always sources on the streaming services page: Musicat, the
+/// default, and YouTube Music, searched as a guest.
+pub const MUSICAT_SOURCE: &str = "musicat";
+pub const YOUTUBE_SOURCE: &str = "youtube";
 const DEFAULT_VOLUME: f32 = 0.7;
+/// The lowest frame rate cap settings.json can set, so a typo cannot leave the window unusable.
+const MIN_FRAME_RATE: u32 = 15;
 /// How many chosen search results the history keeps, across every provider.
 const PICKS: usize = 40;
 const DEFAULT_SIDEBAR_WIDTH: f32 = 195.;
@@ -398,6 +462,8 @@ struct Values {
     normalisation: bool,
     gapless: bool,
     sponsorblock: bool,
+    /// Whether songs the streaming service marks as made by AI are taken out of the queue.
+    skip_ai_music: bool,
     /// Whether played tracks are kept, sealed, so playing one again downloads nothing.
     keep_tracks: bool,
     /// How many gigabytes the cache of played tracks may take. Downloads do not count.
@@ -444,8 +510,10 @@ struct Values {
     discord_presence: bool,
     discord_name: DiscordName,
     discord_show_paused: bool,
-    discord_badge: bool,
+    discord_badge: DiscordBadge,
     discord_without_details: bool,
+    /// Whether the Discord status names the album on the line under the artist.
+    discord_show_album: bool,
     discord_hide_on_connect: bool,
     discord_sonora_button: bool,
     discord_provider_button: bool,
@@ -495,6 +563,10 @@ struct Values {
     /// Set once Musicat has been added to a list saved before it existed, so a user who turns it
     /// off afterwards is not given it back.
     musicat_lyrics_offered: bool,
+    /// Set once a stream level saved before Musicat offered levels was put back to the default.
+    /// Musicat always played the upload until then, so an older choice made for another service
+    /// never moves it onto an Opus copy unasked.
+    musicat_levels_offered: bool,
     lyrics_providers: Vec<String>,
     /// Every known lyrics source, the preferred one first. Lyrics of the same kind from two
     /// sources go to the one listed higher.
@@ -512,6 +584,13 @@ struct Values {
     fullscreen_lyrics_scale: f32,
     romanization_scripts: RomanizationScripts,
     adaptive_menu: bool,
+    /// What an earlier build kept for whether a search also asks YouTube Music. YouTube Music is
+    /// now always on, so a saved `false` is read and ignored.
+    outside_search: bool,
+    /// The services picked as sources on the streaming services page, by provider kind. A kind
+    /// missing here falls back to `source_default`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    sources: BTreeMap<String, bool>,
     check_updates: bool,
     /// Whether a release found is downloaded in the background and installed the next time
     /// Sonora starts, rather than only offered.
@@ -521,6 +600,9 @@ struct Values {
     update_channel: String,
     close_to_tray: bool,
     tray_icon: bool,
+    /// Whether Sonora starts by itself when the user logs in. `Autostart` keeps the system's
+    /// entry in step with it.
+    launch_at_login: bool,
     stay_awake: bool,
     /// Whether a file handed in by the OS goes straight to the now playing view.
     now_playing_on_file_open: bool,
@@ -538,6 +620,11 @@ struct Values {
     /// The optional sidebar rows the user added, which stay out of the sidebar otherwise.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     added_nav: Vec<String>,
+    /// What every slot of the title bar, the sidebar and the player bar holds, once the
+    /// listener arranged them. Until then the slots follow the defaults with the sidebar rows and
+    /// the Sessions button an older Sonora hid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    panels: Option<StoredPanels>,
     /// Missing system requirements the user asked never to hear about again.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     silenced_requirements: Vec<String>,
@@ -548,6 +635,12 @@ struct Values {
     /// scrobble to Last.fm on their own, and with both on every listen is counted twice.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     unscrobbled: BTreeSet<String>,
+    /// The percent of a track that has to play before the play is scrobbled, from 50 to 100.
+    /// Settings shows no control for it, so it is edited by hand.
+    scrobble_percent: u8,
+    /// Whether four minutes of listening scrobble a play however long the track is. Edited by
+    /// hand like `scrobble_percent`.
+    scrobble_four_minutes: bool,
     /// The keys the user chose for shortcuts under Settings, Keybinds, by shortcut id. A shortcut
     /// missing here keeps its defaults, and an empty list leaves it without a key.
     #[serde(
@@ -745,7 +838,12 @@ struct Appearance {
     controls_on_left: bool,
     reduce_motion: String,
     motion_pace: String,
-    battery_saver: String,
+    /// The frame rate cap of the window while it is behind others, 0 for none.
+    #[serde(deserialize_with = "read_frame_rate")]
+    battery_saver: u32,
+    /// The frame rate cap of the window at all times, 0 for none.
+    #[serde(deserialize_with = "read_frame_rate")]
+    frame_cap: u32,
     theme_overrides: ThemeOverrides,
     fullscreen_controls_autohide: String,
     os_fullscreen: bool,
@@ -796,6 +894,7 @@ impl Default for Values {
             normalisation: false,
             gapless: true,
             sponsorblock: false,
+            skip_ai_music: false,
             keep_tracks: true,
             offline_mode: false,
             cache_gb: crate::vault::CACHE_GB,
@@ -811,19 +910,25 @@ impl Default for Values {
             spotify_connect_name: ConnectName::Both,
             spotify_connect_custom_name: String::new(),
             sessions_button: true,
-            sessions_official: true,
+            // a session carries what is playing, so it goes to Sonora's server only when the
+            // listener turns that on
+            sessions_official: false,
             sessions_server: String::new(),
             discord_presence: false,
-            discord_name: DiscordName::Sonora,
+            discord_name: DiscordName::Provider,
             discord_show_paused: false,
-            discord_badge: false,
+            discord_badge: DiscordBadge::Off,
             discord_without_details: false,
+            discord_show_album: true,
             discord_hide_on_connect: false,
-            discord_sonora_button: true,
+            discord_sonora_button: false,
             discord_provider_button: true,
-            artwork_for_local_files: true,
-            discord_upload_covers: true,
-            discord_cover_official: true,
+            // finding a cover by name sends the track's title and artist to Deezer, iTunes and
+            // MusicBrainz, and an upload sends the cover to a server, so both wait for the
+            // listener, and the upload never defaults to Sonora's cover server
+            artwork_for_local_files: false,
+            discord_upload_covers: false,
+            discord_cover_official: false,
             discord_cover_server: String::new(),
             lyrics_for_local_files: true,
             output_device: None,
@@ -839,6 +944,7 @@ impl Default for Values {
             lyrics_enabled: true,
             plex_lyrics_offered: false,
             musicat_lyrics_offered: false,
+            musicat_levels_offered: false,
             lyrics_provider_priority: lyrics_priority(&[]),
             // Kugou and NetEase, the last two, start switched off.
             lyrics_providers: LYRICS_SOURCES[..9]
@@ -854,11 +960,14 @@ impl Default for Values {
             fullscreen_lyrics_scale: DEFAULT_LYRICS_SCALE,
             romanization_scripts: RomanizationScripts::default(),
             adaptive_menu: false,
+            outside_search: true,
+            sources: BTreeMap::new(),
             check_updates: cfg!(target_os = "windows") || updates_itself(),
             auto_update: true,
             update_channel: String::new(),
             close_to_tray: true,
             tray_icon: true,
+            launch_at_login: false,
             stay_awake: true,
             now_playing_on_file_open: true,
             taskbar_progress: true,
@@ -868,9 +977,12 @@ impl Default for Values {
             local_folders: Vec::new(),
             hidden_nav: Vec::new(),
             added_nav: Vec::new(),
+            panels: None,
             silenced_requirements: Vec::new(),
             scrobbling_off: BTreeSet::new(),
             unscrobbled: BTreeSet::new(),
+            scrobble_percent: scrobble::Threshold::default().percent,
+            scrobble_four_minutes: scrobble::Threshold::default().full_play,
             keybinds: BTreeMap::new(),
             appearance: Appearance::default(),
         }
@@ -920,6 +1032,9 @@ struct StateValues {
     sidebar_pin_sort: String,
     sidebar_pin_reversed: bool,
     resume: Option<Resume>,
+    /// The queues of accounts signed out of on this computer, newest first, each waiting for
+    /// its account to sign in again.
+    shelved: Vec<Resume>,
     window: Option<Frame>,
     system_theme: String,
     /// The variant last chosen in each theme family, by family id.
@@ -942,7 +1057,8 @@ impl Default for StateValues {
             shuffle: false,
             repeat: Repeat::Off,
             radio: true,
-            provider: "spotify".to_owned(),
+            // a new profile starts at Musicat's welcome
+            provider: "musicat".to_owned(),
             tables: HashMap::new(),
             sorting: HashMap::new(),
             filters: HashMap::new(),
@@ -953,6 +1069,7 @@ impl Default for StateValues {
             sidebar_pin_sort: String::new(),
             sidebar_pin_reversed: false,
             resume: None,
+            shelved: Vec::new(),
             window: None,
             system_theme: ThemeKind::Dark.id().to_owned(),
             theme_variants: HashMap::new(),
@@ -1131,7 +1248,8 @@ impl Default for Appearance {
             controls_on_left: false,
             reduce_motion: Stillness::default().id().to_owned(),
             motion_pace: Pace::default().id().to_owned(),
-            battery_saver: Saver::default().id().to_owned(),
+            battery_saver: 0,
+            frame_cap: 0,
             theme_overrides: ThemeOverrides::default(),
             fullscreen_controls_autohide: FullscreenControlsAutohide::Automatic.id().to_owned(),
             os_fullscreen: false,
@@ -1194,7 +1312,8 @@ impl AppSettings {
             }
         };
         let parsed = bytes.map(|bytes| (serde_json::from_slice::<Values>(json(&bytes)), bytes));
-        let parsed = parsed.map(|(values, bytes)| (values.map(offer_new_lyrics), bytes));
+        let parsed = parsed
+            .map(|(values, bytes)| (values.map(offer_new_lyrics).map(keep_musicat_upload), bytes));
         let (values, writable, disk, broken) = match parsed {
             Some((Ok(values), bytes)) => (values.settled(), writable, Some(bytes), None),
             Some((Err(_), bytes)) if empty_settings(&bytes) => {
@@ -1203,6 +1322,7 @@ impl AppSettings {
                     jellyfin_lyrics_offered: true,
                     plex_lyrics_offered: true,
                     musicat_lyrics_offered: true,
+                    musicat_levels_offered: true,
                     ..Values::default()
                 };
                 (values.settled(), writable, Some(bytes), None)
@@ -1219,6 +1339,7 @@ impl AppSettings {
                     jellyfin_lyrics_offered: true,
                     plex_lyrics_offered: true,
                     musicat_lyrics_offered: true,
+                    musicat_levels_offered: true,
                     ..Values::default()
                 };
                 (values.settled(), writable, None, None)
@@ -1286,6 +1407,10 @@ impl AppSettings {
         self.values.sponsorblock
     }
 
+    pub fn skip_ai_music(&self) -> bool {
+        self.values.skip_ai_music
+    }
+
     pub fn keep_tracks(&self) -> bool {
         self.values.keep_tracks
     }
@@ -1316,9 +1441,21 @@ impl AppSettings {
         &self.values.spotify_connect_custom_name
     }
 
-    /// Whether the player bar shows the Sessions button.
+    /// Whether the player bar holds the Sessions button.
     pub fn sessions_button(&self) -> bool {
-        self.values.sessions_button
+        self.panels().holds(Item::Sessions)
+    }
+
+    /// What every slot of the bars holds.
+    pub fn panels(&self) -> Panels {
+        match &self.values.panels {
+            Some(stored) => Panels::read(stored),
+            None => Panels::seeded(
+                &self.values.hidden_nav,
+                &self.values.added_nav,
+                self.values.sessions_button,
+            ),
+        }
     }
 
     /// Whether Sonora Sessions go through the official server.
@@ -1346,8 +1483,8 @@ impl AppSettings {
         self.values.discord_show_paused
     }
 
-    /// Whether the Discord status carries the badge of the provider the track came from.
-    pub fn discord_badge(&self) -> bool {
+    /// Which small picture the Discord status carries on its cover.
+    pub fn discord_badge(&self) -> DiscordBadge {
         self.values.discord_badge
     }
 
@@ -1360,6 +1497,11 @@ impl AppSettings {
     /// Whether the Discord status leaves the track out and only says that music is playing.
     pub fn discord_without_details(&self) -> bool {
         self.values.discord_without_details
+    }
+
+    /// Whether the Discord status names the album on the line under the artist.
+    pub fn discord_show_album(&self) -> bool {
+        self.values.discord_show_album
     }
 
     /// Whether the Discord status carries a button that opens the Sonora project page.
@@ -1533,6 +1675,16 @@ impl AppSettings {
         self.values.tray_icon
     }
 
+    pub fn launch_at_login(&self) -> bool {
+        self.values.launch_at_login
+    }
+
+    /// Whether the values come from a `settings.json` Sonora can save to. It is false while the
+    /// file cannot be read or does not parse, when defaults stand in for what the user chose.
+    pub fn writable(&self) -> bool {
+        self.writable
+    }
+
     /// Whether music keeps the system awake and, in fullscreen, the display.
     pub fn stay_awake(&self) -> bool {
         self.values.stay_awake
@@ -1557,6 +1709,19 @@ impl AppSettings {
     /// Whether listens go to the scrobbling service with this slug once it is linked.
     pub fn scrobbling_on(&self, service: &str) -> bool {
         !self.values.scrobbling_off.contains(service)
+    }
+
+    /// How much of a track has to play before it is scrobbled, with the percent held within
+    /// [`scrobble::PERCENT_RANGE`] whatever a hand-edited settings file says.
+    pub fn scrobble_threshold(&self) -> scrobble::Threshold {
+        let range = scrobble::PERCENT_RANGE;
+        scrobble::Threshold {
+            percent: self
+                .values
+                .scrobble_percent
+                .clamp(*range.start(), *range.end()),
+            full_play: self.values.scrobble_four_minutes,
+        }
     }
 
     pub fn sidebar_width(&self) -> f32 {
@@ -1797,8 +1962,16 @@ impl AppSettings {
         Pace::from_id(&self.values.appearance.motion_pace)
     }
 
-    pub fn saver(&self) -> Saver {
-        Saver::from_id(&self.values.appearance.battery_saver)
+    /// The shortest frame interval of the window while it is behind others. Set only in
+    /// settings.json and read once at start.
+    pub fn battery_saver(&self) -> Option<Duration> {
+        frame_interval(self.values.appearance.battery_saver)
+    }
+
+    /// The shortest frame interval the window keeps even while it is in front. Set only in
+    /// settings.json and read once at start.
+    pub fn frame_cap(&self) -> Option<Duration> {
+        frame_interval(self.values.appearance.frame_cap)
     }
 
     pub fn system_theme(&self) -> ThemeKind {
@@ -1984,6 +2157,11 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    pub fn set_skip_ai_music(&mut self, skip: bool, cx: &mut Context<Self>) {
+        self.values.skip_ai_music = skip;
+        self.schedule_save(cx);
+    }
+
     pub fn set_keep_tracks(&mut self, keep_tracks: bool, cx: &mut Context<Self>) {
         self.values.keep_tracks = keep_tracks;
         self.schedule_save(cx);
@@ -2018,7 +2196,30 @@ impl AppSettings {
     }
 
     pub fn set_sessions_button(&mut self, shown: bool, cx: &mut Context<Self>) {
-        self.values.sessions_button = shown;
+        let mut panels = self.panels();
+        match shown {
+            true => _ = panels.show(Item::Sessions),
+            false => panels.hide(Item::Sessions),
+        }
+        self.set_panels(panels, cx);
+    }
+
+    pub fn set_panels(&mut self, panels: Panels, cx: &mut Context<Self>) {
+        let stored = Some(panels.stored());
+        if self.values.panels == stored {
+            return;
+        }
+        self.values.panels = stored;
+        self.schedule_save(cx);
+    }
+
+    /// Puts the bars back the way a first run has them, forgetting the sidebar rows, the pinned
+    /// section and the Sessions button an older Sonora hid.
+    pub fn reset_panels(&mut self, cx: &mut Context<Self>) {
+        self.values.panels = None;
+        self.values.added_nav.clear();
+        self.values.hidden_nav.clear();
+        self.values.sessions_button = true;
         self.schedule_save(cx);
     }
 
@@ -2059,8 +2260,8 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    pub fn set_discord_badge(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.values.discord_badge = enabled;
+    pub fn set_discord_badge(&mut self, badge: DiscordBadge, cx: &mut Context<Self>) {
+        self.values.discord_badge = badge;
         self.schedule_save(cx);
     }
 
@@ -2071,6 +2272,11 @@ impl AppSettings {
 
     pub fn set_discord_without_details(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.values.discord_without_details = enabled;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_discord_show_album(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.values.discord_show_album = enabled;
         self.schedule_save(cx);
     }
 
@@ -2210,6 +2416,28 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    /// Whether a search also asks the outside catalogs, such as YouTube Music. It always does for
+    /// now, whatever an earlier build saved, since YouTube Music cannot be turned off.
+    pub fn outside_search(&self) -> bool {
+        source_on(&self.values.sources, YOUTUBE_SOURCE)
+    }
+
+    /// Whether provider `kind` is picked as a source. Musicat and YouTube Music always are.
+    /// Picking another service connects nothing.
+    pub fn source(&self, kind: &str) -> bool {
+        source_on(&self.values.sources, kind)
+    }
+
+    /// Picks or drops provider `kind` as a source. Musicat and YouTube Music cannot be dropped,
+    /// so asking to changes nothing.
+    pub fn set_source(&mut self, kind: &str, on: bool, cx: &mut Context<Self>) {
+        if locked_source(kind) || self.source(kind) == on {
+            return;
+        }
+        self.values.sources.insert(kind.to_owned(), on);
+        self.schedule_save(cx);
+    }
+
     /// The keys the user chose for shortcuts, by shortcut id.
     pub fn keybinds(&self) -> &BTreeMap<String, Vec<String>> {
         &self.values.keybinds
@@ -2248,6 +2476,11 @@ impl AppSettings {
 
     pub fn set_tray_icon(&mut self, tray_icon: bool, cx: &mut Context<Self>) {
         self.values.tray_icon = tray_icon;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_launch_at_login(&mut self, launch_at_login: bool, cx: &mut Context<Self>) {
+        self.values.launch_at_login = launch_at_login;
         self.schedule_save(cx);
     }
 
@@ -2369,6 +2602,54 @@ impl AppSettings {
         }
         self.state.resume = resume;
         self.save_state_quietly(cx);
+    }
+
+    /// The saved queue that `account` of `provider` picks up on signing in. A queue another
+    /// account of the provider left is put aside for that account first, and this account's own
+    /// comes back from where it was put aside. A queue saved before queues named their account
+    /// goes only to a `reopened` sign-in, the one this computer kept, whose queue it must be; a
+    /// fresh sign-in cannot be shown to own it, so the queue is let go.
+    pub fn resume_for(
+        &mut self,
+        provider: &str,
+        account: Option<&str>,
+        reopened: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Resume> {
+        if let Some(saved) = self.state.resume.as_ref() {
+            if saved.provider != provider {
+                return None;
+            }
+            match claim(saved, account, reopened) {
+                Claim::Mine => return Some(saved.clone()),
+                Claim::Unowned => {
+                    log::info!("settings: a saved queue with no account was let go");
+                    self.state.resume = None;
+                    self.save_state_quietly(cx);
+                }
+                Claim::Another => {
+                    self.shelve_resume(cx);
+                }
+            }
+        }
+        let resume = unshelve(&mut self.state.shelved, provider, account?)?;
+        // saved as the queue at once, so a quit before it is restored does not lose it
+        self.state.resume = Some(resume.clone());
+        self.save_state_quietly(cx);
+        Some(resume)
+    }
+
+    /// Puts the saved queue aside for its account, as that account signs out, and says whether
+    /// there was an account's queue to put aside. A queue saved before queues named their
+    /// account cannot be given back to the right one, so it goes.
+    pub fn shelve_resume(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(resume) = self.state.resume.take() else {
+            return false;
+        };
+        let owned = resume.account.is_some();
+        shelve(&mut self.state.shelved, resume);
+        self.save_state_quietly(cx);
+        owned
     }
 
     /// Saves quietly, since playback calls this every few seconds while it plays. Only the
@@ -2603,37 +2884,6 @@ impl AppSettings {
         self.schedule_state_save(cx);
     }
 
-    pub fn nav_shown(&self, entry: &str) -> bool {
-        !self.values.hidden_nav.iter().any(|hidden| hidden == entry)
-    }
-
-    pub fn set_nav_shown(&mut self, entry: &str, shown: bool, cx: &mut Context<Self>) {
-        if self.nav_shown(entry) == shown {
-            return;
-        }
-        match shown {
-            true => self.values.hidden_nav.retain(|hidden| hidden != entry),
-            false => self.values.hidden_nav.push(entry.to_owned()),
-        }
-        self.schedule_save(cx);
-    }
-
-    /// Whether the user added the optional sidebar row `entry`. None is added on a first run.
-    pub fn nav_added(&self, entry: &str) -> bool {
-        self.values.added_nav.iter().any(|added| added == entry)
-    }
-
-    pub fn set_nav_added(&mut self, entry: &str, added: bool, cx: &mut Context<Self>) {
-        if self.nav_added(entry) == added {
-            return;
-        }
-        match added {
-            true => self.values.added_nav.push(entry.to_owned()),
-            false => self.values.added_nav.retain(|known| known != entry),
-        }
-        self.schedule_save(cx);
-    }
-
     pub fn requirement_silenced(&self, slug: &str) -> bool {
         self.values
             .silenced_requirements
@@ -2844,14 +3094,6 @@ impl AppSettings {
         }
         self.state.system_theme = kind.id().to_owned();
         self.schedule_state_save(cx);
-    }
-
-    pub fn set_saver(&mut self, saver: Saver, cx: &mut Context<Self>) {
-        if self.saver() == saver {
-            return;
-        }
-        self.values.appearance.battery_saver = saver.id().to_owned();
-        self.schedule_save(cx);
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -3200,6 +3442,7 @@ impl AppSettings {
     /// Reloads changed sources together so a theme and its selection appear at once.
     fn reload_files(&mut self, changed: FileChanges, cx: &mut Context<Self>) -> FileChanges {
         let previous_theme = self.theme_overrides();
+        let was_writable = self.writable;
         let (themes_changed, themes_retry) = if changed.themes {
             let loaded = themes::load(&themes_path(&self.path), &self.themes);
             let different = loaded.themes != self.themes;
@@ -3219,7 +3462,8 @@ impl AppSettings {
         if settings_changed || previous_theme != self.theme_overrides() {
             cx.emit(Reloaded);
         }
-        if themes_changed || settings_changed {
+        // a file that recovers by being emptied or deleted changes no value but unblocks observers
+        if themes_changed || settings_changed || self.writable != was_writable {
             cx.notify();
         }
         FileChanges {
@@ -3260,7 +3504,7 @@ impl AppSettings {
             return SettingsReload::Unchanged;
         }
         let values = match serde_json::from_slice::<Values>(json(&bytes)) {
-            Ok(values) => offer_new_lyrics(values).settled(),
+            Ok(values) => keep_musicat_upload(offer_new_lyrics(values)).settled(),
             Err(error) => {
                 log::warn!("settings: cannot parse {}: {error}", self.path.display());
                 let newly_broken = self.broken != Some(error.line());
@@ -3339,6 +3583,16 @@ fn json(bytes: &[u8]) -> &[u8] {
 /// Whether a file contains no settings to protect, allowing a later preference change to save.
 fn empty_settings(bytes: &[u8]) -> bool {
     json(bytes).iter().all(u8::is_ascii_whitespace)
+}
+
+/// Puts a stream level saved before Musicat offered levels back to the default once, which plays
+/// Musicat's upload as every earlier build did. A level picked afterwards is kept.
+fn keep_musicat_upload(mut values: Values) -> Values {
+    if !values.musicat_levels_offered {
+        values.stream_quality = Quality::default().id().to_owned();
+        values.musicat_levels_offered = true;
+    }
+    values
 }
 
 /// A saved provider list replaces the default one, so each server source added since reaches
@@ -3571,7 +3825,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn settings_path() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("musicat-prototype")
+        .join(instance::Instance::current().folder())
         .join("settings.json")
 }
 
@@ -3608,9 +3862,46 @@ fn take(pinned: &mut Vec<Held>, slug: &str, pin: &Pin) -> bool {
 
 /// Carries the position over from the previous record while the same track is current on the
 /// same provider.
+/// Puts `resume` first among the queues waiting for their account, in place of one that account
+/// left before. A queue with no account is dropped, and the oldest go past `SHELVED`.
+fn shelve(shelved: &mut Vec<Resume>, resume: Resume) {
+    if resume.account.is_none() {
+        return;
+    }
+    shelved.retain(|kept| kept.provider != resume.provider || kept.account != resume.account);
+    shelved.insert(0, resume);
+    shelved.truncate(SHELVED);
+}
+
+/// Whose the saved queue is, as `account` signs in.
+#[derive(Debug, PartialEq)]
+enum Claim {
+    Mine,
+    /// Saved before queues named their account, and not shown to be this account's.
+    Unowned,
+    Another,
+}
+
+fn claim(saved: &Resume, account: Option<&str>, reopened: bool) -> Claim {
+    match saved.account.as_deref() {
+        None if reopened => Claim::Mine,
+        None => Claim::Unowned,
+        Some(owner) if Some(owner) == account => Claim::Mine,
+        Some(_) => Claim::Another,
+    }
+}
+
+/// Takes the queue `account` of `provider` left waiting, if it left one.
+fn unshelve(shelved: &mut Vec<Resume>, provider: &str, account: &str) -> Option<Resume> {
+    let at = shelved
+        .iter()
+        .position(|kept| kept.provider == provider && kept.account.as_deref() == Some(account))?;
+    Some(shelved.remove(at))
+}
+
 fn carry(previous: Option<&Resume>, next: &mut Resume) {
     let playing = |resume: &Resume| resume.current.as_ref().map(|stub| stub.id.clone());
-    let same = previous.filter(|old| old.provider == next.provider);
+    let same = previous.filter(|old| old.provider == next.provider && old.account == next.account);
     next.position = same
         .filter(|old| playing(old) == playing(next))
         .map_or(0., |old| old.position);
@@ -3647,6 +3938,27 @@ fn place(pinned: &mut Vec<Held>, slug: &str, pin: Pin, gap: Option<usize>, slugs
     true
 }
 
+/// The interval of a frame rate cap, none for 0.
+fn frame_interval(rate: u32) -> Option<Duration> {
+    (rate > 0).then(|| Duration::from_secs(1) / rate.max(MIN_FRAME_RATE))
+}
+
+/// Reads a frame rate cap, taking the `off`, `light`, `medium` and `strong` steps `battery_saver`
+/// was saved as before it took a number.
+fn read_frame_rate<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value.as_str() {
+        Some("light") => 90,
+        Some("medium") => 60,
+        Some("strong") => 30,
+        Some(_) => 0,
+        None => value.as_f64().map_or(0, |rate| match rate == 0. {
+            true => 0,
+            false => rate.clamp(MIN_FRAME_RATE as f64, u32::MAX as f64) as u32,
+        }),
+    })
+}
+
 /// The saved order with unknown and repeated names dropped and every source it lacks appended
 /// in the default order.
 /// Reads the `keybinds` map leniently: a shortcut saved as one string counts as a list of one, and
@@ -3681,6 +3993,17 @@ fn read_keybinds<'de, D: serde::Deserializer<'de>>(
 /// The saved source order with every source it does not know put in, each right after the nearest
 /// source before it in the default order, or last when the list has none of those. A source added
 /// since a list was saved then ranks where a fresh install has it.
+/// Whether provider `kind` is a source under the saved `picks`: Musicat and YouTube Music
+/// always, whatever was saved, and any other kind only once picked.
+fn source_on(picks: &BTreeMap<String, bool>, kind: &str) -> bool {
+    locked_source(kind) || picks.get(kind).copied().unwrap_or(false)
+}
+
+/// Whether provider `kind` is a source that cannot be dropped.
+fn locked_source(kind: &str) -> bool {
+    kind == MUSICAT_SOURCE || kind == YOUTUBE_SOURCE
+}
+
 fn lyrics_priority(saved: &[String]) -> Vec<String> {
     let mut order: Vec<String> = Vec::new();
     for name in saved.iter().map(String::as_str) {
@@ -3948,6 +4271,75 @@ mod tests {
         assert!(!values.romanization_scripts.contains(WritingSystem::Other));
     }
 
+    fn of(account: &str, playing: &str) -> Resume {
+        Resume {
+            account: Some(account.to_owned()),
+            ..resume("musicat", playing, 0.)
+        }
+    }
+
+    #[test]
+    fn each_account_gets_back_its_own_queue() {
+        let mut shelved = Vec::new();
+        shelve(&mut shelved, of("first", "abc"));
+        shelve(&mut shelved, of("second", "def"));
+
+        let first = unshelve(&mut shelved, "musicat", "first").expect("first kept its queue");
+        assert_eq!(first.current.map(|stub| stub.id), Some("abc".into()));
+        assert!(unshelve(&mut shelved, "musicat", "first").is_none());
+        assert!(unshelve(&mut shelved, "spotify", "second").is_none());
+        assert_eq!(shelved.len(), 1);
+    }
+
+    #[test]
+    fn an_account_keeps_only_its_latest_queue_and_old_ones_go() {
+        let mut shelved = Vec::new();
+        shelve(&mut shelved, of("first", "abc"));
+        shelve(&mut shelved, of("first", "def"));
+        assert_eq!(shelved.len(), 1);
+        for account in ["a", "b", "c", "d", "e"] {
+            shelve(&mut shelved, of(account, "abc"));
+        }
+        assert_eq!(shelved.len(), SHELVED);
+        assert!(unshelve(&mut shelved, "musicat", "first").is_none());
+    }
+
+    #[test]
+    fn a_queue_with_no_account_goes_only_to_the_kept_sign_in() {
+        let legacy = resume("musicat", "abc", 0.);
+        assert_eq!(claim(&legacy, Some("first"), true), Claim::Mine);
+        assert_eq!(claim(&legacy, Some("first"), false), Claim::Unowned);
+        assert_eq!(
+            claim(&of("first", "abc"), Some("first"), false),
+            Claim::Mine
+        );
+        assert_eq!(
+            claim(&of("first", "abc"), Some("second"), true),
+            Claim::Another
+        );
+        assert_eq!(claim(&of("first", "abc"), None, true), Claim::Another);
+    }
+
+    #[test]
+    fn a_queue_with_no_account_is_not_kept() {
+        let mut shelved = Vec::new();
+        shelve(&mut shelved, resume("musicat", "abc", 0.));
+        assert!(shelved.is_empty());
+    }
+
+    #[test]
+    fn another_account_never_inherits_a_position() {
+        let previous = Resume {
+            position: 42.,
+            ..of("first", "abc")
+        };
+        let mut next = of("second", "abc");
+
+        carry(Some(&previous), &mut next);
+
+        assert_eq!(next.position, 0.);
+    }
+
     #[test]
     fn the_saved_position_follows_the_same_track() {
         let previous = resume("spotify", "abc", 42.);
@@ -4099,5 +4491,57 @@ mod tests {
             &SLUGS
         ));
         assert_eq!(pinned.len(), 2);
+    }
+
+    #[test]
+    fn frame_rate_reads_numbers_and_the_old_steps() {
+        let read =
+            |json: &str| read_frame_rate(&mut serde_json::Deserializer::from_str(json)).unwrap();
+        assert_eq!(read("120"), 120);
+        assert_eq!(read("\"medium\""), 60);
+        assert_eq!(read("\"off\""), 0);
+        assert_eq!(read("-5"), MIN_FRAME_RATE);
+        assert_eq!(read("16.5"), 16);
+        assert_eq!(read("0.5"), MIN_FRAME_RATE);
+        assert_eq!(read("-5.5"), MIN_FRAME_RATE);
+        assert_eq!(read("0"), 0);
+        assert_eq!(frame_interval(0), None);
+        assert_eq!(frame_interval(5), Some(Duration::from_secs(1) / 15));
+    }
+
+    #[test]
+    fn musicat_and_youtube_music_are_sources_and_others_start_unpicked() {
+        let values: Values = serde_json::from_str("{}").unwrap();
+
+        assert!(source_on(&values.sources, MUSICAT_SOURCE));
+        assert!(source_on(&values.sources, YOUTUBE_SOURCE));
+        assert!(!source_on(&values.sources, "spotify"));
+        assert!(!source_on(&values.sources, "apple"));
+    }
+
+    #[test]
+    fn a_saved_off_never_drops_musicat_or_youtube_music() {
+        let values: Values = serde_json::from_str(
+            r#"{"outside_search": false, "sources": {"musicat": false, "youtube": false}}"#,
+        )
+        .unwrap();
+
+        assert!(source_on(&values.sources, MUSICAT_SOURCE));
+        assert!(source_on(&values.sources, YOUTUBE_SOURCE));
+    }
+
+    #[test]
+    fn picked_sources_round_trip_through_settings_json() {
+        let mut values: Values = serde_json::from_str("{}").unwrap();
+        values.sources.insert("spotify".to_owned(), true);
+        values.sources.insert("tidal".to_owned(), true);
+        values.sources.insert("tidal".to_owned(), false);
+
+        let encoded = serde_json::to_string(&values).unwrap();
+        let loaded: Values = serde_json::from_str(&encoded).unwrap();
+
+        assert!(source_on(&loaded.sources, "spotify"));
+        assert!(!source_on(&loaded.sources, "tidal"));
+        assert!(!source_on(&loaded.sources, "apple"));
     }
 }

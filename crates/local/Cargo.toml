@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+instance.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 dirs.workspace = true

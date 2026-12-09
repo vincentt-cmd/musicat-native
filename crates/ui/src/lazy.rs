@@ -18,6 +18,7 @@ pub struct Lazy {
     style: StyleRefinement,
     build: Option<Build>,
     revision: u64,
+    estimate: Option<Pixels>,
     visibility: Option<Visibility>,
 }
 
@@ -41,6 +42,7 @@ impl Lazy {
             style: StyleRefinement::default(),
             build: Some(Box::new(build)),
             revision: 0,
+            estimate: None,
             visibility: None,
         }
     }
@@ -49,6 +51,15 @@ impl Lazy {
     /// revision stable during scrolling and animation so the cached height can be reused.
     pub fn revision(mut self, revision: u64) -> Self {
         self.revision = revision;
+        self
+    }
+
+    /// Holds `height` for a block never built yet instead of building it once to measure it,
+    /// and keeps the last height of a block that changed while off screen, so a long column of
+    /// blocks builds only the ones on screen. Each is measured when it first shows, and the
+    /// column corrects with one redraw.
+    pub fn estimated(mut self, height: Pixels) -> Self {
+        self.estimate = Some(height);
         self
     }
 
@@ -94,16 +105,26 @@ impl Element for Lazy {
         style.flex_shrink = 0.;
         style.refine(&self.style);
 
-        match seen {
+        let held = match seen {
             Some(Seen {
                 height,
                 shown,
                 revision,
-            }) if !shown && height > Pixels::ZERO && revision == self.revision => {
+            }) if !shown
+                && height > Pixels::ZERO
+                && (revision == self.revision || self.estimate.is_some()) =>
+            {
+                Some(height)
+            }
+            None => self.estimate,
+            _ => None,
+        };
+        match held {
+            Some(height) => {
                 style.size.height = height.into();
                 (window.request_layout(style, [], cx), None)
             }
-            _ => {
+            None => {
                 let Some(build) = self.build.take() else {
                     return (window.request_layout(style, [], cx), None);
                 };

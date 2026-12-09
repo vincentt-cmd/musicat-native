@@ -365,7 +365,11 @@ fn select(song: &serde_json::Value, quality: Quality) -> Result<Selected> {
     };
     let wanted = match quality.within(QUALITIES) {
         Quality::Low | Quality::Normal => FLAVORS[1],
-        Quality::High | Quality::Lossless | Quality::HiRes => FLAVORS[0],
+        Quality::High
+        | Quality::VeryHigh
+        | Quality::Lossless
+        | Quality::Original
+        | Quality::HiRes => FLAVORS[0],
     };
     if let Some((flavor, url)) = std::iter::once(wanted)
         .chain(FLAVORS.into_iter().filter(|flavor| *flavor != wanted))
