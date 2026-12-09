@@ -656,7 +656,6 @@ settings-password-failed = The password could not be changed. Check your connect
 
 settings-tab-studio = Studio
 settings-page-manage-library = Manage library
-settings-group-library = Library
 settings-uploads = Uploads
 settings-uploads-detail = Add FLAC files to the Musicat library. New songs start private
 settings-uploads-none = Nothing queued
