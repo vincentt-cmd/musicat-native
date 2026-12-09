@@ -68,6 +68,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On a window too short for it, the Musicat sign-in screen now scrolls smoothly with the mouse wheel and shows a scrollbar.
 - On Windows, the top of Settings no longer shows faint lines across it.
 - Musicat albums, artists and playlists you don't own no longer show a heart or a Save button that did nothing, until Musicat can save them.
 - The message for a song that could not be played stays up while it offers Find another version, until you close it or another song fails.
