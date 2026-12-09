@@ -345,10 +345,15 @@ impl Session {
         self.reopened
     }
 
-    /// The signed-in account, which the saved play queue belongs to.
-    pub(crate) fn account_id(&self) -> Option<&str> {
+    /// The account whose saved data is in use: the signed-in one, or while a stored sign-in
+    /// signs back in or carries on offline, that stored account, for a provider that can tell
+    /// which it is.
+    pub(crate) fn account_id(&self) -> Option<String> {
         match &self.state {
-            SessionState::SignedIn(profile) => Some(&profile.id),
+            SessionState::SignedIn(profile) => Some(profile.id.clone()),
+            SessionState::Restoring | SessionState::Offline(_) => {
+                self.providers[self.active?].stored_account()
+            }
             _ => None,
         }
     }

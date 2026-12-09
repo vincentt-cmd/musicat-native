@@ -11,7 +11,7 @@ use music::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::kept_pages::{Kept, LatestHome};
+use crate::kept_pages::Kept;
 use crate::releases::account;
 use crate::{
     Io, Library, LibraryPart, LibraryState, Network, Releases, Session, SessionEvent, SessionState,
@@ -91,6 +91,9 @@ pub struct Home {
     naming: Option<Task<()>>,
     /// Where this account's feed is kept between runs, from the moment a fetch started for it.
     kept: Option<Kept>,
+    /// The provider and account whose pages were last in use, signed in, signing back in or
+    /// offline, which is what signing out drops even when no fetch ever started for it.
+    owner: Option<String>,
     /// Reads the kept feed while the provider's is on its way.
     restoring: Option<Task<()>>,
     /// Whether the page shows the kept feed. The provider's then lands whole once it has all
@@ -156,8 +159,9 @@ impl Home {
             }
             SessionEvent::SignedOut => {
                 // what the account kept goes with it, and nothing still on its way lands after
-                if let Some(kept) = this.kept.take() {
-                    let forget = crate::kept_pages::forget(Some(kept.scope().to_owned()));
+                let kept = this.kept.take().map(|kept| kept.scope().to_owned());
+                if let Some(scope) = this.owner.take().or(kept) {
+                    let forget = crate::kept_pages::forget(Some(scope));
                     drop(this.io.spawn_blocking(forget));
                 }
                 this.clear();
@@ -187,6 +191,9 @@ impl Home {
         // While the stored account signs back in, or carries on offline, the feed it kept goes
         // up; one that fails to sign back in takes it down again.
         cx.observe(&session, |this, session, cx| {
+            if let Some(kept) = Kept::home(session.read(cx)) {
+                this.owner = Some(kept.scope().to_owned());
+            }
             if this.primed.is_some()
                 && matches!(
                     session.read(cx).state(),
@@ -225,6 +232,7 @@ impl Home {
             task: None,
             naming: None,
             kept: None,
+            owner: None,
             restoring: None,
             restored: false,
             fresh: None,
@@ -429,50 +437,57 @@ impl Home {
                 return;
             };
             this.update(cx, |this, cx| {
+                // a fetch that already failed leaves the kept feed to stand in for it
                 let landed = !this.sections.is_empty() || !this.recent.is_empty();
-                if !this.feeding || landed || !kept.current() {
+                let given_up = !this.feeding && this.error.is_none();
+                if given_up || landed || !kept.current() {
                     return;
                 }
                 this.show_kept(feed, kept.scope().to_owned());
+                if !this.feeding {
+                    this.error = None;
+                    this.failures = 0;
+                }
+                this.mix(cx);
                 cx.notify();
             })
             .ok();
         }));
     }
 
-    /// Puts up the feed kept last for the provider while its stored account signs back in or
-    /// carries on offline, before the account is known.
+    /// Puts up the feed kept for the stored account while it signs back in or carries on
+    /// offline. A provider that cannot tell which account is stored puts up none.
     fn prime(&mut self, cx: &mut Context<Self>) {
         let landed = !self.sections.is_empty() || !self.recent.is_empty();
         if landed || self.priming.is_some() || self.feeding {
             return;
         }
-        let Some(latest) = LatestHome::of(self.session.read(cx)) else {
+        let Some(kept) = Kept::stored_home(self.session.read(cx)) else {
             return;
         };
         let io = self.io.clone();
         self.priming = Some(cx.spawn(async move |this, cx| {
             let read = io
                 .spawn_blocking({
-                    let latest = latest.clone();
-                    move || latest.read::<KeptFeed>()
+                    let kept = kept.clone();
+                    move || kept.read::<KeptFeed>()
                 })
                 .await;
-            let Ok(Some((scope, feed))) = read else {
+            let Ok(Some((_, feed))) = read else {
                 return;
             };
             this.update(cx, |this, cx| {
                 let landed = !this.sections.is_empty() || !this.recent.is_empty();
-                if this.feeding || landed || !latest.current() {
+                if this.feeding || landed || !kept.current() {
                     return;
                 }
-                // still the account it was kept for, or one not known yet
-                let session = this.session.read(cx);
-                let known = Kept::home(session).map(|kept| kept.scope().to_owned());
-                if known.is_some_and(|known| known != scope) || LatestHome::of(session).is_none() {
+                // still the stored account, still not signed in
+                let now = Kept::stored_home(this.session.read(cx));
+                if now.as_ref().map(Kept::scope) != Some(kept.scope()) {
                     return;
                 }
-                this.show_kept(feed, scope);
+                this.show_kept(feed, kept.scope().to_owned());
+                this.mix(cx);
                 cx.notify();
             })
             .ok();
@@ -554,6 +569,9 @@ impl Home {
         self.recent = Rc::new(recent);
         if let Some(quick_picks) = feed.quick_picks {
             self.picks = Rc::new(quick_picks);
+            // the provider's picks are not a kept mix to check against the library
+            self.kept_mix = false;
+            self.remix = false;
         }
         self.merge();
         self.sections = Rc::new(pruned(&feed.sections));
@@ -837,6 +855,10 @@ impl Home {
         let shelf = self.shelf(cx);
         let ready = matches!(self.library.read(cx).state(shelf), LibraryState::Ready(_));
         if !ready {
+            return;
+        }
+        // a kept mix is checked only against songs the provider listed whole this run
+        if self.kept_mix && !self.library.read(cx).listed(shelf, LibraryPart::Tracks) {
             return;
         }
         let checking = std::mem::take(&mut self.kept_mix);

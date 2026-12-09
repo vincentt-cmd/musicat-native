@@ -3311,7 +3311,7 @@ impl Playback {
         let Some(slug) = session.playback_slug() else {
             return;
         };
-        let account = session.account_id().map(str::to_owned);
+        let account = session.account_id();
         let reopened = session.reopened();
         let client = session.client();
         let Some(resume) = self.settings.update(cx, |settings, cx| {
@@ -3337,7 +3337,7 @@ impl Playback {
             move |this: &mut Self, read, cx| {
                 this.vetting = None;
                 let session = this.session.read(cx);
-                let same = session.account_id().map(str::to_owned) == account;
+                let same = session.account_id() == account;
                 if !same || this.track.is_some() || !this.queue.read(cx).is_empty() {
                     return;
                 }

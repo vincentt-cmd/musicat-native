@@ -48,9 +48,9 @@ const TRIM_SNAPSHOTS_COUNT: &str = "DELETE FROM snapshots WHERE substr(key, 1, l
      AND key NOT IN (SELECT key FROM snapshots WHERE substr(key, 1, length(?1)) = ?1
      ORDER BY saved_at DESC, key LIMIT ?2)";
 /// Drops the snapshots under prefix `?1` saved longest ago until the rest hold at most `?2`
-/// bytes of text.
+/// bytes of text, counted as UTF-8 bytes rather than characters.
 const TRIM_SNAPSHOTS_BYTES: &str = "DELETE FROM snapshots WHERE key IN (SELECT key FROM
-     (SELECT key, SUM(length(value)) OVER (ORDER BY saved_at DESC, key) AS held
+     (SELECT key, SUM(length(CAST(value AS BLOB))) OVER (ORDER BY saved_at DESC, key) AS held
       FROM snapshots WHERE substr(key, 1, length(?1)) = ?1) WHERE held > ?2)";
 /// Drops all but the most recently stored lyrics, walking `lyrics_stored` rather than sorting.
 const TRIM_LYRICS: &str = "DELETE FROM lyrics WHERE key NOT IN
@@ -193,27 +193,6 @@ impl Cache {
         transaction
             .commit()
             .context("cannot save trimmed cached values")
-    }
-
-    /// The key and value saved last under `prefix`, matched as written, as `read` makes of the
-    /// value.
-    pub fn read_latest<T>(
-        &self,
-        prefix: &str,
-        read: impl FnOnce(&str) -> T,
-    ) -> Result<Option<(String, T)>> {
-        let connection = self.open()?;
-        connection
-            .prepare_cached(
-                "SELECT key, value FROM snapshots WHERE substr(key, 1, length(?1)) = ?1
-                 ORDER BY saved_at DESC, key LIMIT 1",
-            )
-            .context("cannot read a cached value")?
-            .query_row(params![prefix], |row| {
-                Ok((row.get(0)?, read(row.get_ref(1)?.as_str()?)))
-            })
-            .optional()
-            .context("cannot read a cached value")
     }
 
     /// Drops every key that starts with `prefix` as written, unlike [`Self::forget`], which

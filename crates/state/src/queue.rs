@@ -122,7 +122,7 @@ impl Queue {
 
     fn remember(&mut self, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
-        let account = session.account_id().map(str::to_owned);
+        let account = session.account_id();
         let resume = session
             .playback_slug()
             .and_then(|slug| self.order.record(slug))

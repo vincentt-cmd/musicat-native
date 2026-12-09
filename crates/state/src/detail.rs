@@ -13,10 +13,10 @@ use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
 use crate::catalog::album_release_ended;
-use crate::kept_pages::{Kept, StoredPlaylist};
+use crate::kept_pages::Kept;
 use crate::{
-    Io, Library, LibraryEvent, LibraryPart, LibraryState, Network, Outcome, Session, SessionEvent,
-    SessionState, Shelf, Sonora, Toasts, join, mosaic,
+    Io, Library, LibraryEvent, LibraryPart, Network, Outcome, Session, SessionEvent, SessionState,
+    Shelf, Sonora, Toasts, join, mosaic,
 };
 
 /// How long a released album waits before asking again while its provider still holds tracks
@@ -151,6 +151,9 @@ pub struct Detail {
     /// Whether the page shows a kept playlist the provider could not be asked again for, so its
     /// rows may be out of date and nothing edits them.
     stale: bool,
+    /// Whether the kept playlist on the page was in the library when it was kept, so a full
+    /// listing that no longer holds it drops the copy.
+    kept_listed: bool,
 }
 
 impl EventEmitter<DetailEvent> for Detail {}
@@ -282,6 +285,19 @@ impl Detail {
                 return;
             };
             let Some(mut playlist) = library.read(cx).playlist(&id).cloned() else {
+                // a kept copy of a playlist a full listing no longer holds goes
+                let gone = this.kept_listed
+                    && (this.restored || this.stale)
+                    && library
+                        .read(cx)
+                        .listed(Shelf::of(&id), LibraryPart::Playlists);
+                if gone {
+                    if let Some(kept) = this.kept.take() {
+                        drop(this.io.spawn_blocking(move || kept.forget()));
+                    }
+                    this.clear();
+                    cx.notify();
+                }
                 return;
             };
             if playlist.cover.is_none() {
@@ -334,6 +350,7 @@ impl Detail {
             restoring: None,
             restored: false,
             stale: false,
+            kept_listed: false,
         }
     }
 
@@ -777,20 +794,14 @@ impl Detail {
     /// the stored account signs back in. It is read only, and signing in again opens the page
     /// afresh. Nothing reaches the network, and a playlist the library let go of is dropped.
     fn restore_unreached(&mut self, id: &ItemId, cx: &mut Context<Self>) {
-        let session = self.session.read(cx);
-        let known = Kept::playlist(session, id);
-        let stored = StoredPlaylist::of(session, id);
-        if known.is_none() && stored.is_none() {
+        let Some(kept) = Kept::playlist(self.session.read(cx), id) else {
             return;
-        }
+        };
         let id = id.clone();
         let io = self.io.clone();
         self.restoring = Some(cx.spawn(async move |this, cx| {
             let read = io
-                .spawn_blocking(move || match known {
-                    Some(kept) => kept.read::<KeptPlaylist>().map(|(_, page)| (kept, page)),
-                    None => stored?.read::<KeptPlaylist>(),
-                })
+                .spawn_blocking(move || kept.read::<KeptPlaylist>().map(|(_, page)| (kept, page)))
                 .await;
             let Ok(Some((kept, page))) = read else {
                 return;
@@ -814,17 +825,19 @@ impl Detail {
         }));
     }
 
-    /// Whether the library, settled, no longer lists a playlist it listed when the copy was kept.
+    /// Whether the library, listed in full this run, no longer holds a playlist it listed when
+    /// the copy was kept. A listing that failed or still shows the last run's snapshot proves
+    /// nothing, so the copy stays.
     fn let_go(&self, id: &ItemId, page: &KeptPlaylist, cx: &App) -> bool {
         let library = self.library.read(cx);
-        let shelf = Shelf::of(id);
-        let settled = matches!(library.state(shelf), LibraryState::Ready(_))
-            && !library.loading(shelf, LibraryPart::Playlists);
-        page.listed && settled && library.playlist(id).is_none()
+        page.listed
+            && library.listed(Shelf::of(id), LibraryPart::Playlists)
+            && library.playlist(id).is_none()
     }
 
     /// Puts a kept playlist on the page as it was kept: whole, with no page left to ask for.
     fn show_kept(&mut self, page: KeptPlaylist, cx: &Context<Self>) {
+        self.kept_listed = page.listed;
         let mut playlist = page.playlist;
         playlist.cover = self.playlist_cover(&playlist, cx);
         self.header = Some(playlist_header(&playlist));
@@ -1109,8 +1122,11 @@ impl Detail {
         self.filling = false;
         self.error = None;
         self.restoring = None;
+        // a page's handle names that page alone, so the next page never writes through it
+        self.kept = None;
         self.restored = false;
         self.stale = false;
+        self.kept_listed = false;
     }
 
     /// Asks the provider for the rest of an album page once its tracks are up: related
