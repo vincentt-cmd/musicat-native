@@ -1,7 +1,7 @@
 # Product backlog
 
 > **Dated December 7, 2026; reconciled December 9.** Not the current plan: goals, priorities and
-> done criteria are in [docs/ROADMAP.md](../ROADMAP.md) (musicat-native #60). Kept because many P1,
+> done criteria are in [docs/ROADMAP.md](../ROADMAP.md) ([musicat-native #60](https://github.com/vincentt-cmd/musicat-native/pull/60)). Kept because many P1,
 > P2 and parked items below are not built; one that is picked up moves into the roadmap.
 > GitHub state checked December 9, 2026: musicat-native #25 (merged December 8) consolidated the
 > pull requests this page plans or tracks (#6, #9, #11, #12, #15, #16, #17, #18 and #20), and those
@@ -10,6 +10,12 @@
 > `2c7facfa` guest search is always on with no switch, and a saved `false` is ignored; what it sends
 > is disclosed in [PRIVACY.md](../PRIVACY.md). Owner cloud uploads were built in musicat-native #20
 > and #29.
+>
+> Changed by later owner decisions (December 9, 2026), all on unmerged pull requests: Musicat songs,
+> albums and playlists download and play offline (musicat-native #64), so item 12 no longer hides
+> offline and downloads for Musicat; every upload is shared with signed-in listeners
+> (music-app #14, musicat-native #63); and artist pages show biographies from free sources and
+> linked YouTube Music pages (musicat-native #52), unlike the "Bios" line under Not planned.
 
 December 7, 2026. Ranked by what a listener notices and how much it costs them, not by how easy
 it is. Evidence for each item is in the [assessment](assessment.md).
