@@ -19,7 +19,8 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 use music::features::{
-    AccountSecurity, Invites, LibrarySharing, LibraryUploads, OutsideInPlaylists, PlaylistOrder,
+    AccountSecurity, Downloads, Invites, LibrarySharing, LibraryUploads, OutsideInPlaylists,
+    PlaylistOrder,
 };
 use music::{
     Catalog, Features, MediaKind, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
@@ -81,6 +82,11 @@ impl MusicProvider for MusicatProvider {
     /// A new listener joins with an invite code an owner sent them.
     fn invites(&self) -> Option<Arc<dyn Invites>> {
         Some(Arc::new(invite::MusicatInvites))
+    }
+
+    /// The account of the stored sign-in, which is its profile id once signed in.
+    fn stored_account(&self) -> Option<String> {
+        auth::load(SLUG).map(|credentials| credentials.user_id)
     }
 
     fn account_name(&self) -> Option<String> {
@@ -175,7 +181,8 @@ fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSessio
             .with::<dyn music::features::Radio>(Arc::new(radio::MusicatRadio::new(client.clone())))
             .with_if::<dyn LibraryUploads>(client.owner(), || Arc::new(uploads))
             .with_if::<dyn LibrarySharing>(client.owner(), || Arc::new(sharing))
-            .fact(music::features::Qualities(playback::QUALITIES)),
+            .fact(music::features::Qualities(playback::QUALITIES))
+            .fact(Downloads),
         api: Arc::new(client.clone()),
         playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),

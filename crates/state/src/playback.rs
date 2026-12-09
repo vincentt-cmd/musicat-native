@@ -833,6 +833,9 @@ pub struct Playback {
     stored: Duration,
     /// The account being asked about the songs of the saved queue before it is restored.
     vetting: Option<Task<()>>,
+    /// Set while the queue on show was restored offline, before the account could say which of
+    /// its songs it may still play, so it is checked once the account signs in.
+    unvetted: bool,
     sleep: Option<Sleep>,
     sleep_task: Option<Task<()>>,
     /// The task still reading files, which the next batch waits for.
@@ -890,12 +893,14 @@ impl Playback {
                     false => this.start_engine(playback, cx),
                 }
                 this.adopt(cx);
+                this.vet(cx);
             }
             SessionEvent::Reconnected => {
                 let Some(playback) = session.read(cx).playback() else {
                     return;
                 };
                 this.rebind(playback, cx);
+                this.vet(cx);
             }
             SessionEvent::SignedOut => this.teardown(cx),
             // The online engine gives way to the one that plays downloads, picking the current
@@ -924,6 +929,8 @@ impl Playback {
                 && let Some(playback) = session.playback()
             {
                 this.start_engine(playback, cx);
+                // the stored account's own queue, so what it kept can be played again offline
+                this.adopt(cx);
             }
         })
         .detach();
@@ -1025,6 +1032,7 @@ impl Playback {
             awaiting_reconnect: false,
             stored: Duration::ZERO,
             vetting: None,
+            unvetted: false,
             sleep: None,
             sleep_task: None,
             pending_open: None,
@@ -3311,7 +3319,7 @@ impl Playback {
         let Some(slug) = session.playback_slug() else {
             return;
         };
-        let account = session.account_id().map(str::to_owned);
+        let account = session.account_id();
         let reopened = session.reopened();
         let client = session.client();
         let Some(resume) = self.settings.update(cx, |settings, cx| {
@@ -3328,6 +3336,8 @@ impl Playback {
             .into_iter()
             .collect();
         let Some(client) = client.filter(|_| !asked.is_empty()) else {
+            // offline, the queue shows unchecked and is checked once the account signs in
+            self.unvetted = !asked.is_empty();
             return self.take_up(resume, HashMap::new(), cx);
         };
         // The account answers only for the songs it may still play, so a song it lost goes
@@ -3337,7 +3347,7 @@ impl Playback {
             move |this: &mut Self, read, cx| {
                 this.vetting = None;
                 let session = this.session.read(cx);
-                let same = session.account_id().map(str::to_owned) == account;
+                let same = session.account_id() == account;
                 if !same || this.track.is_some() || !this.queue.read(cx).is_empty() {
                     return;
                 }
@@ -3354,6 +3364,67 @@ impl Playback {
                         }
                         this.settings
                             .update(cx, |settings, cx| settings.set_resume(Some(resume), cx));
+                    }
+                }
+            },
+            cx,
+        ));
+    }
+
+    /// Asks the account that signed in about a queue restored offline, and drops the songs it
+    /// may no longer play, showing the rest as it has them now. An unanswered check is asked
+    /// again at the next sign-in.
+    fn vet(&mut self, cx: &mut Context<Self>) {
+        if !self.unvetted || self.vetting.is_some() {
+            return;
+        }
+        let session = self.session.read(cx);
+        let Some(client) = session.client() else {
+            return;
+        };
+        let account = session.account_id();
+        let asked: Vec<String> = self
+            .queue
+            .read(cx)
+            .ids()
+            .iter()
+            .filter_map(TrackId::provider)
+            .map(str::to_owned)
+            .collect();
+        self.unvetted = false;
+        if asked.is_empty() {
+            return;
+        }
+        self.vetting = Some(Io::global(cx).load(
+            async move { client.tracks_by_id(&asked).await },
+            move |this: &mut Self, read, cx| {
+                this.vetting = None;
+                if this.session.read(cx).account_id() != account {
+                    return;
+                }
+                match read {
+                    Ok(read) if !read.is_empty() => {
+                        let gone: Vec<TrackId> = this
+                            .queue
+                            .read(cx)
+                            .ids()
+                            .into_iter()
+                            .filter(|id| id.provider().is_some_and(|song| !read.contains_key(song)))
+                            .collect();
+                        this.queue.update(cx, |queue, cx| {
+                            queue.refresh(|id| read.get(&id.to_string()), cx)
+                        });
+                        if !gone.is_empty() {
+                            this.remove_from_queue(&gone, cx);
+                        }
+                    }
+                    answered => {
+                        if let Err(error) = answered {
+                            log::warn!(
+                                "playback: cannot check the queue restored offline: {error:#}"
+                            );
+                        }
+                        this.unvetted = true;
                     }
                 }
             },
@@ -4759,6 +4830,7 @@ impl Playback {
         retire(self.outside_engine.take().map(|engine| engine.player));
         // a check of the saved queue still out belongs to the account going
         self.vetting = None;
+        self.unvetted = false;
         self.engine = None;
         self.signals.retain(|(id, _)| id.plays_locally());
         self.on_air.forget_covers();

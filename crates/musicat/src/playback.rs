@@ -123,7 +123,9 @@ impl Musicat {
             .inspect_err(|error| log::warn!("playback: the kept copy of {id} broke: {error:#}"))
             .ok()?;
         log::debug!("playback: musicat {id} started from the vault at {tier}");
-        self.recheck(shelf.clone(), id, tier, facts.path);
+        // a download is found before any cached copy, so a song downloaded played from it
+        let pinned = shelf.holds(id);
+        self.recheck(shelf.clone(), id, tier, facts.path, pinned);
         Some(Loaded {
             stream,
             prepared,
@@ -134,9 +136,11 @@ impl Musicat {
     }
 
     /// Asks the media function, behind the play, whether it still serves the file a kept copy
-    /// came from, and lets the copy go when the song is gone or now plays from another file.
-    /// No answer, as with no network, keeps it.
-    fn recheck(&self, shelf: Shelf, id: &str, tier: &'static str, path: String) {
+    /// came from. A song it no longer serves to this account loses its cached copy and its
+    /// download. A song now served from another file loses its cached copy, and a download of
+    /// the older file stays until the listener downloads it again. No answer, as with no
+    /// network, keeps everything.
+    fn recheck(&self, shelf: Shelf, id: &str, tier: &'static str, path: String, pinned: bool) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
@@ -144,6 +148,10 @@ impl Musicat {
         drop(runtime.spawn(async move {
             match client.link(&id, tier).await {
                 Ok(link) if stored(&link.audio) == path => {}
+                Ok(_) if pinned => {
+                    log::info!("playback: the download of musicat {id} is of an older file");
+                    shelf.forget_cached(&id, tier);
+                }
                 Ok(_) => {
                     log::info!("playback: musicat now serves another file for {id}, letting the kept copy go");
                     shelf.forget_cached(&id, tier);
@@ -151,6 +159,9 @@ impl Musicat {
                 Err(error) if error.downcast_ref::<Unserved>().is_some() => {
                     log::info!("playback: musicat no longer serves {id}, letting the kept copy go");
                     shelf.forget_cached(&id, tier);
+                    if pinned {
+                        shelf.discard(&id);
+                    }
                 }
                 Err(error) => log::debug!("playback: cannot recheck the kept copy of {id}: {error:#}"),
             }
