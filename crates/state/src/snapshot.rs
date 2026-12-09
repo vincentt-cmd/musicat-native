@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use music::{Album, Playlist, SavedArtist, Shape, Track};
@@ -26,9 +28,12 @@ impl Kind {
 }
 
 /// One list of one part as its last load left it. `total` is how many rows there were, which is
-/// what the page header shows until this run's own rows arrive.
+/// what the page header shows until this run's own rows arrive. `owner` is the account the rows
+/// belong to, so another account of the same provider never starts from them. A snapshot written
+/// before snapshots named their account has no owner, fails to parse and counts as absent.
 #[derive(Deserialize)]
 struct Snapshot<T> {
+    owner: String,
     shape: Shape,
     total: usize,
     rows: Vec<T>,
@@ -37,6 +42,7 @@ struct Snapshot<T> {
 /// The same thing on the way out, borrowing the rows it is about to write.
 #[derive(Serialize)]
 struct Keeping<'a, T> {
+    owner: &'a str,
     shape: Shape,
     total: usize,
     rows: &'a [T],
@@ -45,6 +51,8 @@ struct Keeping<'a, T> {
 /// What a shelf looked like at the end of its last successful load. `parts` names the parts a
 /// snapshot was found for, which are the ones the next load replaces rather than appends to.
 pub(crate) struct Remembered {
+    /// The account every part read back belongs to.
+    pub owner: String,
     pub shape: Shape,
     pub totals: HashMap<LibraryPart, usize>,
     pub parts: Vec<LibraryPart>,
@@ -57,6 +65,13 @@ pub(crate) struct Remembered {
     pub starred_artists: Vec<SavedArtist>,
 }
 
+/// Where one queued write files its rows, taken on the main thread as it is queued.
+pub(crate) struct Filed {
+    provider: &'static str,
+    owner: String,
+    generation: u64,
+}
+
 /// The library snapshots, filed under the provider's slug and the part: `apple/songs`,
 /// `apple/starred-albums`, `local/artists`. A provider owns one shelf, so its slug is the whole
 /// prefix and dropping it forgets that provider. Every method blocks on sqlite and json, so a
@@ -64,15 +79,42 @@ pub(crate) struct Remembered {
 #[derive(Clone)]
 pub(crate) struct Snapshots {
     cache: storage::Cache,
+    /// Counts the sign-ins and sign-outs that retired the writes queued before them. A write
+    /// queued earlier finds the count moved on and is dropped, so rows of an account let go of
+    /// never land after its snapshots went, nor under the account that came after.
+    retired: Arc<AtomicU64>,
+    /// Keeps a write's check of `retired` and the write itself together, apart from a forget.
+    writing: Arc<Mutex<()>>,
 }
 
 impl Snapshots {
     pub fn new(cache: storage::Cache) -> Self {
-        Self { cache }
+        Self {
+            cache,
+            retired: Arc::default(),
+            writing: Arc::default(),
+        }
     }
 
-    /// Reads back everything kept for a provider. `None` means nothing ever was.
-    pub fn restore(&self, provider: &str) -> Option<Remembered> {
+    /// Where a write queued now files its rows: under `provider`, as `owner`'s, and only while
+    /// no sign-in or sign-out has retired it since.
+    pub fn filed(&self, provider: &'static str, owner: String) -> Filed {
+        Filed {
+            provider,
+            owner,
+            generation: self.generation(),
+        }
+    }
+
+    fn generation(&self) -> u64 {
+        self.retired.load(Ordering::SeqCst)
+    }
+
+    /// Reads back everything kept for a provider. `None` means nothing ever was. With an
+    /// `owner`, only the parts that account wrote come back; without one, while no account has
+    /// signed in yet, the parts of whichever account wrote the first part found, which the
+    /// library checks against the account once it signs in.
+    pub fn restore(&self, provider: &str, owner: Option<&str>) -> Option<Remembered> {
         let listed = Kind::Listed;
         let tracks: Option<Snapshot<Track>> = self.read(provider, listed, LibraryPart::Tracks);
         let playlists: Option<Snapshot<Playlist>> =
@@ -80,6 +122,24 @@ impl Snapshots {
         let albums: Option<Snapshot<Album>> = self.read(provider, listed, LibraryPart::Albums);
         let artists: Option<Snapshot<SavedArtist>> =
             self.read(provider, listed, LibraryPart::Artists);
+
+        let owner = match owner {
+            Some(owner) => owner.to_owned(),
+            None => [
+                tracks.as_ref().map(|kept| &kept.owner),
+                playlists.as_ref().map(|kept| &kept.owner),
+                albums.as_ref().map(|kept| &kept.owner),
+                artists.as_ref().map(|kept| &kept.owner),
+            ]
+            .into_iter()
+            .flatten()
+            .next()?
+            .clone(),
+        };
+        let tracks = tracks.filter(|kept| kept.owner == owner);
+        let playlists = playlists.filter(|kept| kept.owner == owner);
+        let albums = albums.filter(|kept| kept.owner == owner);
+        let artists = artists.filter(|kept| kept.owner == owner);
 
         let shape = [
             tracks.as_ref().map(|kept| kept.shape),
@@ -93,6 +153,7 @@ impl Snapshots {
 
         let starred = Kind::Starred;
         let mut remembered = Remembered {
+            owner: owner.clone(),
             shape,
             totals: HashMap::new(),
             parts: Vec::new(),
@@ -100,9 +161,9 @@ impl Snapshots {
             playlists: Vec::new(),
             albums: Vec::new(),
             artists: Vec::new(),
-            starred_tracks: self.rows(provider, starred, LibraryPart::Tracks),
-            starred_albums: self.rows(provider, starred, LibraryPart::Albums),
-            starred_artists: self.rows(provider, starred, LibraryPart::Artists),
+            starred_tracks: self.rows(provider, &owner, starred, LibraryPart::Tracks),
+            starred_albums: self.rows(provider, &owner, starred, LibraryPart::Albums),
+            starred_artists: self.rows(provider, &owner, starred, LibraryPart::Artists),
         };
         if let Some(kept) = tracks {
             remembered.note(LibraryPart::Tracks, kept.total);
@@ -129,17 +190,32 @@ impl Snapshots {
         Some(remembered)
     }
 
-    /// Remembers a list whole. A track costs about 600 bytes here, so a library of tens of
-    /// thousands is a cache file of tens of megabytes, written off the main thread.
+    /// Remembers a list whole for the account `filed` names. A track costs about 600 bytes
+    /// here, so a library of tens of thousands is a cache file of tens of megabytes, written off
+    /// the main thread. A sign-in or sign-out since the write was queued drops it.
     pub fn keep<T: Serialize>(
         &self,
-        provider: &str,
+        filed: &Filed,
         kind: Kind,
         part: LibraryPart,
         shape: Shape,
         rows: &[T],
     ) {
+        let Filed {
+            provider,
+            owner,
+            generation,
+        } = filed;
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.generation() != *generation {
+            log::debug!(
+                "library: the {} snapshot was signed out of before it was written",
+                part.key()
+            );
+            return;
+        }
         let kept = Keeping {
+            owner,
             shape,
             total: rows.len(),
             rows,
@@ -158,16 +234,30 @@ impl Snapshots {
         }
     }
 
+    /// Drops every write queued so far, as one of an account being let go of. The main thread
+    /// calls it as an account signs in or out, before a [`Self::forget`] it asks for runs.
+    pub fn retire(&self) {
+        self.retired.fetch_add(1, Ordering::SeqCst);
+    }
+
     /// Drops everything kept for a provider, which is what signing out of it means.
     pub fn forget(&self, provider: &str) {
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
         if let Err(error) = self.cache.forget(&format!("{provider}/")) {
             log::warn!("library: cannot drop the {provider} snapshots: {error:#}");
         }
     }
 
-    /// The rows of a list, empty when none were kept.
-    fn rows<T: DeserializeOwned>(&self, provider: &str, kind: Kind, part: LibraryPart) -> Vec<T> {
+    /// The rows `owner` kept of a list, empty when they kept none.
+    fn rows<T: DeserializeOwned>(
+        &self,
+        provider: &str,
+        owner: &str,
+        kind: Kind,
+        part: LibraryPart,
+    ) -> Vec<T> {
         self.read(provider, kind, part)
+            .filter(|kept: &Snapshot<T>| kept.owner == owner)
             .map(|kept| kept.rows)
             .unwrap_or_default()
     }

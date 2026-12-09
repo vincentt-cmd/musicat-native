@@ -147,6 +147,9 @@ struct Held {
     /// Folder changes the provider confirmed but may not list yet, with when each was made.
     /// Every outline read plays them over the listing until it shows them or they expire.
     unlisted: Vec<(Instant, OutlineChange)>,
+    /// The account whose snapshot the shelf started from, until the shelf is cleared. A shelf
+    /// primed before any account signed in is checked against the one that does.
+    primed_for: Option<String>,
 }
 
 impl Held {
@@ -175,6 +178,7 @@ impl Held {
             outline: Outline::default(),
             outlining: None,
             unlisted: Vec::new(),
+            primed_for: None,
         }
     }
 
@@ -1953,6 +1957,18 @@ impl Library {
                 this.gathering.retain(|family, _| !favorite(family));
                 this.pin_targets = None;
                 this.sync_pin_targets(cx);
+                // writes queued before this sign-in were another sign-in's, which may have been
+                // another account's
+                this.snapshots.retire();
+                // rows the launch started from belong to whoever kept them, so another account
+                // signing in begins from nothing rather than from them
+                let account = session.read(cx).account_id().map(str::to_owned);
+                let held = this.held_mut(Shelf::Streaming);
+                if held.primed_for.is_some() && held.primed_for != account {
+                    let shape = held.shape;
+                    held.clear(shape);
+                    held.state = LibraryState::Loading;
+                }
                 this.prime(Shelf::Streaming, cx);
                 this.load(Shelf::Streaming, cx);
             }
@@ -2074,13 +2090,16 @@ impl Library {
         let Some(provider) = provider else {
             return;
         };
+        // before an account has signed in, the snapshot is read whoever kept it, and checked
+        // against the account once it does
+        let owner = self.owner_of(shelf, cx);
 
         let snapshots = self.snapshots.clone();
         let io = self.io.clone();
         self.primed[shelf.slot()] = false;
         self.priming[shelf.slot()] = Some(cx.spawn(async move |this, cx| {
             let remembered = io
-                .spawn_blocking(move || snapshots.restore(provider))
+                .spawn_blocking(move || snapshots.restore(provider, owner.as_deref()))
                 .await
                 .ok()
                 .flatten();
@@ -2095,6 +2114,7 @@ impl Library {
                     return;
                 }
                 let Remembered {
+                    owner,
                     shape,
                     totals,
                     parts,
@@ -2115,6 +2135,7 @@ impl Library {
                     albums.len(),
                     artists.len()
                 );
+                held.primed_for = Some(owner);
                 held.shape = shape;
                 held.expected = totals;
                 held.stale = parts.into_iter().collect();
@@ -2144,6 +2165,10 @@ impl Library {
         let Some(provider) = self.provider_of(shelf, cx) else {
             return;
         };
+        // rows nobody can be named the owner of are not worth a launch's trust
+        let Some(owner) = self.owner_of(shelf, cx) else {
+            return;
+        };
         let held = self.held(shelf);
         let rows = match kind {
             Kind::Listed => {
@@ -2159,24 +2184,25 @@ impl Library {
         };
 
         let snapshots = self.snapshots.clone();
+        let filed = snapshots.filed(provider, owner);
         let shape = held.shape;
         let io = self.io.clone();
         drop(self.io.spawn_blocking(move || {
             let written = match rows {
                 Kept::Tracks(rows) => {
-                    snapshots.keep(provider, kind, part, shape, &rows);
+                    snapshots.keep(&filed, kind, part, shape, &rows);
                     rows.len()
                 }
                 Kept::Playlists(rows) => {
-                    snapshots.keep(provider, kind, part, shape, &rows);
+                    snapshots.keep(&filed, kind, part, shape, &rows);
                     rows.len()
                 }
                 Kept::Albums(rows) => {
-                    snapshots.keep(provider, kind, part, shape, &rows);
+                    snapshots.keep(&filed, kind, part, shape, &rows);
                     rows.len()
                 }
                 Kept::Artists(rows) => {
-                    snapshots.keep(provider, kind, part, shape, &rows);
+                    snapshots.keep(&filed, kind, part, shape, &rows);
                     rows.len()
                 }
             };
@@ -2195,7 +2221,19 @@ impl Library {
         self.priming[shelf.slot()] = None;
         self.primed[shelf.slot()] = true;
         let snapshots = self.snapshots.clone();
+        // writes still queued were the account's that is going, so none of them lands after this
+        snapshots.retire();
         drop(self.io.spawn_blocking(move || snapshots.forget(provider)));
+    }
+
+    /// The account a shelf's snapshots belong to: the signed-in account's for the streaming
+    /// shelf, and for the local shelf this computer's own files, which no account owns.
+    fn owner_of(&self, shelf: Shelf, cx: &App) -> Option<String> {
+        let session = self.session.read(cx);
+        match shelf {
+            Shelf::Streaming => session.account_id().map(str::to_owned),
+            Shelf::Local => Some(session.local_slug().to_owned()),
+        }
     }
 
     /// The provider whose name a shelf's snapshots are filed under.
