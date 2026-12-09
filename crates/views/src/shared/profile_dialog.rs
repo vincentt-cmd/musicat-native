@@ -172,11 +172,7 @@ impl ProfileDialog {
             LibraryState::Ready(_) => {
                 let state = library.state(shelf);
                 [
-                    (
-                        "profile-fact-songs",
-                        "library-liked-songs",
-                        state.tracks().len(),
-                    ),
+                    ("profile-fact-songs", "nav-songs", state.tracks().len()),
                     (
                         "profile-fact-playlists",
                         "nav-playlists",
