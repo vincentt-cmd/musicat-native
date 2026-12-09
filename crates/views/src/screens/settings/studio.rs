@@ -350,6 +350,12 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_3()
+            // who an upload is shared with, said before anything can be added
+            .child(status_line(
+                "settings-uploads-detail",
+                t!("settings-uploads-detail"),
+                cx,
+            ))
             .children(notes)
             .child(actions)
             .children(summary)
