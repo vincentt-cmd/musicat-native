@@ -441,6 +441,8 @@ pub struct MenuItem {
     leading: Option<AnyElement>,
     trailing: Option<AnyElement>,
     artwork: Option<Option<SharedString>>,
+    /// What screen readers hear after the label, such as the format a quality streams as.
+    description: Option<SharedString>,
     tooltip: Option<SharedString>,
     press: Option<Action>,
     submenu: Option<Submenu>,
@@ -467,6 +469,7 @@ impl MenuItem {
             leading: None,
             trailing: None,
             artwork: None,
+            description: None,
             tooltip: None,
             press: None,
             submenu: None,
@@ -517,6 +520,13 @@ impl MenuItem {
 
     pub fn disabled(mut self) -> Self {
         self.disabled = true;
+        self
+    }
+
+    /// Tells screen readers more about the item after its label, for a `detail` they cannot
+    /// read. A `tooltip` takes its place, since it says why the item is as it is.
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
         self
     }
 
@@ -938,6 +948,7 @@ impl RenderOnce for Menu {
                 leading,
                 trailing,
                 artwork,
+                description,
                 tooltip,
                 press,
                 submenu,
@@ -1087,9 +1098,13 @@ impl RenderOnce for Menu {
                         state.near(Near::Item, *hovered, window.window_handle(), cx);
                     }
                 })
-                .when_some(tooltip.clone(), |this, key| {
-                    this.aria_description(i18n::lookup(&key, None))
-                })
+                .when_some(
+                    tooltip
+                        .as_ref()
+                        .map(|key| i18n::lookup(key, None))
+                        .or(description),
+                    |this, description| this.aria_description(description),
+                )
                 .when_some(tooltip, |this, key| this.tip(key, Perch::Follow))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .when_some(press, |this, press| {
