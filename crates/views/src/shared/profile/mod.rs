@@ -28,7 +28,7 @@ use router::{Destination, navigate};
 use state::{Session, SessionState, Sonora};
 use ui::{
     ActiveTheme as _, Avatar, Badge, Button, Field, Form, Initials, Input, Label, MenuItem, Modal,
-    ModalFocus, Perch, Picker, Popovers, Room, Text, Tipped as _,
+    ModalFocus, Perch, Picker, Popovers, Room, Scrollbar, Scroller, Text, Tipped as _,
 };
 
 use crate::chrome::Chrome;
@@ -53,7 +53,8 @@ pub(crate) struct ProfileDialog {
     focus: ModalFocus,
     /// The menus of the cards and of the demo's friendship.
     popovers: Popovers,
-    scroll: ScrollHandle,
+    /// The profile's scroll, which glides a mouse wheel's steps the way every page does.
+    scrollbar: Entity<Scrollbar>,
     editor_scroll: ScrollHandle,
     view: View,
     /// The editor while it is open, with the picture it holds.
@@ -131,6 +132,7 @@ impl ProfileDialog {
     pub fn entity(cx: &mut App) -> Entity<Self> {
         if cx.try_global::<Installed>().is_none() {
             let dialog = cx.new(|cx| {
+                let me = cx.entity_id();
                 let sonora = Sonora::global(cx);
                 let (session, library, history, playback) = (
                     sonora.session.clone(),
@@ -144,7 +146,7 @@ impl ProfileDialog {
                     let account = this.account(cx).map(|account| account.id);
                     if this.shown && account != this.owner {
                         this.shown = false;
-                        this.reset();
+                        this.reset(cx);
                         this.focus.clear();
                     }
                     cx.notify();
@@ -174,7 +176,7 @@ impl ProfileDialog {
                     shown: false,
                     focus: ModalFocus::new(cx),
                     popovers: Popovers::default(),
-                    scroll: ScrollHandle::new(),
+                    scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(me)),
                     editor_scroll: ScrollHandle::new(),
                     view: View::Own,
                     editing: None,
@@ -200,7 +202,7 @@ impl ProfileDialog {
         let history = Sonora::global(cx).history.clone();
         history.update(cx, |history, cx| history.refresh(cx));
         Self::entity(cx).update(cx, |this, cx| {
-            this.reset();
+            this.reset(cx);
             this.owner = this.account(cx).map(|account| account.id);
             this.shown = true;
             this.focus.take_own(window, cx);
@@ -209,21 +211,32 @@ impl ProfileDialog {
     }
 
     /// Puts the dialog back to how every opening starts. What the account kept stays.
-    fn reset(&mut self) {
+    fn reset(&mut self, cx: &mut App) {
         self.view = View::Own;
         self.editing = None;
         self.choosing = false;
         self.picking = None;
         self.dragging = None;
         self.popovers.close();
-        self.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
+        self.to_top(cx);
         self.editor_scroll
             .set_offset(point(Pixels::ZERO, Pixels::ZERO));
     }
 
+    /// The handle the profile's scroll region tracks.
+    fn scroll(&self, cx: &App) -> ScrollHandle {
+        self.scrollbar.read(cx).scroll().clone()
+    }
+
+    /// Puts the profile at its top at once, stopping a glide still under way, so an opening or
+    /// a change of view never travels there from where the last one was.
+    fn to_top(&self, cx: &mut App) {
+        self.scrollbar.update(cx, |bar, _| bar.place(Pixels::ZERO));
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = false;
-        self.reset();
+        self.reset(cx);
         self.focus.release(window, cx);
         cx.notify();
     }
@@ -613,7 +626,7 @@ impl ProfileDialog {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.view = View::Demo(Friendship::None);
                 this.popovers.close();
-                this.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
+                this.to_top(cx);
                 cx.notify();
             }))
             .into_any_element();
@@ -805,7 +818,7 @@ impl ProfileDialog {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.view = View::Own;
                                 this.popovers.close();
-                                this.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
+                                this.to_top(cx);
                                 cx.notify();
                             })),
                     ),
@@ -1040,13 +1053,11 @@ impl Render for ProfileDialog {
         };
         let profile = profile_shown.then(|| {
             div().flex().flex_col().flex_1().min_w_0().h_full().child(
-                div()
-                    .id("profile-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(div().p(theme.metrics.inset).child(content)),
+                div().relative().flex_1().min_h_0().child(
+                    Scroller::new("profile-scroll", &self.scrollbar)
+                        .wheel_glides(!cx.reduce_motion())
+                        .child(div().p(theme.metrics.inset).child(content)),
+                ),
             )
         });
         let editor = self.editing.is_some().then(|| self.editor(frame, cx));

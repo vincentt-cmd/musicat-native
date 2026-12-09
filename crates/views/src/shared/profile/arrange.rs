@@ -199,7 +199,7 @@ impl ProfileDialog {
                 cx,
             );
         // cards glide while one is held and just after one moved, unless the profile scrolled
-        let scrolled = self.scroll.offset();
+        let scrolled = self.scroll(cx).offset();
         let glides = scrolled == self.motion.scrolled
             && (held
                 || self
@@ -676,11 +676,11 @@ impl ProfileDialog {
         let Some(position) = self.dragging.as_ref().and_then(|dragging| dragging.pointer) else {
             return;
         };
-        let view = self.scroll.bounds();
+        let view = self.scroll(cx).bounds();
         let edge = theme.metrics.list_row;
         let step = theme.metrics.list_row * EDGE_STEP;
-        let offset = self.scroll.offset();
-        let lowest = -self.scroll.max_offset().y;
+        let offset = self.scroll(cx).offset();
+        let lowest = -self.scroll(cx).max_offset().y;
         let next = match (
             position.y < view.top() + edge,
             position.y > view.bottom() - edge,
@@ -692,7 +692,9 @@ impl ProfileDialog {
         if next == offset.y {
             return;
         }
-        self.scroll.set_offset(point(offset.x, next));
+        // the edge moves the profile itself, so a wheel's glide still under way stops first
+        self.scrollbar.update(cx, |bar, _| bar.stirred());
+        self.scroll(cx).set_offset(point(offset.x, next));
         let shift = point(Pixels::ZERO, next - offset.y);
         if let Some(dragging) = self.dragging.as_mut() {
             for bounds in dragging.places.values_mut() {
