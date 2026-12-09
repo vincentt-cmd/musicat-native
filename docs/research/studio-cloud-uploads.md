@@ -2,6 +2,19 @@
 
 Use this reference when implementing or reviewing the owner-only FLAC uploader in Musicat Native. The first milestone is a verified staging or local album import. The owner has roughly 9,000 files ready for a later import.
 
+> **Status, checked December 9, 2026.** This page is the December 7 reference the uploader was
+> built from; the workflow below is the proposal as written then, kept unchanged. Settings → Studio →
+> Manage library → Uploads was built in [musicat-native #20](https://github.com/vincentt-cmd/musicat-native/pull/20)
+> (merged December 8 through the consolidation in #25), and two concurrent transfers were added in
+> [musicat-native #29](https://github.com/vincentt-cmd/musicat-native/pull/29) (merged December 8);
+> the code is in `crates/musicat/src/upload.rs` and `crates/views/src/screens/settings/studio.rs`.
+> What #20 reports as verified, on December 7: the album import, exact copies, crash points and
+> retries, and owner versus listener access, all on an isolated **local** stack, since no staging
+> R2 or staging project exists. Still open as of those pull requests: the Windows Studio smoke test
+> and a timed album upload (#29), resuming against production, which needs the media function from
+> music-app `e68f741` deployed (not checked here), and the roughly 9,000-file production import,
+> which needs separate owner approval (see "Before the full import").
+
 ## Existing Musicat behavior
 
 Desktop exposed **Settings → Studio → Manage library → Uploads** only to the owner. It accepted files and folders, previewed embedded tags and cover art, allowed edits and duplicate review, and streamed the originals directly to R2. It checkpointed uploaded object keys, paused unfinished work after restart, and looked up already-created rows by audio key during retry. New tracks started private. These are findings from the Desktop implementation, with Native behavior and production deployment to be verified independently.
