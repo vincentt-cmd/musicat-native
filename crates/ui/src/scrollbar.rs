@@ -793,6 +793,21 @@ impl Render for Scrollbar {
                     .clamp(Pixels::ZERO, (track - TICK_HIT).max(Pixels::ZERO));
                 (marker.center, top)
             });
+        // A screen reader moves the region a screen at a time, the way the bar's track does
+        // under a click, reading the offset when it acts rather than the one this frame drew.
+        let paged = {
+            let bar = cx.weak_entity();
+            let target = target.clone();
+            Rc::new(move |pages: f32, cx: &mut App| {
+                bar.update(cx, |this, cx| {
+                    let offset = (target.offset() + viewport * pages).clamp(Pixels::ZERO, hidden);
+                    this.stirred();
+                    target.set_offset(offset);
+                    this.moved(offset, cx);
+                })
+                .ok();
+            })
+        };
         let jump = target.clone();
         let drag = target.clone();
         let started = target.clone();
@@ -845,6 +860,14 @@ impl Render for Scrollbar {
             .aria_numeric_value(f64::from(progress))
             .aria_min_numeric_value(0.)
             .aria_max_numeric_value(1.)
+            .aria_numeric_value_step(f64::from((viewport / hidden).min(1.)))
+            .on_a11y_action(gpui::accesskit::Action::Increment, {
+                let paged = paged.clone();
+                move |_, _, cx| paged(1., cx)
+            })
+            .on_a11y_action(gpui::accesskit::Action::Decrement, move |_, _, cx| {
+                paged(-1., cx)
+            })
             .occlude()
             .absolute()
             .top(self.track_inset + self.track_top)
