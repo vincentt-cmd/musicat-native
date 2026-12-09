@@ -345,9 +345,11 @@ impl ArtistView {
     }
 
     fn header(&self, cx: &Context<Self>) -> AnyElement {
-        let artist = self.detail.read(cx).artist();
-        let title = artist
-            .map(|artist| SharedString::from(artist.name.clone()))
+        let detail = self.detail.read(cx);
+        let artist = detail.artist();
+        let title = detail
+            .title()
+            .map(|title| SharedString::from(title.to_owned()))
             .unwrap_or_default();
         let listeners = artist
             .and_then(|artist| artist.monthly_listeners)
@@ -389,7 +391,7 @@ impl ArtistView {
             .children(self.favorite_button(cx))
             .children(overflow);
 
-        let cover = artist.and_then(|artist| artist.cover_large.clone());
+        let cover = detail.cover().map(str::to_owned);
         let pin = self.detail.read(cx).id().map(|id| {
             Pin::new(PinKind::Artist, id.to_string(), title.clone()).cover(cover.clone())
         });
@@ -438,10 +440,11 @@ impl ArtistView {
         hero: Pixels,
         cx: &App,
     ) -> Option<AnyElement> {
-        let artist = self.detail.read(cx).artist()?;
+        let detail = self.detail.read(cx);
+        let artist = detail.artist()?;
         let (url, wash) = match &artist.banner {
             Some(banner) => (banner.clone(), None),
-            None if effects() => (artist.cover_large.clone()?, Some(BANNER_WASH)),
+            None if effects() => (detail.cover()?.to_owned(), Some(BANNER_WASH)),
             None => return None,
         };
         // The box stretches to the page's edges at once, while the width measured here arrives a
@@ -542,12 +545,11 @@ impl ArtistView {
 
     fn saved_artist(&self, cx: &App) -> Option<SavedArtist> {
         let detail = self.detail.read(cx);
-        let artist = detail.artist()?;
 
         Some(SavedArtist {
             id: detail.id()?.to_owned(),
-            name: artist.name.clone(),
-            cover: artist.cover_large.clone(),
+            name: detail.title()?.to_owned(),
+            cover: detail.cover().map(str::to_owned),
             ..Default::default()
         })
     }
@@ -1201,7 +1203,7 @@ impl ArtistView {
                 Enrichment::Pending | Enrichment::Retrying
             )
         });
-        let card = AboutArtist::new("artist-about", artist.name.clone())
+        let card = AboutArtist::new("artist-about", detail.title()?.to_owned())
             .cover(cover)
             .credit(
                 artist
@@ -1254,7 +1256,7 @@ impl ArtistView {
 
         Some(
             about_modal(
-                artist.name.clone().into(),
+                detail.title()?.to_owned().into(),
                 biography,
                 None,
                 &self.about_bar,
@@ -1339,9 +1341,7 @@ impl Render for ArtistView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let artist = self.detail.read(cx);
         let owner = artist.id().map(Shelved::item);
-        let cover = artist
-            .artist()
-            .and_then(|artist| artist.cover_large.clone());
+        let cover = artist.cover().map(str::to_owned);
         self.cover_viewer.update(cx, |viewer, cx| {
             viewer.close_if_stale(owner.as_ref(), cover.as_deref(), window, cx)
         });

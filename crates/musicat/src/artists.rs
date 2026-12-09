@@ -1,7 +1,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use music::features::{ArtistDossier, ArtistLink, ArtistProfiles, Attributed, Enrichment};
-use music::{Artist, ArtistRef, ItemId};
+use music::{Artist, ArtistCatalogue, ArtistRef, ItemId};
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::Value;
@@ -76,15 +76,18 @@ struct Overrides {
 impl ArtistProfiles for MusicatClient {
     /// A profile's stable id goes to the `artists` function as it is; an outside artist goes by
     /// its service and that service's id, which the function keeps as a provisional profile of
-    /// its own; a credited name is resolved by the function. A project without the function, or
+    /// its own, and one without that id has none; a credited name is resolved by the function. A project without the function, or
     /// an artist the account may not see, has no profile.
     async fn artist_dossier(&self, artist_id: &str) -> Result<Option<ArtistDossier>> {
         let body = match named(artist_id) {
             Named::Profile(id) => serde_json::json!({ "action": "profile", "artist": id }),
+            // A credit without the service's id names no one artist, so it has no profile
+            // rather than the profile of whoever else shares the name.
+            Named::Outside { id: "", .. } => return Ok(None),
             Named::Outside { service, id, name } => serde_json::json!({
                 "action": "profile",
                 "source": service,
-                "source_id": (!id.is_empty()).then_some(id),
+                "source_id": id,
                 "name": name,
             }),
             Named::Credited(name) if name.trim().is_empty() => return Ok(None),
@@ -106,46 +109,35 @@ impl ArtistProfiles for MusicatClient {
 }
 
 impl MusicatClient {
-    /// The artist page of `artist_id`: the songs the account may see credited to the artist,
-    /// with the profile's name and portrait when the artist has none of those songs, as an
-    /// artist of another service or one whose songs are not shared does.
+    /// The artist page of `artist_id`. An artist of another service opens at once on the name
+    /// its credit carries, without the library or the profile, and `artist_catalogue` fills it
+    /// with the account's songs credited to the artist once the profile names them. A library
+    /// artist opens on the songs the account may see credited to it, and on the profile's name
+    /// and portrait when it has none of those songs, as one whose songs are not shared does.
     pub(crate) async fn artist_page(&self, artist_id: &str) -> Result<Artist> {
-        let rows = self.listing().await?;
-        let (profile, theirs): (Option<ArtistDossier>, Vec<Row>) = match named(artist_id) {
-            Named::Credited(name) => (
-                None,
-                rows.iter()
-                    .filter(|row| row.album_artist() == name || row.artist() == Some(name))
-                    .cloned()
-                    .collect(),
-            ),
-            Named::Profile(id) => (
-                None,
-                rows.iter().filter(|row| row.credits(id)).cloned().collect(),
-            ),
-            Named::Outside { .. } => {
-                let profile = self
-                    .artist_dossier(artist_id)
-                    .await
-                    .unwrap_or_else(|error| {
-                        log::warn!("musicat: cannot read an outside artist's profile: {error:#}");
-                        None
-                    });
-                let theirs = profile.as_ref().map_or_else(Vec::new, |profile| {
-                    rows.iter()
-                        .filter(|row| row.credits(&profile.id))
-                        .cloned()
-                        .collect()
-                });
-                (profile, theirs)
+        if let Named::Outside { name, .. } = named(artist_id) {
+            let name = name.trim();
+            if name.is_empty() {
+                anyhow::bail!("musicat has no artist {artist_id}");
             }
-        };
-        if theirs.is_empty() && matches!(named(artist_id), Named::Credited(_)) {
-            anyhow::bail!("musicat has no artist {artist_id}");
+            return Ok(Artist {
+                name: name.to_owned(),
+                ..Artist::default()
+            });
         }
-        let profile = match (profile, theirs.is_empty(), named(artist_id)) {
-            (None, true, Named::Profile(_)) => self.artist_dossier(artist_id).await?,
-            (profile, _, _) => profile,
+        let rows = self.listing().await?;
+        let theirs: Vec<Row> = match named(artist_id) {
+            Named::Credited(name) => rows
+                .iter()
+                .filter(|row| row.album_artist() == name || row.artist() == Some(name))
+                .cloned()
+                .collect(),
+            Named::Profile(id) => rows.iter().filter(|row| row.credits(id)).cloned().collect(),
+            Named::Outside { .. } => Vec::new(),
+        };
+        let profile = match named(artist_id) {
+            Named::Profile(_) if theirs.is_empty() => self.artist_dossier(artist_id).await?,
+            _ => None,
         };
         let name = match named(artist_id) {
             Named::Credited(name) => Some(name.to_owned()),
@@ -155,14 +147,13 @@ impl MusicatClient {
                 .map(str::to_owned),
             Named::Outside { .. } => None,
         }
-        .or_else(|| profile.as_ref().map(|profile| profile.name.clone()))
-        .or_else(|| match named(artist_id) {
-            Named::Outside { name, .. } => Some(name.to_owned()),
-            _ => None,
-        });
+        .or_else(|| profile.as_ref().map(|profile| profile.name.clone()));
         let Some(name) = name.filter(|name| !name.trim().is_empty()) else {
             anyhow::bail!("musicat has no artist {artist_id}, or none of its songs is shared");
         };
+        if theirs.is_empty() && matches!(named(artist_id), Named::Credited(_)) {
+            anyhow::bail!("musicat has no artist {artist_id}");
+        }
         let portrait = profile
             .as_ref()
             .and_then(|profile| profile.portrait.as_ref())
@@ -170,13 +161,35 @@ impl MusicatClient {
         Ok(Artist {
             name,
             cover_large: theirs.first().map(|row| self.cover(&row.id)).or(portrait),
-            banner: None,
-            biography: None,
-            monthly_listeners: None,
-            followers: None,
             top_tracks: theirs.iter().map(|row| self.track_of(row)).collect(),
             albums: self.albums_of(&theirs),
-            upcoming_release: None,
+            ..Artist::default()
+        })
+    }
+
+    /// The account's songs credited to an artist of another service, once the profile names
+    /// the artist. A credit saved without the service's id has no profile, so it reads neither
+    /// the profile nor the library; a library artist's page is whole already.
+    pub(crate) async fn artist_rest(&self, artist_id: &str) -> Result<ArtistCatalogue> {
+        let Named::Outside { id, .. } = named(artist_id) else {
+            return Ok(ArtistCatalogue::default());
+        };
+        if id.is_empty() {
+            return Ok(ArtistCatalogue::default());
+        }
+        let Some(profile) = self.artist_dossier(artist_id).await? else {
+            return Ok(ArtistCatalogue::default());
+        };
+        let rows = self.listing().await?;
+        let theirs: Vec<Row> = rows
+            .iter()
+            .filter(|row| row.credits(&profile.id))
+            .cloned()
+            .collect();
+        Ok(ArtistCatalogue {
+            top_tracks: theirs.iter().map(|row| self.track_of(row)).collect(),
+            albums: self.albums_of(&theirs),
+            appears_on: Vec::new(),
         })
     }
 }
@@ -189,6 +202,18 @@ pub(crate) fn outside_ref(service: &str, id: Option<&str>, name: &str) -> Artist
         name: name.to_owned(),
         id: outside_id(service, id, name),
         channel: false,
+    }
+}
+
+/// The id `service` gives the artist an outside artist id of this provider names, when the id
+/// is one of that service's and carries one. It is all of the artist a playlist keeps beside the
+/// name, so a reloaded credit opens the same artist and never one that only shares the name.
+pub(crate) fn outside_source<'a>(artist: &'a ItemId, service: &str) -> Option<&'a str> {
+    match named(artist.as_str()) {
+        Named::Outside {
+            service: of, id, ..
+        } if of == service && !id.is_empty() => Some(id),
+        _ => None,
     }
 }
 

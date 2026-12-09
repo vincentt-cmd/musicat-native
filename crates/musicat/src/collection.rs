@@ -35,6 +35,8 @@ const EXTERNAL: &str = "external_track_id,position,added_at,title,artists,artist
 const YOUTUBE: &str = "youtube";
 /// The longest text Musicat keeps for a title, an artist line or an album of an outside song.
 const TEXT_LENGTH: usize = 300;
+/// The most credited artists a playlist keeps of a song of another service, as the project allows.
+const ARTISTS: usize = 20;
 /// The longest song Musicat keeps a duration for, a day in milliseconds.
 const LONGEST_MS: u128 = 86_400_000;
 
@@ -103,10 +105,13 @@ struct External {
     explicit: bool,
 }
 
-/// One artist of an outside song as a playlist keeps it. Musicat keeps no service's artist id
-/// with it, so a reloaded credit links to the profile of the name within that service.
+/// One artist of an outside song as a playlist keeps it: the name, and the service's own id
+/// for the artist when the song was saved with one. A credit saved without an id stays
+/// provisional, a page of the name alone, rather than joining every artist of that name.
 #[derive(Deserialize)]
 struct Listed {
+    #[serde(default)]
+    id: Option<String>,
     #[serde(default)]
     name: String,
 }
@@ -784,7 +789,7 @@ fn outside_item(external: External) -> Item {
         (Some(service), Some(listed)) => listed
             .iter()
             .filter(|artist| !artist.name.trim().is_empty())
-            .map(|artist| crate::artists::outside_ref(service, None, &artist.name))
+            .map(|artist| crate::artists::outside_ref(service, artist.id.as_deref(), &artist.name))
             .collect(),
         _ => Vec::new(),
     };
@@ -862,7 +867,15 @@ fn outside_item_json(track: &Track) -> Result<serde_json::Value> {
     let artist_list: Vec<serde_json::Value> = track
         .artist_refs
         .iter()
-        .map(|artist| serde_json::json!({ "id": null, "name": plain(&artist.name) }))
+        .filter(|artist| !plain(&artist.name).is_empty())
+        .take(ARTISTS)
+        .map(|artist| {
+            let id = artist
+                .id
+                .as_ref()
+                .and_then(|id| crate::artists::outside_source(id, YOUTUBE));
+            serde_json::json!({ "id": id, "name": plain(&artist.name) })
+        })
         .collect();
     let album = plain(&track.album);
     let duration = track.duration.as_millis();
@@ -1101,16 +1114,44 @@ mod tests {
     }
 
     #[test]
+    fn a_reloaded_credit_keeps_its_artist_apart_from_namesakes() {
+        let item = outside_item(external(
+            r#"{"external_track_id":"e1","position":0,"added_at":"x","title":"Song",
+                "artist_list":[{"id":"UCone","name":"Twin"},{"id":null,"name":"Twin"},
+                               {"id":"bad id","name":"Twin"}],
+                "external_tracks":{"provider":"youtube","provider_id":"dQw4w9WgXcQ"}}"#,
+        ));
+        let ids: Vec<Option<ItemId>> = item
+            .track
+            .artist_refs
+            .iter()
+            .map(|a| a.id.clone())
+            .collect();
+        let saved = crate::artists::outside_ref("youtube", Some("UCone"), "Twin").id;
+        let provisional = crate::artists::outside_ref("youtube", None, "Twin").id;
+        assert_eq!(ids[0], saved);
+        // a credit saved without an id opens a page of the name alone, never the one above
+        assert_eq!(ids[1], provisional);
+        assert_ne!(ids[0], ids[1]);
+        // an id the service could not have given links nowhere rather than to a namesake
+        assert_eq!(ids[2], None);
+    }
+
+    #[test]
     fn an_added_video_carries_its_id_and_only_text_musicat_keeps() {
         let track = Track {
             id: Some(TrackId::outside("youtube", "dQw4w9WgXcQ")),
             name: format!(" Song\n{} ", "x".repeat(400)),
             artists: "Someone".into(),
-            artist_refs: vec![music::ArtistRef {
-                id: Some(ItemId::provider("UCartist")),
-                name: "Someone".into(),
-                ..music::ArtistRef::default()
-            }]
+            artist_refs: vec![
+                crate::artists::outside_ref("youtube", Some("UCartist"), "Someone"),
+                crate::artists::outside_ref("youtube", None, "Guest"),
+                music::ArtistRef {
+                    id: Some(ItemId::provider("UCforeign")),
+                    name: "Foreign".into(),
+                    ..music::ArtistRef::default()
+                },
+            ]
             .into(),
             cover: Some("https://lh3.googleusercontent.com/abc=w120".into()),
             duration: std::time::Duration::from_secs(200),
@@ -1127,8 +1168,12 @@ mod tests {
             item["cover_url"],
             "https://lh3.googleusercontent.com/abc=w120"
         );
-        // the outside service's own artist ids never reach Musicat
-        assert_eq!(item["artist_list"][0]["id"], serde_json::Value::Null);
+        // only the service's own id an outside artist credit carries is kept beside the name;
+        // a credit without one, or an id this provider did not mint, keeps none
+        assert_eq!(item["artist_list"][0]["id"], "UCartist");
+        assert_eq!(item["artist_list"][1]["id"], serde_json::Value::Null);
+        assert_eq!(item["artist_list"][2]["id"], serde_json::Value::Null);
+        assert_eq!(item["artist_list"][2]["name"], "Foreign");
         assert_eq!(item["album"], serde_json::Value::Null);
 
         let elsewhere = Track {

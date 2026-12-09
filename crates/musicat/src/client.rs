@@ -6,9 +6,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::{
-    Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, HomeFeed, ItemId, MediaKind, MusicApi,
-    Playlist, PlaylistDetail, ReleaseDate, SavedArtist, SignInFailure, SignInProblem, Track,
-    TrackId, UserProfile,
+    Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, ArtistRef, HomeFeed, ItemId,
+    MediaKind, MusicApi, Playlist, PlaylistDetail, ReleaseDate, SavedArtist, SignInFailure,
+    SignInProblem, Track, TrackId, UserProfile,
 };
 use reqwest::header::AUTHORIZATION;
 use reqwest::{Method, StatusCode};
@@ -865,6 +865,10 @@ impl MusicApi for MusicatClient {
 
     async fn artist(&self, artist_id: &str) -> Result<Artist> {
         self.artist_page(artist_id).await
+    }
+
+    async fn artist_catalogue(&self, artist_id: &str, _known: &[Track]) -> Result<ArtistCatalogue> {
+        self.artist_rest(artist_id).await
     }
 
     async fn artist_profile(&self, artist_id: &str) -> Result<ArtistProfile> {

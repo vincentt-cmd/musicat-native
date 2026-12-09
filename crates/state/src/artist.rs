@@ -130,6 +130,32 @@ impl ArtistDetail {
         self.artist.as_deref()
     }
 
+    /// The name the page goes by: the profile's, which carries the owner's correction, once it
+    /// has arrived, and the name the overview opened on until then. Songs keep their own credit.
+    pub fn title(&self) -> Option<&str> {
+        let artist = self.artist.as_deref()?;
+        Some(
+            self.dossier
+                .as_deref()
+                .map(|dossier| dossier.name.trim())
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&artist.name),
+        )
+    }
+
+    /// The picture the page heads with: the overview's cover, else the profile's portrait once
+    /// it has arrived, as for an artist of another service the library holds no song of.
+    pub fn cover(&self) -> Option<&str> {
+        let artist = self.artist.as_deref()?;
+        artist.cover_large.as_deref().or_else(|| {
+            self.dossier
+                .as_deref()?
+                .portrait
+                .as_ref()
+                .map(|portrait| portrait.value.as_str())
+        })
+    }
+
     pub fn id(&self) -> Option<&ItemId> {
         self.id.as_ref()
     }

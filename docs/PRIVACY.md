@@ -31,7 +31,8 @@ the same rule.
 Opening the artist of a YouTube Music song sends the Musicat server the artist's name and YouTube's
 own id for the artist, as the song credited them. The server keeps a profile of that artist, which
 any signed-in account can open, and looks it up the same way. Such a profile never shows which
-library songs credit the artist.
+library songs credit the artist. An artist credited without YouTube's id gets no profile and opens
+on its name alone, so artists who only share a name are never shown as one.
 
 ## Search
 
@@ -44,8 +45,9 @@ library is sent with it. Playing or queueing one of those results asks YouTube M
 guest, for that one song's stream, just before it plays or is fetched ahead. Such a song is not
 saved to favorites, reported as played or used to start a radio. Only when the listener puts one in
 a Musicat playlist does Musicat receive it: its YouTube video id with the title, artists, album,
-length, cover address and explicit mark the listener saw, kept on that playlist's row and shown to
-whoever may open the playlist.
+length, cover address and explicit mark the listener saw, and YouTube's own id for each credited
+artist when the song carried one, kept on that playlist's row and shown to whoever may open the
+playlist. Saving asks YouTube nothing.
 
 ## Updates and the installation count
 
