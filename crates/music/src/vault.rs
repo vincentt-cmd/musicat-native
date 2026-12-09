@@ -77,6 +77,10 @@ const HEAD: usize = 64;
 /// milliseconds, so this only runs out while the keychain is prompting or stuck.
 const UNLOCK_WAIT: Duration = Duration::from_secs(5);
 
+/// The file in the cache folder listing the cache clears a locked vault still owes, one
+/// provider and scope per line, carried out once the vault has its key.
+const OWED: &str = ".owed-clears";
+
 /// The vault the app plays through, see [`Vault::share`].
 static SHARED: Mutex<Weak<Vault>> = Mutex::new(Weak::new());
 
@@ -121,6 +125,11 @@ pub struct Vault {
     /// How many times each cache folder was cleared by [`Shelf::forget_cache`], by folder. Held
     /// while a cache entry is moved into place, so a clear and a keep never interleave.
     purges: Mutex<HashMap<PathBuf, u64>>,
+    /// The downloads on their way into the cache, by shelf and id, with the ticket of the move.
+    /// A download of the track asked for since takes its entry, so the move leaves the file.
+    demoting: Mutex<HashMap<(&'static str, String), u64>>,
+    /// Hands out the tickets of [`demoting`](Self::demoting).
+    demotions: AtomicU64,
 }
 
 impl fmt::Debug for Vault {
@@ -147,6 +156,8 @@ impl Vault {
             used: Mutex::new(None),
             wanted: Mutex::new(HashMap::new()),
             purges: Mutex::new(HashMap::new()),
+            demoting: Mutex::new(HashMap::new()),
+            demotions: AtomicU64::new(0),
         }
     }
 
@@ -197,13 +208,96 @@ impl Vault {
         Ok(master)
     }
 
-    /// Lets the vault find and keep tracks under `master`. Only the first call counts.
-    pub fn unlock(&self, master: &[u8]) {
+    /// Lets the vault find and keep tracks under `master`, and carries out the cache clears it
+    /// owed while locked. Only the first call counts.
+    pub fn unlock(self: &Arc<Self>, master: &[u8]) {
         let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, VERSION).extract(master);
         if self.keys.set(prk).is_err() {
             log::debug!("vault: already unlocked");
         }
         self.settled.send_replace(true);
+        self.settle_owed();
+    }
+
+    /// Writes down that the cache of `provider` for `scope` is to be cleared once the vault has
+    /// its key, which a sign-out asks for while it has none. The list survives a restart, so a
+    /// keychain that answers only on a later run still gets the account's cache cleared.
+    fn owe_clear(&self, provider: &str, scope: &str) {
+        let written = create_private(&self.root).and_then(|()| {
+            let mut file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.root.join(OWED))?;
+            writeln!(file, "{provider}\t{scope}")?;
+            Ok(())
+        });
+        if let Err(error) = written {
+            log::warn!("vault: cannot note a {provider} cache to clear later: {error:#}");
+        }
+    }
+
+    /// Clears every cache owed since a run that had no key, then the list of them.
+    fn settle_owed(self: &Arc<Self>) {
+        let Some(prk) = self.keys.get() else {
+            return;
+        };
+        let list = self.root.join(OWED);
+        let Ok(owed) = fs::read_to_string(&list) else {
+            return;
+        };
+        for line in owed.lines() {
+            let Some((provider, scope)) = line.split_once('\t') else {
+                continue;
+            };
+            if let Some(folder) = cache_folder_in(&self.root, prk, provider, scope) {
+                self.clear_folder(provider, folder);
+            }
+        }
+        if let Err(error) = fs::remove_file(&list)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            log::warn!("vault: cannot drop the list of caches to clear: {error}");
+        }
+    }
+
+    /// Removes cache folder `folder` of `provider` and at once refuses what recordings still in
+    /// flight would add to it. The folder is moved aside first, so a later keep there starts
+    /// from an empty folder. Either way the removal runs off the calling thread.
+    fn clear_folder(self: &Arc<Self>, provider: &str, folder: PathBuf) {
+        let provider = provider.to_owned();
+        let mut purges = self.purges();
+        *purges.entry(folder.clone()).or_default() += 1;
+        let mut tag = [0; 8];
+        SystemRandom::new().fill(&mut tag).ok();
+        let aside = self.root.join(format!(".forgotten-{}", hex(&tag)));
+        let removing = match fs::rename(&folder, &aside) {
+            Ok(()) => {
+                drop(purges);
+                *self.used.lock().unwrap_or_else(|held| held.into_inner()) = None;
+                std::thread::Builder::new()
+                    .name("vault-forget".into())
+                    .spawn(move || forget_folder(&provider, &aside))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+            // a folder that cannot move, such as one with a track still open on Windows, is
+            // emptied in place, holding off every keep until it is gone
+            Err(error) => {
+                log::debug!("vault: cannot move the cached {provider} tracks aside: {error}");
+                drop(purges);
+                let vault = self.clone();
+                std::thread::Builder::new()
+                    .name("vault-forget".into())
+                    .spawn(move || {
+                        let purges = vault.purges();
+                        forget_folder(&provider, &folder);
+                        drop(purges);
+                        *vault.used.lock().unwrap_or_else(|held| held.into_inner()) = None;
+                    })
+            }
+        };
+        if let Err(error) = removing {
+            log::warn!("vault: cannot clear cached tracks: {error}");
+        }
     }
 
     /// Gives up on the key for this session, so lookups stop waiting for it and miss at once.
@@ -262,6 +356,12 @@ impl Vault {
             log::info!("vault: forgot every cached track");
         }
         *self.used.lock().unwrap_or_else(|held| held.into_inner()) = None;
+    }
+
+    fn demoting(&self) -> std::sync::MutexGuard<'_, HashMap<(&'static str, String), u64>> {
+        self.demoting
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
     }
 
     fn purges(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, u64>> {
@@ -369,6 +469,16 @@ pub struct Shelf {
     scope: String,
     /// Whether downloads may be kept as plain files, see [`Shelf::plain`].
     plain: bool,
+}
+
+/// A download on its way into the cache, from [`Shelf::demotion`] to [`Shelf::demote`].
+#[derive(Debug)]
+pub struct Demotion {
+    id: String,
+    ticket: u64,
+    /// The purge count of the cache folder when the move was asked for, or `None` while the
+    /// vault was locked.
+    purged: Option<u64>,
 }
 
 impl fmt::Debug for Shelf {
@@ -567,74 +677,94 @@ impl Shelf {
     /// Removes what this shelf cached, for its own scope alone, and at once refuses what its
     /// recordings still in flight would add. The folder is moved aside before it is removed, so
     /// a later shelf of the same scope starts empty and the removal never reaches what that one
-    /// keeps. Downloads stay.
+    /// keeps. A locked vault clears it once it has its key, on this run or a later one.
+    /// Downloads stay.
     pub fn forget_cache(&self) {
         let Some(prk) = self.vault.keys.get() else {
+            // nothing can be kept or found without the key, so the clear waits for it
+            if !self.scope.is_empty() {
+                self.vault.owe_clear(self.provider, &self.scope);
+            }
             return;
         };
         let Some(folder) = self.cache_folder(prk) else {
             return;
         };
-        let mut purges = self.vault.purges();
-        *purges.entry(folder.clone()).or_default() += 1;
-        let mut tag = [0; 8];
-        SystemRandom::new().fill(&mut tag).ok();
-        let aside = self.vault.root.join(format!(".forgotten-{}", hex(&tag)));
-        match fs::rename(&folder, &aside) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
-            // a folder that cannot move, such as one with a track still open on Windows, is
-            // emptied in place while no keep can land in it
-            Err(error) => {
-                log::debug!(
-                    "vault: cannot move the cached {} tracks aside: {error}",
-                    self.provider
-                );
-                forget_folder(self.provider, &folder);
-                drop(purges);
-                *self
-                    .vault
-                    .used
-                    .lock()
-                    .unwrap_or_else(|held| held.into_inner()) = None;
-                return;
-            }
-        }
-        drop(purges);
-        *self
+        self.vault.clear_folder(self.provider, folder);
+    }
+
+    /// Starts moving the download of track `id` into the cache, on the thread that removes the
+    /// download, before [`demote`](Self::demote) runs elsewhere. The ticket remembers the move
+    /// and the cache as it is now, so a download of the track asked for since keeps the file,
+    /// and a cache cleared since takes nothing from the move.
+    pub fn demotion(&self, id: &str) -> Demotion {
+        let ticket = self.vault.demotions.fetch_add(1, Ordering::Relaxed);
+        self.vault
+            .demoting()
+            .insert((self.provider, id.to_owned()), ticket);
+        let purged = self
             .vault
-            .used
-            .lock()
-            .unwrap_or_else(|held| held.into_inner()) = None;
-        let provider = self.provider;
-        let removing = std::thread::Builder::new()
-            .name("vault-forget".into())
-            .spawn(move || forget_folder(provider, &aside));
-        if let Err(error) = removing {
-            log::warn!("vault: cannot clear the cached {provider} tracks: {error}");
+            .keys
+            .get()
+            .and_then(|prk| self.cache_folder(prk))
+            .map(|folder| self.vault.purged(&folder));
+        Demotion {
+            id: id.to_owned(),
+            ticket,
+            purged,
         }
     }
 
-    /// Moves the download of track `id` into the cache, where it plays like any track that
+    /// Whether the download of track `id` is being moved into the cache, its removal under way.
+    pub fn demoting(&self, id: &str) -> bool {
+        self.vault
+            .demoting()
+            .contains_key(&(self.provider, id.to_owned()))
+    }
+
+    /// Takes the download of track `id` back from a move into the cache still under way, so the
+    /// move leaves the file. A download asks for it before it checks what is on disk.
+    pub fn claim(&self, id: &str) {
+        self.vault
+            .demoting()
+            .remove(&(self.provider, id.to_owned()));
+    }
+
+    /// Moves the download `demotion` names into the cache, where it plays like any track that
     /// played and is given up when the cache needs the room. `variant` reads from the kept facts
     /// what the cached copy is found under, and answering `None` removes the download instead,
-    /// as a plain shelf, caching turned off or a copy that cannot move does. It reads and writes
-    /// the whole track, so it runs on a blocking thread.
-    pub fn demote(&self, id: &str, variant: impl FnOnce(&[u8]) -> Option<String>) {
-        let demoted = self.move_to_cache(id, variant);
+    /// as a plain shelf, caching turned off or a copy that cannot move does. A download of the
+    /// track asked for since the demotion began keeps the file. It reads and writes the whole
+    /// track, so it runs on a blocking thread.
+    pub fn demote(&self, demotion: Demotion, variant: impl FnOnce(&[u8]) -> Option<String>) {
+        let demoted = self.move_to_cache(&demotion, variant);
         if let Err(error) = &demoted {
             log::warn!(
                 "vault: cannot move a {} download to the cache: {error:#}",
                 self.provider
             );
         }
+        let key = (self.provider, demotion.id);
+        let ours = {
+            let mut demoting = self.vault.demoting();
+            let ours = demoting.get(&key) == Some(&demotion.ticket);
+            if ours {
+                demoting.remove(&key);
+            }
+            ours
+        };
         // downloaded again while it moved: the download stays
-        if !self.is_wanted(id) {
-            self.discard(id);
+        if ours && !self.is_wanted(&key.1) {
+            self.discard(&key.1);
         }
     }
 
-    fn move_to_cache(&self, id: &str, variant: impl FnOnce(&[u8]) -> Option<String>) -> Result<()> {
+    fn move_to_cache(
+        &self,
+        demotion: &Demotion,
+        variant: impl FnOnce(&[u8]) -> Option<String>,
+    ) -> Result<()> {
+        let id = demotion.id.as_str();
         let caching = self.vault.caching.load(Ordering::Relaxed);
         let Some(prk) = self.vault.keys.get().filter(|_| caching && !self.plain) else {
             return Ok(());
@@ -646,9 +776,11 @@ impl Shelf {
             return Ok(());
         };
         let facts = kept.facts.clone();
-        let pending = self
+        let mut pending = self
             .begin(Place::Cache, id, &variant, Box::new(move || Some(facts)))?
             .context("the vault is locked")?;
+        // a cache cleared since the move was asked for, as a sign-out does, takes nothing of it
+        pending.purged = demotion.purged.context("the vault was locked")?;
         copy(kept, pending)?;
         log::debug!("vault: moved a {} download to the cache", self.provider);
         Ok(())
@@ -843,16 +975,7 @@ impl Shelf {
     }
 
     fn cache_folder(&self, prk: &hkdf::Prk) -> Option<PathBuf> {
-        if self.scope.is_empty() {
-            return Some(self.vault.root.join(self.provider));
-        }
-        let key: hmac::Key = prk
-            .expand(&[b"folder", self.provider.as_bytes()], hmac::HMAC_SHA256)
-            .ok()?
-            .into();
-        let tag = hmac::sign(&key, self.scope.as_bytes());
-        let name = format!("{}-{}", self.provider, hex(&tag.as_ref()[..8]));
-        Some(self.vault.root.join(name))
+        cache_folder_in(&self.vault.root, prk, self.provider, &self.scope)
     }
 
     /// The folder this shelf keeps its downloads in.
@@ -1563,6 +1686,20 @@ fn create_private(path: &Path) -> Result<()> {
 }
 
 /// Removes a cache folder `provider` kept, logging what it could not remove.
+/// The cache folder of `provider` for `scope` under `root`. A scoped one is named by a keyed hash
+/// of the scope, so the folder names no account.
+fn cache_folder_in(root: &Path, prk: &hkdf::Prk, provider: &str, scope: &str) -> Option<PathBuf> {
+    if scope.is_empty() {
+        return Some(root.join(provider));
+    }
+    let key: hmac::Key = prk
+        .expand(&[b"folder", provider.as_bytes()], hmac::HMAC_SHA256)
+        .ok()?
+        .into();
+    let tag = hmac::sign(&key, scope.as_bytes());
+    Some(root.join(format!("{provider}-{}", hex(&tag.as_ref()[..8]))))
+}
+
 fn forget_folder(provider: &str, folder: &Path) {
     match remove(folder) {
         Ok(()) => log::info!("vault: forgot the cached {provider} tracks of an account"),

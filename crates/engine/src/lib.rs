@@ -495,9 +495,12 @@ impl Player for Handle {
             return shelf.discard(&id);
         }
         let kept_variant = self.kept_variant.clone();
+        // asked for here, so a download asked for next keeps the file and a sign-out since
+        // takes the move's copy away
+        let demotion = shelf.demotion(&id);
         let moving = std::thread::Builder::new()
             .name("vault-demote".into())
-            .spawn(move || shelf.demote(&id, |facts| kept_variant(facts)));
+            .spawn(move || shelf.demote(demotion, |facts| kept_variant(facts)));
         if let Err(error) = moving {
             log::warn!("playback: cannot move a download to the cache: {error}");
         }
@@ -1782,6 +1785,8 @@ async fn download<F: Fetch>(fetch: &F, id: &TrackId, ask: Ask, progress: &Fracti
     // the shelf files a track under the text of its id
     let kept = id.to_string();
     shelf.settle().await;
+    // a removal of this download still moving it into the cache leaves it in place now
+    shelf.claim(&kept);
     if shelf.holds(&kept) {
         return Ok(());
     }
