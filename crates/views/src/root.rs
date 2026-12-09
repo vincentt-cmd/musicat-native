@@ -1113,6 +1113,11 @@ impl Root {
     /// gone needs once it is back. Focus stays where the user left it, since nothing moved.
     fn reload(&mut self, cx: &mut Context<Self>) {
         let destination = router::trail(cx).read(cx).current();
+        // settings keep the page beneath them as it was, so the page they cover is let go here
+        // and laid out again under them, or a page that gave up offline would stay empty
+        if self.screens.settings_open {
+            self.screens.beneath = None;
+        }
         let pending = self.pending.take();
         self.show(destination, cx);
         self.pending = pending;
