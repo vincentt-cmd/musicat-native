@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Musicat songs you played are kept on this computer, so they play again with no download and play offline. Signing out clears the songs kept for your account, and a song removed from the library is let go once you are back online.
 - Close a running Musicat from the command line with `quit`, which saves your queue and settings just like Quit in the app.
 - Settings → About shows the commit an installed Musicat build was made from beside its version, so two builds of the same version can be told apart.
 - Choose Musicat's streaming quality from the Streaming quality menu under Settings → Playback: Low, Normal, High or Very high (Opus at 32, 96, 160 or 320 kbps) to use less data, or Original, the file as uploaded, which stays the default. A song without a copy at your level plays the nearest one it has, or the original file.

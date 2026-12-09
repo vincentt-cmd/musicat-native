@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use music::vault::Shelf;
 use music::{
     Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, HomeFeed, ItemId, MediaKind, MusicApi,
     Playlist, PlaylistDetail, ReleaseDate, SavedArtist, SignInFailure, SignInProblem, Track,
@@ -66,7 +67,24 @@ struct Shared {
     /// Whether the profile last read says this account is the library's owner. Only decides
     /// what is offered: the project checks the owner again on every change.
     owner: AtomicBool,
+    /// Where the account's songs are kept, once an engine has started with a vault.
+    shelf: Mutex<Option<Shelf>>,
+    /// Set as the account signs out, after which nothing more of it is kept.
+    left: AtomicBool,
 }
+
+/// The media function served no address for a track, because it is gone or this account may no
+/// longer play it. A kept copy of it is let go.
+#[derive(Debug)]
+pub(crate) struct Unserved(pub String);
+
+impl std::fmt::Display for Unserved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "musicat has no track {}, or it is not shared", self.0)
+    }
+}
+
+impl std::error::Error for Unserved {}
 
 /// One row of `tracks`. Duration is in seconds and bitrate in kilobits a second.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -221,6 +239,8 @@ impl MusicatClient {
             no_item_call: AtomicBool::new(false),
             no_externals: AtomicBool::new(false),
             owner: AtomicBool::new(false),
+            shelf: Mutex::new(None),
+            left: AtomicBool::new(false),
         }));
         open.retain(|(held, _)| held != slug);
         open.push((slug.to_owned(), client.clone()));
@@ -237,6 +257,52 @@ impl MusicatClient {
             .find(|(held, _)| held == slug)
             .map(|(_, client)| client.clone());
         held.or_else(|| auth::load(slug).map(|credentials| Self::open(slug, &credentials)))
+    }
+
+    /// Ends the session of the account `slug` in this process and removes every song it kept
+    /// in the cache, off the main thread. Its downloads stay, sealed under this account.
+    pub fn sign_out(slug: &str) {
+        let held = OPEN
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(held, _)| held == slug)
+            .map(|(_, client)| client.clone());
+        Self::close(slug);
+        let Some(client) = held else {
+            return;
+        };
+        client.0.left.store(true, Ordering::SeqCst);
+        let shelf = client
+            .0
+            .shelf
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(shelf) = shelf {
+            let forgot = std::thread::Builder::new()
+                .name("musicat-forget".into())
+                .spawn(move || shelf.forget_cache());
+            if let Err(error) = forgot {
+                log::warn!("musicat: cannot clear the cached songs: {error}");
+            }
+        }
+    }
+
+    /// The shelf this account's songs are kept on, for the engine that starts now. `None` once
+    /// the account has signed out.
+    pub(crate) fn shelf_in(&self, vault: Option<&Arc<music::vault::Vault>>) -> Option<Shelf> {
+        if self.left() {
+            return None;
+        }
+        let shelf = vault.map(|vault| vault.shelf("musicat").within(self.identity()))?;
+        *self.0.shelf.lock().unwrap_or_else(PoisonError::into_inner) = Some(shelf.clone());
+        Some(shelf)
+    }
+
+    /// Whether the account has signed out, so nothing more of it may be kept.
+    pub(crate) fn left(&self) -> bool {
+        self.0.left.load(Ordering::SeqCst)
     }
 
     /// Drops the session of the account `slug` from this process.
@@ -462,7 +528,7 @@ impl MusicatClient {
         let served = answer
             .links
             .remove(id)
-            .with_context(|| format!("musicat has no track {id}, or it is not shared"))?;
+            .ok_or_else(|| Unserved(id.to_owned()))?;
         let copy = match (served.lossless, served.kbps) {
             (true, _) => None,
             (false, Some(kbps)) if kbps > 0 => Some(kbps),

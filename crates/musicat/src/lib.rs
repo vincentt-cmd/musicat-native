@@ -22,8 +22,8 @@ use music::features::{
     AccountSecurity, Invites, LibrarySharing, LibraryUploads, OutsideInPlaylists, PlaylistOrder,
 };
 use music::{
-    Catalog, Features, MediaKind, MusicApi as _, MusicProvider, PromptSink, ProviderSession, Shape,
-    SignIn, SignInFailure, SignInProblem,
+    Catalog, Features, MediaKind, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
+    ProviderSession, Shape, SignIn, SignInFailure, SignInProblem,
 };
 
 pub use client::MusicatClient;
@@ -102,6 +102,12 @@ impl MusicProvider for MusicatProvider {
         (!id.is_empty()).then(|| music::link::Linked::Track(id.to_owned()))
     }
 
+    /// Plays the kept songs of the account whose sign-in is stored, and no other account's,
+    /// while the project is out of reach.
+    fn offline_playback(&self) -> Option<Arc<dyn PlaybackFactory>> {
+        MusicatClient::kept(SLUG).map(playback::factory)
+    }
+
     /// Opens the kept sign-in. A project that is only out of reach keeps the account, and one
     /// that refuses the session asks for the sign-in again.
     async fn restore(&self) -> Result<Option<ProviderSession>> {
@@ -150,7 +156,7 @@ impl MusicProvider for MusicatProvider {
     /// Forgets the sign-in on this computer. The session is ended on the project afterwards,
     /// through [`AccountSecurity::revoke`], from the tokens the open client still holds.
     fn sign_out(&self) {
-        MusicatClient::close(SLUG);
+        MusicatClient::sign_out(SLUG);
         auth::forget(SLUG);
     }
 }

@@ -5,6 +5,11 @@
 //! account may see the track, and the stream takes the bytes as they come. A signed address stops
 //! working after six hours, so a seek that has to start a second download asks for a fresh one
 //! when the address it holds is refused, and refuses one that names another file.
+//!
+//! A track that played whole is kept in the vault on the account's own shelf, from the bytes that
+//! played, and the next play of it at that level starts from the copy with no request at all.
+//! Once it is playing, the media function is asked in the background whether it still serves
+//! that file, and a copy of a song it no longer serves, or serves from another file, is let go.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,16 +17,17 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use async_trait::async_trait;
 use engine::{self, Fetch};
-use music::vault::Recording;
+use music::vault::{Recording, Shelf};
 use music::{Ask, Encoding, Offer, PlaybackFactory, Quality, TrackId};
 use reqwest::header::HeaderMap;
+use serde::{Deserialize, Serialize};
 use sound::aac::Aac;
 use sound::decode::{Decoded, Media};
 use sound::mp4::{Input, Prepared, Remote};
 use sound::ranged::{self, Address, Reach};
 use sound::stream::{Plain, Stream};
 
-use crate::client::{MusicatClient, Row, lost};
+use crate::client::{MusicatClient, Row, Unserved, lost};
 
 /// The levels the media function serves, best first. The Opus copies are made after upload, so
 /// a track without one at a level plays the copy nearest it, or the upload when it has none.
@@ -68,11 +74,22 @@ pub struct Loaded {
     encoding: Option<Encoding>,
 }
 
-/// Starts the playback engine for a signed-in session.
+/// What a kept copy needs to play again with no request: its length and encoding, and the
+/// storage path it came from, which tells whether the media function still serves that file.
+#[derive(Serialize, Deserialize)]
+struct Facts {
+    duration_ms: Option<u64>,
+    encoding: Option<Encoding>,
+    path: String,
+}
+
+/// Starts the playback engine for a session, signed in or played offline from the kept
+/// sign-in. Tracks are kept on the shelf of the account the client is for.
 pub fn factory(client: MusicatClient) -> Arc<dyn PlaybackFactory> {
-    engine::factory(move |_| Musicat {
+    engine::factory(move |config| Musicat {
         client: client.clone(),
         media: ranged::media("musicat", || client.http().clone()),
+        shelf: client.shelf_in(config.vault.as_ref()),
     })
 }
 
@@ -81,6 +98,64 @@ struct Musicat {
     /// What the file is fetched with, which gives up on a stalled request sooner than the api
     /// client and sends storage no token, since the address is signed.
     media: reqwest::Client,
+    /// Where the account's tracks are kept, when the app keeps any.
+    shelf: Option<Shelf>,
+}
+
+impl Musicat {
+    /// The kept copy of track `id` at `tier`, ready to decode. A copy that no longer opens is
+    /// passed over, and the track is fetched again.
+    async fn recall(&self, id: &str, tier: &'static str) -> Option<Loaded> {
+        let shelf = self.shelf.as_ref()?;
+        let kept = shelf.find(id, tier).await?;
+        let facts = serde_json::from_slice::<Facts>(&kept.facts)
+            .inspect_err(|error| {
+                log::warn!("playback: the kept facts of {id} do not read: {error}")
+            })
+            .ok()?;
+        let mut stream = Stream::pulling(kept.source, Some(kept.length), Plain)
+            .primed()
+            .await
+            .inspect_err(|error| log::warn!("playback: the kept copy of {id} broke: {error:#}"))
+            .ok()?;
+        let prepared = Prepared::load(&mut stream, None)
+            .await
+            .inspect_err(|error| log::warn!("playback: the kept copy of {id} broke: {error:#}"))
+            .ok()?;
+        log::debug!("playback: musicat {id} started from the vault at {tier}");
+        self.recheck(shelf.clone(), id, tier, facts.path);
+        Some(Loaded {
+            stream,
+            prepared,
+            file: None,
+            duration: facts.duration_ms.map(Duration::from_millis),
+            encoding: facts.encoding,
+        })
+    }
+
+    /// Asks the media function, behind the play, whether it still serves the file a kept copy
+    /// came from, and lets the copy go when the song is gone or now plays from another file.
+    /// No answer, as with no network, keeps it.
+    fn recheck(&self, shelf: Shelf, id: &str, tier: &'static str, path: String) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (client, id) = (self.client.clone(), id.to_owned());
+        drop(runtime.spawn(async move {
+            match client.link(&id, tier).await {
+                Ok(link) if stored(&link.audio) == path => {}
+                Ok(_) => {
+                    log::info!("playback: musicat now serves another file for {id}, letting the kept copy go");
+                    shelf.forget_cached(&id, tier);
+                }
+                Err(error) if error.downcast_ref::<Unserved>().is_some() => {
+                    log::info!("playback: musicat no longer serves {id}, letting the kept copy go");
+                    shelf.forget_cached(&id, tier);
+                }
+                Err(error) => log::debug!("playback: cannot recheck the kept copy of {id}: {error:#}"),
+            }
+        }));
+    }
 }
 
 /// Asks the media function for a fresh address of the file one track is playing from, at the
@@ -153,12 +228,25 @@ impl Fetch for Musicat {
         "musicat"
     }
 
-    /// Asks for the signed address and the row at the same time, then opens the file. An MP4
-    /// file whose index sits at its end fetches that index by a range request before the rest
-    /// arrives.
+    fn shelf(&self) -> Option<&Shelf> {
+        self.shelf.as_ref()
+    }
+
+    /// A kept copy plays offline at the level it was kept at, with no server asked first.
+    fn variant(&self, ask: Ask) -> Option<String> {
+        self.shelf.as_ref().map(|_| tier(ask.quality).to_owned())
+    }
+
+    /// Plays a kept copy at the level asked when there is one. Otherwise asks for the signed
+    /// address and the row at the same time, then opens the file, keeping it as it arrives. An
+    /// MP4 file whose index sits at its end fetches that index by a range request before the
+    /// rest arrives.
     async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
         let id = track.require_provider()?;
         let tier = tier(ask.quality);
+        if let Some(loaded) = self.recall(id, tier).await {
+            return Ok(loaded);
+        }
         let asked = Instant::now();
         let (link, row) = tokio::join!(self.client.link(id, tier), self.client.row(id));
         let linked = asked.elapsed();
@@ -178,9 +266,20 @@ impl Fetch for Musicat {
         let remote = Remote::new(&response);
         let seekable = ranged::ranges(&response);
 
-        let mut stream = Stream::pulling(Recording::through(response), total, Plain)
-            .primed()
-            .await?;
+        let duration = row.as_ref().and_then(Row::length);
+        let encoding = served.or_else(|| row.as_ref().and_then(encoding));
+        let audio = match self.shelf.as_ref().filter(|_| !self.client.left()) {
+            Some(shelf) => {
+                let facts = Facts {
+                    duration_ms: duration.map(|duration| duration.as_millis() as u64),
+                    encoding,
+                    path: stored(&link.audio).to_owned(),
+                };
+                shelf.keep(id, tier, move || serde_json::to_vec(&facts).ok(), response)
+            }
+            None => Recording::through(response),
+        };
+        let mut stream = Stream::pulling(audio, total, Plain).primed().await?;
         let prepared = Prepared::load(
             &mut stream,
             remote.as_ref().map(|remote| (&self.media, remote)),
@@ -217,8 +316,8 @@ impl Fetch for Musicat {
             stream,
             prepared,
             file,
-            duration: row.as_ref().and_then(Row::length),
-            encoding: served.or_else(|| row.as_ref().and_then(encoding)),
+            duration,
+            encoding,
         })
     }
 

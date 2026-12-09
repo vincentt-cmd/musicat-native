@@ -155,6 +155,8 @@ Musicat stores application data locally on the user's device, including settings
 
 By default, Musicat keeps the tracks you play on disk, so playing them again downloads nothing. This cache takes up to 2 GB, which can be changed in the settings, and Spotify keeps up to 1 GB more of its own files. Tracks you download are kept until you remove them. Played and downloaded tracks are encrypted with a key held in the operating system's keychain, or in a key file only the user can read when no keychain is available. Downloads from Subsonic, Jellyfin and Plex servers are the exception and are kept as ordinary audio files. Spotify's files stay encrypted under Spotify's own key. Turning off "Keep played tracks" deletes the played tracks and leaves downloads alone.
 
+Musicat songs are kept under the account that played them and play offline from this computer without asking Musicat's servers first. While online, Musicat checks behind a kept song as it plays and deletes the copy when the song was removed or its file replaced, so a computer that stays offline keeps its copies until it reconnects. Signing out of Musicat deletes the songs kept for that account.
+
 ## Logs
 
 Musicat may write diagnostic logs locally on the user's device.
