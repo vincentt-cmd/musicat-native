@@ -30,6 +30,10 @@ Recorded 2026-12-07. This is the baseline to keep while Musicat moves into daily
 - **Backend validation:** `npm run check:backend`, run locally (see music-app `AGENTS.md`). GitHub Actions minutes for music-app are exhausted, and a run that didn't start doesn't count as a pass.
 - **Edge functions:** unchanged by this work. Media function v20 is from `eb3ce87`.
 
+## Since this baseline
+
+On December 9, 2026 (UTC) the artist-profile backend from music-app #11 was deployed to production while that pull request stays unmerged: two migrations newer than the one above, and the `artists` Edge Function. The native side, #52, is unmerged, so the installer above does not include it. Status, evidence gaps and next steps are in the [roadmap](../ROADMAP.md#artist-profiles).
+
 ## Deferred
 
 - Code signing (SmartScreen warns on install) and a Musicat icon for the installer.
