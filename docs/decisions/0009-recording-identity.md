@@ -1,6 +1,6 @@
 # 0009. What makes two rows the same recording
 
-Status: Proposed. Gate C of the [decision gates](../ROADMAP.md#decision-gates). Recorded
+Status: Proposed. Gate C of the [decision gates](../research/architecture-review-roadmap.md#decision-gates). Recorded
 December 7, 2026.
 
 ## Context

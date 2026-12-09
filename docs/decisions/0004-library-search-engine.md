@@ -39,7 +39,7 @@ with its decision rule fixed before the first run. This record is then replaced 
 one that cites the results.
 
 Added December 7, 2026, at the owner's request. This record is **gate A** of four separate
-decision gates ([roadmap](../ROADMAP.md#decision-gates)). Besides the frozen results, it needs
+decision gates ([roadmap](../research/architecture-review-roadmap.md#decision-gates)). Besides the frozen results, it needs
 the [label audit and human-reviewed final set](../research/search/validation-plan.md) (sections
 1–2), read with the [limitations](../research/search/limitations.md). It is decided per
 placement: the best choice if the catalogue is searched on the client, and the best if on the

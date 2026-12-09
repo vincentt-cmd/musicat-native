@@ -1,5 +1,12 @@
 # Musicat progress log
 
+> **Archived December 9, 2026.** This is the architecture review's progress log, first added as
+> `docs/PROGRESS.md` in musicat-native #8 and moved here unchanged below this note. Its last entry
+> is from December 7, 2026. It is dated evidence, not current status, and it no longer takes new
+> entries: current goals and done criteria are in [docs/ROADMAP.md](../ROADMAP.md), and pull
+> request and deployment state is read from GitHub. The instruction below to append entries
+> applied while the review was running.
+
 The newest entry is first. Each entry says what was done, what was verified and how, and what
 is open, so that work can resume from this file without the conversation that produced it.
 Append a new entry; do not rewrite an old one.
@@ -51,7 +58,7 @@ The owner approved seven items. All are on unmerged branches, and nothing is dep
 - **Musicat radio** (Liner-independent): native branch `musicat-radio` from #9, Sonora's
   `Radio` trait, deterministic, no machine learning. Backlog item 9, coordinated with the
   product session.
-- **Security findings**, prioritised: [security-findings.md](research/security-findings.md).
+- **Security findings**, prioritised: [security-findings.md](security-findings.md).
   Listen Together's unrestricted broadcasting and delayed revocation are P1.
 - **PR #8 / #13**: #8 was merged into #13 by an ordinary merge (f1cad6a8), with no force-push.
   Verified: #13 contains #8's head, and the seven research files are byte-identical.
@@ -63,7 +70,7 @@ The owner approved seven items. All are on unmerged branches, and nothing is dep
 - The seven December 7 research files are preserved under `docs/research/`, byte-identical to
   the owner's copies.
 - Four read-only reviews checked them against the code. Their facts are in ADRs 0005, 0007,
-  0008 and 0009 and in [research-vs-code.md](research/research-vs-code.md). All proposals stay
+  0008 and 0009 and in [research-vs-code.md](research-vs-code.md). All proposals stay
   proposals.
 - **Corrected:** ADR 0008 and the sync plan said the native client keeps nothing on disk and
   the backend has no cursor or tombstones. Both were wrong (see the dated notes in each).
@@ -85,7 +92,7 @@ The owner approved seven items. All are on unmerged branches, and nothing is dep
 
 - The owner asked for internal search, local-first sync, recording identity and federated search
   to be separate decision gates that do not block each other. They are now gates A–D in
-  [ROADMAP](ROADMAP.md#decision-gates), with records 0004, 0008 (new), 0009 (new) and 0005. Each
+  [ROADMAP](architecture-review-roadmap.md#decision-gates), with records 0004, 0008 (new), 0009 (new) and 0005. Each
   gate lists its must-have evidence. Lower-value experiments run only if a must-have result is
   close to a threshold.
 - The blind review tool is built and self-tested (`musicat-search-bench/scripts/review/`).
@@ -116,12 +123,12 @@ committed.
   (`scripts/tuning-grid.json`).
 - Gateway round-trip baseline measured (unauthenticated, no data).
 - Freeze amendments 1–8 written; early T1 default results preserved in
-  [benchmark-results](research/search/benchmark-results.md).
+  [benchmark-results](search/benchmark-results.md).
 - Owner's supplementary requests of December 7 turned into plans, none run yet:
-  [validation plan](research/search/validation-plan.md) (label audit, human set, recording
-  identity), [sync lifecycle and pagination](research/search/sync-lifecycle-plan.md),
-  [federated benchmark design](research/search/federated-search-benchmark.md),
-  [limitations](research/search/limitations.md).
+  [validation plan](search/validation-plan.md) (label audit, human set, recording
+  identity), [sync lifecycle and pagination](search/sync-lifecycle-plan.md),
+  [federated benchmark design](search/federated-search-benchmark.md),
+  [limitations](search/limitations.md).
 
 ### Open, in order
 
@@ -142,12 +149,12 @@ migration and no deployment.
 
 - Assessed the three repositories and the open pull requests.
 - Added the unified search research unchanged as
-  [research/search/unified-search.md](research/search/unified-search.md). The engineering notes
+  [research/search/unified-search.md](search/unified-search.md). The engineering notes
   and the lyrics handoff attached with it are byte-identical to the copies already under
   `research/`, so no second copy was made.
-- Wrote [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md), seven records under
-  [decisions/](decisions/README.md) and the
-  [search benchmark methodology](research/search/benchmark-methodology.md).
+- Wrote [ARCHITECTURE.md](../ARCHITECTURE.md), [ROADMAP.md](architecture-review-roadmap.md), seven records under
+  [decisions/](../decisions/README.md) and the
+  [search benchmark methodology](search/benchmark-methodology.md).
 
 ### Verified, and how
 
@@ -172,7 +179,7 @@ migration and no deployment.
 - Musicat Desktop has 32 commits on `lyrics-native-timing` that are not on its GitHub `main`,
   including the library-first search. They exist only on the owner's PC.
 - The roadmap's Electron, Tauri and native comparison was never run
-  ([0003](decisions/0003-native-client-on-sonora.md)).
+  ([0003](../decisions/0003-native-client-on-sonora.md)).
 
 ### Blockers for phase 2
 
