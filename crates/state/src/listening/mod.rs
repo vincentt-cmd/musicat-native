@@ -21,8 +21,10 @@ use wire::{Reason, Reply, Request, Shared, VERSION};
 
 /// How many digits a session code has.
 pub const CODE_LENGTH: usize = 6;
-/// Points the app at a Sonora Sessions server, as one run locally while working on it. It is the
-/// only way to name one: Musicat has no server of its own yet.
+/// Points a development build at a Sonora Sessions server, as one run locally while working on
+/// it. It is the only way to name one, since Musicat has no server of its own yet, and a release
+/// build never reads it.
+#[cfg(debug_assertions)]
 const SERVER: &str = "SONORA_SESSION_SERVER";
 /// How many upcoming tracks are shared. The server keeps no more than this either.
 const UPCOMING: usize = 100;
@@ -331,13 +333,17 @@ impl Listening {
         }
     }
 
-    /// The server sessions go through: the one `SONORA_SESSION_SERVER` names, and none
-    /// otherwise. Musicat has no Sessions server of its own yet and never falls back to Sonora's,
-    /// so a choice of Sonora's server or an address saved by an older build is not read.
+    /// The server sessions go through: in a development build the one `SONORA_SESSION_SERVER`
+    /// names, and none otherwise. Musicat has no Sessions server of its own yet and never falls
+    /// back to Sonora's, so a choice of Sonora's server or an address saved by an older build is
+    /// not read, and a release build has no server at all.
     fn server(&self) -> Option<String> {
-        std::env::var(SERVER)
+        #[cfg(debug_assertions)]
+        return std::env::var(SERVER)
             .ok()
-            .filter(|forced| !forced.trim().is_empty())
+            .filter(|forced| !forced.trim().is_empty());
+        #[cfg(not(debug_assertions))]
+        None
     }
 
     fn connect(&mut self, first: Request, cx: &mut Context<Self>) {

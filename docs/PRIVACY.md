@@ -91,7 +91,8 @@ While YouTube Music is the current service, Musicat looks for Google Cast device
 
 Sessions let people listen together through a Sessions server. Musicat has no Sessions server of
 its own yet and the settings offer no choice of one, so Sessions are unavailable in released
-builds. A server chosen in the settings of an older build, Sonora's official one at
+builds, which also ignore the `SONORA_SESSION_SERVER` environment variable. Only a development
+build reads that variable and sends sessions to the server it names. A server chosen in the settings of an older build, Sonora's official one at
 sessions.sonorahq.org or the listener's own, is no longer used. Nothing is sent until the listener
 starts or joins a session.
 
