@@ -289,3 +289,7 @@ Before changing lyrics lookup, provider integrations, matching, timing formats, 
 ## Musicat research and historical decisions
 
 Before architecture, playback, backend, release, or product planning work, consult the [research index](docs/research/README.md) and relevant documents. Treat dated reports as historical evidence, verify current code and deployment state, and record significant new findings in the appropriate research document. Do not overwrite older benchmark results or silently promote proposals into current implementation facts.
+
+## Musicat architecture and decisions
+
+Goals, priorities and done criteria are in [docs/ROADMAP.md](docs/ROADMAP.md), the one current roadmap. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is a December 7 overview of what existed then. Technology choices are recorded in [docs/decisions/](docs/decisions/README.md); a record marked Proposed or Deferred is not a decision, so do not build on it as one. The architecture review's December 7 roadmap and progress log are archived in [docs/research/](docs/research/README.md) as dated history; do not track new work in them. Keep experiments on their own branch or in their own folder, and do not deploy to production, run an irreversible migration or merge experimental work into `main` without the owner's word.
