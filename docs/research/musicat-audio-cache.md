@@ -4,6 +4,11 @@ December 7, 2026. An investigation, not a decision. Read from code on `musicat-r
 (#11) unless marked otherwise. Nothing was built or run. It supports two separate proposed backlog
 items: an audio cache and explicit offline downloads.
 
+> **Superseded in part, December 9, 2026.** Sections 1 to 8 are the December 7 investigation and
+> decisions, kept as history. The owner replaced the per-play authorization, the rule that cached
+> tracks never play offline and the 30-day download window on December 9; section 9 has the
+> current decisions and their implementation in musicat-native #64 (open, not merged).
+
 ## 1. What Musicat does today
 
 The Musicat provider keeps no audio. Its fetch does not override `engine::Fetch::shelf`, which
@@ -134,3 +139,23 @@ Musicat account with its own keychain entry. Validation must show, in a test pro
 with production credentials: two accounts on one machine cannot find or open each other's entries;
 sign-out with confirmation removes the account's folder and keychain entry; a refused
 authorization removes the entry; the storage settings report and limit both vaults.
+
+## 9. Owner decisions and implementation, December 9, 2026
+
+These replace the rows of section 7 they contradict. Implemented in musicat-native #64
+(`t3/musicat-audio-cache`), an open pull request that is not merged, released or deployed.
+
+| Decision | What #64 does |
+|---|---|
+| The automatic cache keeps the same bytes that streamed | A song that played whole is sealed into the vault from the stream itself; nothing is fetched twice |
+| A complete cached song plays offline, with no lease or expiry | Cached and downloaded copies play with no request, at the quality they were kept at. Replaces 5.1.4 and the 30-day window of 5.2.3 |
+| No per-play blocking check | An online play starts from the kept copy and is checked behind it: a song Musicat no longer serves, or serves as another file, loses its cached copy; a removed song's download is deleted; a replaced download is fetched again at its own quality. Replaces 5.1.2. An offline device keeps its copy until it is back online |
+| Songs download individually as well as by album and playlist | Each is an independent pin through the existing Download and Remove download actions. Removing one keeps the song while another holds it; removing the last moves it into the evictable cache |
+| Storage is scoped to the Musicat account and project | The shelf is `within("<user id>@<server>")` from the stored sign-in, offline too, never the last account. A scoped cache also lives in a folder of its own, so sign-out clears that account's folder alone and refuses its late writes |
+| The cache keeps its configurable size | `cache_gb`, least recently played evicted first; downloads sit outside the budget |
+
+Not built: option B of section 8 (a vault and keychain entry per Musicat account). #64 keeps the one
+master key and separates accounts by folder and file-name scope, which section 3 notes is not
+cryptographic isolation. Whether option B is still required is an open owner question. Not verified
+on a live account: sign-out purge, eviction and the refresh of a replaced download.
+

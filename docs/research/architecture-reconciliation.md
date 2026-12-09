@@ -428,6 +428,11 @@ get a provisional 30-day offline authorization period. Signing out removes that 
 and downloads, with confirmation. Observed revocation invalidates access at once. Storage limits
 are configurable. Details: [musicat-audio-cache.md, sections 7–8](musicat-audio-cache.md#7-owner-decisions-december-7).
 
+*Superseded December 9, 2026:* the owner dropped the per-play authorization, let complete cached
+songs play offline and removed the 30-day window; songs also download one by one. Current decisions
+and their implementation in musicat-native #64 (open, not merged):
+[musicat-audio-cache.md, section 9](musicat-audio-cache.md#9-owner-decisions-and-implementation-december-9-2026).
+
 **PowerSync.** Stays a gate B candidate. The isolated Windows packaging and SQLite compatibility
 experiment runs after the benchmark. Sonora's dependencies are not downgraded, and no fragile
 workaround is introduced to fit it. It is compared with the purpose-built projection on the same
@@ -449,6 +454,7 @@ direction (PR #14).
   see [the review, section 13](listen-together/sonora-sessions-review.md#13-owner-decisions-december-7-and-what-they-require).
 - **Per-account vault approved**, one vault and one keychain entry per Musicat account, subject to
   runtime validation ([musicat-audio-cache.md, section 8](musicat-audio-cache.md#8-investigation-independent-per-account-keys)).
+  Not built as of December 9: #64 scopes the shared vault by account instead (section 9 there).
 - **Lyrics queue:** the guarded job finish and the attempts cap are coordinated with the lyrics
   worker session.
 - **No further research scope.** After the benchmark, only the planned experiments run: lyrics
