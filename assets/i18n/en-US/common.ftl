@@ -68,19 +68,105 @@ account-log-out = Log Out
 
 # the profile dialog the account button opens
 profile-account = { $provider } account
-profile-identity-note = Your name and picture come from your account and cannot be changed here
 profile-account-settings = Account settings
-profile-library = Your library
-profile-library-none = Your library is not available right now
+profile-close = Close profile
+profile-handle = @{ $handle }
+profile-presence-online = Online
+profile-presence-listening = Online · Listening now
+profile-share = Share
+profile-share-unavailable = Profiles have no public link yet, so there is nothing to share
+profile-edit = Edit profile
+profile-kept-locally = Your edits are kept on this computer only, not on your Musicat account
+profile-friends-unavailable = Friends are not available on Musicat yet
+profile-friends = { $count ->
+    [one] { $count } friend
+   *[other] { $count } friends
+}
+profile-card-menu = Card options
+profile-card-menu-named = { $card } options
+profile-card-ranged = { $card } · { $range }
+profile-range-week = Last 7 days
+profile-range-month = Last 30 days
+profile-range-all = All time
 profile-now-playing = Now playing
 profile-nothing-playing = Nothing is playing
+profile-top-tracks = Top tracks
+profile-top-artists = Top artists
+profile-top-none = No plays in this range yet
+profile-top-source = Counted from the plays kept on this computer
+profile-plays = { $count ->
+    [one] { $count } play
+   *[other] { $count } plays
+}
+profile-track-plays = { $artists } · { $count ->
+    [one] { $count } play
+   *[other] { $count } plays
+}
 profile-recent = Recently played
 profile-recent-none = Songs you play show up here
 profile-recent-failed = Your listening history could not be loaded
+profile-pinned-playlists = Pinned playlists
+profile-playlists-none = You have no playlists yet
+profile-playlists-unpinned = No playlists pinned. Choose some from this card's menu
+profile-choose-playlists = Pick up to { $max } playlists to pin
+profile-choose-done = Done
 profile-playlist-tracks = { $count ->
     [one] { $count } song
    *[other] { $count } songs
 }
+profile-saved-albums = Saved albums
+profile-albums-none = You have no saved albums yet
+profile-albums-total = { $count ->
+    [one] { $count } album in your library
+   *[other] { $count } albums in your library
+}
+profile-menu-choose-playlists = Choose playlists
+profile-menu-move-up = Move up
+profile-menu-move-down = Move down
+profile-menu-move-across = Move to the other column
+profile-menu-hide = Hide card
+profile-menu-show = Show
+profile-visibility-everyone = Visible to everyone
+profile-visibility-friends = Visible to friends only
+profile-visibility-friends-short = Friends
+profile-visibility-note = A preview kept on this computer: profiles are not shared with anyone yet
+profile-hidden = Hidden cards
+profile-hidden-empty = Hide a card from its menu to keep it here, off your profile
+profile-edit-title = Edit profile
+profile-edit-preview = Preview
+profile-edit-picture = Choose picture
+profile-edit-picture-remove = Remove picture
+profile-edit-name = Display name
+profile-edit-name-placeholder = Your name
+profile-edit-name-empty = Enter a name
+profile-edit-name-long = Keep the name to { $max } characters
+profile-edit-handle = Handle
+profile-edit-handle-placeholder = handle
+profile-edit-handle-invalid = Use 3 to 30 lowercase letters, numbers or underscores
+profile-edit-bio = Bio
+profile-edit-bio-placeholder = A line about what you listen to
+profile-edit-bio-long = Keep the bio to { $max } characters
+profile-edit-counts = Name { $name }/{ $name_max } · Bio { $bio }/{ $bio_max }
+profile-edit-local-note = Musicat cannot save a profile to your account yet. Save keeps these changes on this computer until Musicat quits, and no one else sees them.
+profile-edit-save = Save
+profile-demo-badge = Demo
+profile-demo-open = Preview friends with a demo
+profile-demo-title = Demo profile with made-up data
+profile-demo-detail = Musicat has no friends, requests or shared profiles yet. This shows how they could look on someone else's profile. Nothing here is sent, saved or seen by anyone.
+profile-demo-back = Back to your profile
+profile-demo-state = Demo request state
+profile-demo-state-none = Not friends
+profile-demo-state-sent = You sent a request
+profile-demo-state-received = They sent you a request
+profile-demo-state-friends = Friends
+profile-demo-friends-only = Only { $name }'s friends see this
+profile-friend-add = Add friend
+profile-friend-sent = Request sent
+profile-friend-cancel = Cancel request
+profile-friend-accept = Accept
+profile-friend-decline = Decline request
+profile-friend-status = Friends
+profile-friend-remove = Remove friend
 account-label-numbered = { $label } ({ $number })
 nav-songs = Songs
 nav-albums = Albums

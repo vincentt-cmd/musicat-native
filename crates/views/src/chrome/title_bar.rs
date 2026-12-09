@@ -14,7 +14,7 @@ use ui::{ActiveTheme as _, Badge, Button, Menu, MenuItem, Picker, Popovers, Popu
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
 use crate::chrome::panels;
-use crate::shared::profile_dialog::ProfileDialog;
+use crate::shared::profile::ProfileDialog;
 use i18n::t;
 use input::Refresh;
 use router::{Destination, Navigation, navigate, open_settings};

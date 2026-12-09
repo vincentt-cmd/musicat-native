@@ -35,7 +35,7 @@ use crate::shared::menus::CardMenu;
 use crate::shared::password_editor::PasswordEditor;
 use crate::shared::playlist_editor::PlaylistEditor;
 use crate::shared::powerbar::{Powerbar, PowerbarEvent};
-use crate::shared::profile_dialog::ProfileDialog;
+use crate::shared::profile::ProfileDialog;
 use crate::shared::shell_swap::{Phase, ShellSwap};
 use crate::shared::shelved::routed;
 use crate::shared::smart_playlist::SmartPlaylistEditor;

@@ -8839,6 +8839,7 @@ dependencies = [
  "input",
  "jiff",
  "log",
+ "logic",
  "lyrics",
  "music",
  "open",
