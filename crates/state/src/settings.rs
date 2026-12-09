@@ -842,7 +842,8 @@ struct Appearance {
     fullscreen_controls_autohide: String,
     os_fullscreen: bool,
     /// Whether artists, albums and playlists lay a banner or their washed cover behind the hero,
-    /// which then stands lower to leave it room. Set only in settings.json.
+    /// and pages without a picture a darkened accent, with the hero standing lower to leave it room.
+    /// Set only in settings.json.
     backdrops: bool,
 }
 
@@ -1919,7 +1920,7 @@ impl AppSettings {
         PageWidth::from_id(&self.values.appearance.page_width)
     }
 
-    /// Whether artists, albums and playlists lay a banner behind the hero.
+    /// Whether pages lay a banner, a washed cover or a darkened accent behind the hero.
     pub fn backdrops(&self) -> bool {
         self.values.appearance.backdrops
     }
