@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -85,6 +85,10 @@ pub(crate) struct Snapshots {
     retired: Arc<AtomicU64>,
     /// Keeps a write's check of `retired` and the write itself together, apart from a forget.
     writing: Arc<Mutex<()>>,
+    /// The providers signed out of whose snapshots are still to be dropped. The drop runs off
+    /// the main thread, so whichever comes first of it, a later write or a later read for the
+    /// provider carries it out, and it never removes what the next account kept.
+    doomed: Arc<Mutex<HashSet<String>>>,
 }
 
 impl Snapshots {
@@ -93,6 +97,7 @@ impl Snapshots {
             cache,
             retired: Arc::default(),
             writing: Arc::default(),
+            doomed: Arc::default(),
         }
     }
 
@@ -115,6 +120,10 @@ impl Snapshots {
     /// signed in yet, the parts of whichever account wrote the first part found, which the
     /// library checks against the account once it signs in.
     pub fn restore(&self, provider: &str, owner: Option<&str>) -> Option<Remembered> {
+        {
+            let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+            self.settle(provider);
+        }
         let listed = Kind::Listed;
         let tracks: Option<Snapshot<Track>> = self.read(provider, listed, LibraryPart::Tracks);
         let playlists: Option<Snapshot<Playlist>> =
@@ -214,6 +223,7 @@ impl Snapshots {
             );
             return;
         }
+        self.settle(provider);
         let kept = Keeping {
             owner,
             shape,
@@ -240,9 +250,32 @@ impl Snapshots {
         self.retired.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// Drops everything kept for a provider, which is what signing out of it means.
+    /// Marks everything kept for a provider to be dropped, which is what signing out of it
+    /// means. The main thread calls it as it lets the account go, so the drop is ordered before
+    /// any write or read queued after it, then runs [`Self::forget`] off the main thread.
+    pub fn doom(&self, provider: &str) {
+        self.doomed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(provider.to_owned());
+    }
+
+    /// Drops a provider's snapshots if [`Self::doom`] asked for it and nothing has yet.
     pub fn forget(&self, provider: &str) {
         let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        self.settle(provider);
+    }
+
+    /// Carries out a drop still owed for a provider. The caller holds `writing`.
+    fn settle(&self, provider: &str) {
+        let owed = self
+            .doomed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(provider);
+        if !owed {
+            return;
+        }
         if let Err(error) = self.cache.forget(&format!("{provider}/")) {
             log::warn!("library: cannot drop the {provider} snapshots: {error:#}");
         }

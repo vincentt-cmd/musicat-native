@@ -2223,6 +2223,7 @@ impl Library {
         let snapshots = self.snapshots.clone();
         // writes still queued were the account's that is going, so none of them lands after this
         snapshots.retire();
+        snapshots.doom(provider);
         drop(self.io.spawn_blocking(move || snapshots.forget(provider)));
     }
 
