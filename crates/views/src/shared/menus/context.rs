@@ -917,12 +917,7 @@ fn track_tiles(
             })
     });
 
-    // a provider that downloads songs only within albums and playlists offers no song tile
-    let alone = Sonora::global(cx)
-        .session
-        .read(cx)
-        .downloads_alone(MediaKind::Track);
-    let download = (!ids.is_empty() && !imported && alone)
+    let download = (!ids.is_empty() && !imported)
         .then(|| track_download_tile(tracks, ids, cx))
         .flatten();
 

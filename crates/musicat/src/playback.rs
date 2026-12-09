@@ -9,9 +9,12 @@
 //! A track that played whole is kept in the vault on the account's own shelf, from the bytes that
 //! played, and the next play of it at that level starts from the copy with no request at all.
 //! Once it is playing, the media function is asked in the background whether it still serves
-//! that file, and a copy of a song it no longer serves, or serves from another file, is let go.
+//! that file. A cached copy of a song it no longer serves, or serves from another file, is let
+//! go. A download of a song it no longer serves is removed, and a download of an older file is
+//! fetched again on the next play that reaches the network, at the level it was downloaded at.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -81,6 +84,9 @@ struct Facts {
     duration_ms: Option<u64>,
     encoding: Option<Encoding>,
     path: String,
+    /// The tier the copy was fetched at, which a download keeps whatever level plays later.
+    #[serde(default)]
+    tier: Option<String>,
 }
 
 /// Starts the playback engine for a session, signed in or played offline from the kept
@@ -90,6 +96,7 @@ pub fn factory(client: MusicatClient) -> Arc<dyn PlaybackFactory> {
         client: client.clone(),
         media: ranged::media("musicat", || client.http().clone()),
         shelf: client.shelf_in(config.vault.as_ref()),
+        replaced: Arc::default(),
     })
 }
 
@@ -100,7 +107,13 @@ struct Musicat {
     media: reqwest::Client,
     /// Where the account's tracks are kept, when the app keeps any.
     shelf: Option<Shelf>,
+    /// The downloads the media function now serves from another file, with the tier each was
+    /// downloaded at. The next play fetches that file and keeps it as the download.
+    replaced: Replaced,
 }
+
+/// Downloads to fetch again, by track id, with the tier to fetch them at.
+type Replaced = Arc<Mutex<HashMap<String, &'static str>>>;
 
 impl Musicat {
     /// The kept copy of track `id` at `tier`, ready to decode. A copy that no longer opens is
@@ -122,10 +135,15 @@ impl Musicat {
             .await
             .inspect_err(|error| log::warn!("playback: the kept copy of {id} broke: {error:#}"))
             .ok()?;
-        log::debug!("playback: musicat {id} started from the vault at {tier}");
-        // a download is found before any cached copy, so a song downloaded played from it
+        // a download is found before any cached copy, so a song downloaded played from it, at
+        // the tier it was downloaded at; a cached copy is only ever found at the tier asked
         let pinned = shelf.holds(id);
-        self.recheck(shelf.clone(), id, tier, facts.path, pinned);
+        let kept = match pinned {
+            true => facts.tier.as_deref().and_then(named),
+            false => Some(tier),
+        };
+        log::debug!("playback: musicat {id} started from the vault at {kept:?}");
+        self.recheck(shelf.clone(), id, tier, kept, facts.path, pinned);
         Some(Loaded {
             stream,
             prepared,
@@ -136,29 +154,43 @@ impl Musicat {
     }
 
     /// Asks the media function, behind the play, whether it still serves the file a kept copy
-    /// came from. A song it no longer serves to this account loses its cached copy and its
-    /// download. A song now served from another file loses its cached copy, and a download of
-    /// the older file stays until the listener downloads it again. No answer, as with no
-    /// network, keeps everything.
-    fn recheck(&self, shelf: Shelf, id: &str, tier: &'static str, path: String, pinned: bool) {
+    /// came from, at the tier `kept` it was fetched at. A song it no longer serves to this
+    /// account loses its cached copy and its download. A song now served from another file loses
+    /// its cached copy, and a download of the older file is fetched again on the next play that
+    /// reaches the network. No answer, as with no network, keeps everything. A download whose
+    /// tier is not known is only checked for whether the song is still served.
+    fn recheck(
+        &self,
+        shelf: Shelf,
+        id: &str,
+        asked: &'static str,
+        kept: Option<&'static str>,
+        path: String,
+        pinned: bool,
+    ) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let (client, id) = (self.client.clone(), id.to_owned());
+        let (client, id, replaced) = (self.client.clone(), id.to_owned(), self.replaced.clone());
         drop(runtime.spawn(async move {
-            match client.link(&id, tier).await {
-                Ok(link) if stored(&link.audio) == path => {}
+            match client.link(&id, kept.unwrap_or(asked)).await {
+                Ok(link) if kept.is_none() || stored(&link.audio) == path => {}
                 Ok(_) if pinned => {
-                    log::info!("playback: the download of musicat {id} is of an older file");
-                    shelf.forget_cached(&id, tier);
+                    log::info!("playback: the download of musicat {id} is of an older file, fetching it again next time");
+                    if let Some(kept) = kept {
+                        replaced
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .insert(id.clone(), kept);
+                    }
                 }
                 Ok(_) => {
                     log::info!("playback: musicat now serves another file for {id}, letting the kept copy go");
-                    shelf.forget_cached(&id, tier);
+                    shelf.forget_cached(&id, asked);
                 }
                 Err(error) if error.downcast_ref::<Unserved>().is_some() => {
                     log::info!("playback: musicat no longer serves {id}, letting the kept copy go");
-                    shelf.forget_cached(&id, tier);
+                    shelf.forget_cached(&id, asked);
                     if pinned {
                         shelf.discard(&id);
                     }
@@ -166,6 +198,104 @@ impl Musicat {
                 Err(error) => log::debug!("playback: cannot recheck the kept copy of {id}: {error:#}"),
             }
         }));
+    }
+
+    /// Fetches track `id` at `tier` from storage, keeping it as it arrives: as the download when
+    /// `renew` is set, since the one kept is of a file no longer served, or else in the cache.
+    async fn fetch(&self, id: &str, tier: &'static str, renew: bool) -> Result<Loaded> {
+        let asked = Instant::now();
+        let (link, row) = tokio::join!(self.client.link(id, tier), self.client.row(id));
+        let linked = asked.elapsed();
+        let link = link?;
+        let row = row
+            .inspect_err(|error| log::warn!("playback: no musicat row for {id}: {error:#}"))
+            .ok();
+        // the upload is described by its row, an Opus copy by what the media function served
+        let served = link.copy.map(|kbps| Encoding::Opus { kbps });
+        let response = self.media.get(&link.audio).send().await.map_err(lost)?;
+        let status = response.status();
+        if !status.is_success() {
+            anyhow::bail!("musicat storage answered {status} for {id}");
+        }
+        let answered = asked.elapsed();
+        let total = response.content_length();
+        let remote = Remote::new(&response);
+        let seekable = ranged::ranges(&response);
+
+        let duration = row.as_ref().and_then(Row::length);
+        let encoding = served.or_else(|| row.as_ref().and_then(encoding));
+        let audio = match self.shelf.as_ref().filter(|_| !self.client.left()) {
+            Some(shelf) => {
+                let facts = Facts {
+                    duration_ms: duration.map(|duration| duration.as_millis() as u64),
+                    encoding,
+                    path: stored(&link.audio).to_owned(),
+                    tier: Some(tier.to_owned()),
+                };
+                // the newer file lands as the download, and stops being owed once it is whole
+                let replaced = self.replaced.clone();
+                let owed = id.to_owned();
+                let describe = move || {
+                    if renew {
+                        replaced
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .remove(&owed);
+                    }
+                    serde_json::to_vec(&facts).ok()
+                };
+                let marked = renew && !shelf.is_wanted(id);
+                if marked {
+                    shelf.want(id, None);
+                }
+                let recording = shelf.keep(id, tier, describe, response);
+                if marked {
+                    shelf.unwant(id);
+                }
+                recording
+            }
+            None => Recording::through(response),
+        };
+        let mut stream = Stream::pulling(audio, total, Plain).primed().await?;
+        let prepared = Prepared::load(
+            &mut stream,
+            remote.as_ref().map(|remote| (&self.media, remote)),
+        )
+        .await?;
+        let file = seekable
+            .then(|| {
+                let renewal: Arc<dyn ranged::Renew> = Arc::new(Renewal {
+                    client: self.client.clone(),
+                    id: id.to_owned(),
+                    tier,
+                    path: stored(&link.audio).to_owned(),
+                });
+                let (media, url) = (self.media.clone(), link.audio.clone());
+                let reach = Reach::new("musicat", id, move |_| {
+                    let address = Address::new("musicat", media.clone(), url.clone());
+                    (address.renewed(renewal.clone()), Plain)
+                });
+                ranged::File::detect(&stream, reach)
+            })
+            .flatten();
+        log::info!(
+            "playback: musicat {id} asked at {tier} plays {} of {} bytes, ranges {seekable}:              link after {} ms, storage answered after {} ms, ready to decode after {} ms",
+            match link.copy {
+                Some(kbps) => format!("an opus copy at {kbps} kbps"),
+                None => "the upload".to_owned(),
+            },
+            total.unwrap_or(0),
+            linked.as_millis(),
+            answered.as_millis(),
+            asked.elapsed().as_millis()
+        );
+        Ok(Loaded {
+            stream,
+            prepared,
+            file,
+            duration,
+            encoding,
+        })
     }
 }
 
@@ -204,6 +334,13 @@ fn tier(quality: Quality) -> &'static str {
         Quality::VeryHigh => "veryhigh",
         Quality::Original | Quality::Lossless | Quality::HiRes => UPLOAD,
     }
+}
+
+/// The tier a kept copy names, when it is one Musicat serves.
+fn named(tier: &str) -> Option<&'static str> {
+    [UPLOAD, "veryhigh", "high", "normal", "low"]
+        .into_iter()
+        .find(|known| *known == tier)
 }
 
 /// A signed address without its query, which names the file in storage and not the signature.
@@ -248,88 +385,39 @@ impl Fetch for Musicat {
         self.shelf.as_ref().map(|_| tier(ask.quality).to_owned())
     }
 
+    /// A removed download stays in the cache at the tier it was downloaded at.
+    fn kept_variant(&self, facts: &[u8]) -> Option<String> {
+        serde_json::from_slice::<Facts>(facts).ok()?.tier
+    }
+
     /// Plays a kept copy at the level asked when there is one. Otherwise asks for the signed
     /// address and the row at the same time, then opens the file, keeping it as it arrives. An
     /// MP4 file whose index sits at its end fetches that index by a range request before the
-    /// rest arrives.
+    /// rest arrives. A download of a file the media function no longer serves is fetched again
+    /// at its own tier and kept as the download, and plays from the older file when the network
+    /// cannot be reached.
     async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
         let id = track.require_provider()?;
-        let tier = tier(ask.quality);
-        if let Some(loaded) = self.recall(id, tier).await {
-            return Ok(loaded);
-        }
-        let asked = Instant::now();
-        let (link, row) = tokio::join!(self.client.link(id, tier), self.client.row(id));
-        let linked = asked.elapsed();
-        let link = link?;
-        let row = row
-            .inspect_err(|error| log::warn!("playback: no musicat row for {id}: {error:#}"))
-            .ok();
-        // the upload is described by its row, an Opus copy by what the media function served
-        let served = link.copy.map(|kbps| Encoding::Opus { kbps });
-        let response = self.media.get(&link.audio).send().await.map_err(lost)?;
-        let status = response.status();
-        if !status.is_success() {
-            anyhow::bail!("musicat storage answered {status} for {id}");
-        }
-        let answered = asked.elapsed();
-        let total = response.content_length();
-        let remote = Remote::new(&response);
-        let seekable = ranged::ranges(&response);
-
-        let duration = row.as_ref().and_then(Row::length);
-        let encoding = served.or_else(|| row.as_ref().and_then(encoding));
-        let audio = match self.shelf.as_ref().filter(|_| !self.client.left()) {
-            Some(shelf) => {
-                let facts = Facts {
-                    duration_ms: duration.map(|duration| duration.as_millis() as u64),
-                    encoding,
-                    path: stored(&link.audio).to_owned(),
-                };
-                shelf.keep(id, tier, move || serde_json::to_vec(&facts).ok(), response)
+        let renewing = self
+            .replaced
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .copied();
+        let Some(tier) = renewing else {
+            let tier = tier(ask.quality);
+            if let Some(loaded) = self.recall(id, tier).await {
+                return Ok(loaded);
             }
-            None => Recording::through(response),
+            return self.fetch(id, tier, false).await;
         };
-        let mut stream = Stream::pulling(audio, total, Plain).primed().await?;
-        let prepared = Prepared::load(
-            &mut stream,
-            remote.as_ref().map(|remote| (&self.media, remote)),
-        )
-        .await?;
-        let file = seekable
-            .then(|| {
-                let renewal: Arc<dyn ranged::Renew> = Arc::new(Renewal {
-                    client: self.client.clone(),
-                    id: id.to_owned(),
-                    tier,
-                    path: stored(&link.audio).to_owned(),
-                });
-                let (media, url) = (self.media.clone(), link.audio.clone());
-                let reach = Reach::new("musicat", id, move |_| {
-                    let address = Address::new("musicat", media.clone(), url.clone());
-                    (address.renewed(renewal.clone()), Plain)
-                });
-                ranged::File::detect(&stream, reach)
-            })
-            .flatten();
-        log::info!(
-            "playback: musicat {id} asked at {tier} plays {} of {} bytes, ranges {seekable}:              link after {} ms, storage answered after {} ms, ready to decode after {} ms",
-            match link.copy {
-                Some(kbps) => format!("an opus copy at {kbps} kbps"),
-                None => "the upload".to_owned(),
+        match self.fetch(id, tier, true).await {
+            Ok(loaded) => Ok(loaded),
+            Err(error) => match self.recall(id, tier).await {
+                Some(loaded) => Ok(loaded),
+                None => Err(error),
             },
-            total.unwrap_or(0),
-            linked.as_millis(),
-            answered.as_millis(),
-            asked.elapsed().as_millis()
-        );
-        Ok(Loaded {
-            stream,
-            prepared,
-            file,
-            duration,
-            encoding,
-        })
+        }
     }
 
     fn length(&self, loaded: &Loaded) -> Option<Duration> {

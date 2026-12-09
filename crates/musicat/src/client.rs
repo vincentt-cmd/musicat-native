@@ -26,6 +26,8 @@ pub(crate) const COLUMNS: &str = "id,title,artist,album_artist,album,track_no,di
                        lossless,sample_rate,bit_depth,bitrate,explicit,year,created_at";
 /// How many rows one listing request asks for, the page Musicat Desktop reads by.
 const PAGE: usize = 1000;
+/// How many ids one lookup of tracks by id sends, which keeps its address well under any limit.
+const BY_ID: usize = 100;
 /// How long a listing is reused before the project is asked again.
 const LISTING_AGE: Duration = Duration::from_secs(60);
 /// How long before an access token runs out it is swapped for a fresh one.
@@ -259,8 +261,10 @@ impl MusicatClient {
         held.or_else(|| auth::load(slug).map(|credentials| Self::open(slug, &credentials)))
     }
 
-    /// Ends the session of the account `slug` in this process and removes every song it kept
-    /// in the cache, off the main thread. Its downloads stay, sealed under this account.
+    /// Ends the session of the account `slug` in this process and removes the songs it kept in
+    /// the cache: a keep still arriving is refused at once, and the files go off the main
+    /// thread. Other accounts' caches are not touched. Its downloads stay, sealed under this
+    /// account.
     pub fn sign_out(slug: &str) {
         let held = OPEN
             .lock()
@@ -279,13 +283,9 @@ impl MusicatClient {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+        // this account's cache alone, refused to every keep still in flight from here on
         if let Some(shelf) = shelf {
-            let forgot = std::thread::Builder::new()
-                .name("musicat-forget".into())
-                .spawn(move || shelf.forget_cache());
-            if let Err(error) = forgot {
-                log::warn!("musicat: cannot clear the cached songs: {error}");
-            }
+            shelf.forget_cache();
         }
     }
 
@@ -843,6 +843,32 @@ impl MusicApi for MusicatClient {
         Ok(self.track_of(&self.row(track_id).await?))
     }
 
+    /// Asks for the songs a hundred ids a request and fails when any request does, so a song
+    /// left out of the answer is one the account may no longer play. An id no upload could have
+    /// is never sent.
+    async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {
+        let ids: Vec<&str> = ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| upload_id(id))
+            .collect();
+        let mut found = HashMap::with_capacity(ids.len());
+        for chunk in ids.chunks(BY_ID) {
+            let rows: Vec<Row> = self
+                .rows(
+                    "tracks",
+                    &[
+                        ("select", COLUMNS.to_owned()),
+                        ("id", format!("in.({})", chunk.join(","))),
+                    ],
+                )
+                .await
+                .context("cannot look up musicat tracks")?;
+            found.extend(rows.iter().map(|row| (row.id.clone(), self.track_of(row))));
+        }
+        Ok(found)
+    }
+
     async fn playlists(&self) -> Result<Vec<Playlist>> {
         self.listed_playlists().await
     }
@@ -1071,6 +1097,14 @@ impl std::error::Error for Refused {}
 /// A request that never got an answer, without the address it went to.
 pub(crate) fn lost(error: reqwest::Error) -> anyhow::Error {
     anyhow::Error::new(error.without_url()).context("could not reach musicat")
+}
+
+/// Whether `id` has the shape of an upload's id, a uuid, so it can go into a request as it is.
+fn upload_id(id: &str) -> bool {
+    id.len() == 36
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
 }
 
 #[cfg(test)]

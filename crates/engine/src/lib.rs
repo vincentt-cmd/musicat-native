@@ -36,10 +36,12 @@ use sound::spectrum::Spectrum;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
-/// How often a download reports how far it has got.
 /// Names the cache entry a track is kept under at an ask, see [`Fetch::variant`].
 type VariantOf = Arc<dyn Fn(Ask) -> Option<String> + Send + Sync>;
+/// Names the cache entry a kept copy belongs under by its facts, see [`Fetch::kept_variant`].
+type KeptVariant = Arc<dyn Fn(&[u8]) -> Option<String> + Send + Sync>;
 
+/// How often a download reports how far it has got.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 /// How many frames the decoder hands over at a time. Small enough that a skip is heard at once,
 /// large enough that the queue is not rebuilt for every few samples.
@@ -103,6 +105,13 @@ pub trait Fetch: Send + Sync + 'static {
     /// What a track fetched at `ask` is cached under, when a whole cached copy plays with no
     /// network the way a download does. The default keeps the cache out of offline play.
     fn variant(&self, _ask: Ask) -> Option<String> {
+        None
+    }
+
+    /// What a kept copy with `facts` is cached under, the way [`variant`](Self::variant) names
+    /// the copy a fetch makes. A removed download is then moved to the cache rather than
+    /// deleted. The default deletes it.
+    fn kept_variant(&self, _facts: &[u8]) -> Option<String> {
         None
     }
 
@@ -233,6 +242,10 @@ pub fn start<F: Fetch>(
         let fetch = fetch.clone();
         Arc::new(move |ask| fetch.variant(ask))
     };
+    let kept_variant: KeptVariant = {
+        let fetch = fetch.clone();
+        Arc::new(move |facts| fetch.kept_variant(facts))
+    };
     let spawned = std::thread::Builder::new()
         .name(format!("{name}-playback"))
         .spawn(move || run(fetch, config, command_rx, events, engine_spectrum));
@@ -247,6 +260,7 @@ pub fn start<F: Fetch>(
             offline,
             ask,
             variant,
+            kept_variant,
         }),
         Box::new(Events(event_rx)),
     )
@@ -345,6 +359,7 @@ struct Handle {
     /// play from.
     ask: Mutex<Ask>,
     variant: VariantOf,
+    kept_variant: KeptVariant,
 }
 
 impl Player for Handle {
@@ -468,9 +483,23 @@ impl Player for Handle {
             || (self.variant)(ask).is_some_and(|variant| shelf.caches(&id, &variant))
     }
 
+    /// Removes the download of a track. For a provider whose cached copies play offline, the
+    /// bytes move to the cache instead, off this thread, since that rewrites the whole track.
     fn discard(&self, track_id: &TrackId) {
-        if let Some(shelf) = &self.shelf {
-            shelf.discard(&track_id.to_string());
+        let Some(shelf) = self.shelf.clone() else {
+            return;
+        };
+        let id = track_id.to_string();
+        let ask = *self.ask.lock().unwrap_or_else(PoisonError::into_inner);
+        if (self.variant)(ask).is_none() {
+            return shelf.discard(&id);
+        }
+        let kept_variant = self.kept_variant.clone();
+        let moving = std::thread::Builder::new()
+            .name("vault-demote".into())
+            .spawn(move || shelf.demote(&id, |facts| kept_variant(facts)));
+        if let Err(error) = moving {
+            log::warn!("playback: cannot move a download to the cache: {error}");
         }
     }
 }
