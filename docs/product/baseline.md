@@ -32,7 +32,7 @@ Recorded 2026-12-07. This is the baseline to keep while Musicat moves into daily
 
 ## Since this baseline
 
-On December 9, 2026 (UTC) the artist-profile backend from music-app #11 was deployed to production while that pull request stays unmerged: two migrations newer than the one above, and the `artists` Edge Function. The native side, #52, is unmerged, so the installer above does not include it. Status, evidence gaps and next steps are in the [roadmap](../ROADMAP.md#artist-profiles).
+On December 9, 2026 (UTC) the artist-profile backend from music-app #11 was deployed to production while that pull request stays unmerged: two migrations newer than the one above, and the `artists` Edge Function. The native side, musicat-native #52, is unmerged, so the installer above does not include it. Status, evidence gaps and next steps are in the [roadmap](../ROADMAP.md#artist-profiles).
 
 ## Deferred
 

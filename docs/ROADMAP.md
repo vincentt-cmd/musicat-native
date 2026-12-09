@@ -1,118 +1,92 @@
 # Musicat roadmap
 
-Updated December 9, 2026 (UTC). This is the current roadmap for the native client: what is done,
-what is open, and what each open step waits for. It records the state of pull requests and
-deployments at that date. Check GitHub and the linked records before acting on it.
+Updated December 9, 2026 (UTC). This file holds the goals, the priorities and what "done" means for
+each. Pull request and deployment state changes often, so the status column only says where things
+stood on that date and links to the record that holds the detail. Check GitHub before acting on it.
 
-Related documents:
+Two repositories are involved. Pull requests are always named with their repository, because both
+number from 1:
 
-- [Stable baseline](product/baseline.md): the installer and production backend as of
-  December 7–8, 2026, and what was deferred then.
-- [Research index](research/README.md): dated research snapshots. The
-  [December 6 roadmap draft](research/product-roadmap.md) is kept there as history.
-- Earlier roadmap and progress drafts in the unmerged documentation pull requests
-  [#10](https://github.com/vincentt-cmd/musicat-native/pull/10) (`docs/product/progress.md`,
-  `backlog.md`) and [#13](https://github.com/vincentt-cmd/musicat-native/pull/13)
-  (`docs/ROADMAP.md`, `docs/PROGRESS.md`) date from December 7 and are about 230 commits behind
-  `main`. They were not brought forward: their native-client rows describe pull requests that
-  have since merged or closed. If either is merged later, its still-relevant items belong in this
-  file rather than in a second roadmap.
+- **musicat-native** (this repository): the native client, built on Sonora.
+- **music-app** (private): the shared Supabase backend every Musicat client uses, and the legacy
+  Tauri desktop client.
+
+## Goal
+
+Make the native client a tested daily music player. Review open pull requests, fix security and
+correctness blockers, validate builds, and merge in dependency order, each merge with the owner's
+approval. Keep research and scope from growing unless a concrete blocker needs it.
 
 ## Approvals
 
-Merging a pull request, deploying, applying a production migration and turning on an optional
-production job (such as the artist library pass) each need the owner's explicit approval.
-Reviewing, rebasing, resolving routine conflicts, updating documentation and running checks do
-not need a new approval on their own. Signed-in testing and screenshots depend on what the
-environment and the available accounts allow.
+Merging a pull request, deploying, applying a production migration, changing a production setting
+and turning on an optional production job (such as the artist library pass) each need the owner's
+explicit approval. Reviewing, rebasing, resolving routine conflicts, updating documentation and
+running checks do not need a new approval on their own. Signed-in testing and screenshots depend on
+what the environment and the available accounts allow.
+
+## Priorities
+
+| # | Work | Done when | Status on December 9, 2026 |
+|---|---|---|---|
+| 1 | [Artist profiles](#artist-profiles) | Backend merged so music-app `main` matches production; native client merged; the signed-in flow run end to end; actual-app screenshots attached, or the gap accepted by the owner at merge | Backend deployed but not merged ([music-app #11](https://github.com/vincentt-cmd/music-app/pull/11)); native client a draft ([musicat-native #52](https://github.com/vincentt-cmd/musicat-native/pull/52)) |
+| 2 | Other open native pull requests | Each reviewed, its required `ci passed` check green on its latest head, screenshots for visible changes, merged with approval | See [open pull requests](https://github.com/vincentt-cmd/musicat-native/pulls) |
+| 3 | Items deferred at the [stable baseline](product/baseline.md#deferred) | Closed by a later pull request, or still listed there | Unchanged unless a later pull request closed them |
 
 ## Artist profiles
 
-Musicat owns each artist: a stable profile UUID with outside ids, song credits, sourced facts
-and reversible owner corrections. The backend is deployed; the native client is not merged.
+Musicat owns each artist: a stable profile UUID with outside ids, song credits, sourced facts and
+reversible owner corrections.
 
-| Part | Where | State on December 9, 2026 |
-|---|---|---|
-| Backend: profiles, credits, enrichment queue, `artists` Edge Function, playlist artist ids | music-app [#11](https://github.com/vincentt-cmd/music-app/pull/11) | Draft, mergeable, **not merged**. Deployed to production from `2fe2071`; the head `2665f7d` adds docs only. |
-| Deployment evidence | [Deployment record on #11](https://github.com/vincentt-cmd/music-app/pull/11#issuecomment-7541435160) | Migrations, function, settings, backfill, smoke checks and rollback. |
-| Native: artist page, routing, playlist artist ids, privacy docs | musicat-native [#52](https://github.com/vincentt-cmd/musicat-native/pull/52) | Draft, **not merged**, conflicting with `main` in `CHANGELOG.md`. Head `a27f13c6`. Not in any release; whether an installed build contains it has not been checked. |
+### Scope
 
-### Done
+- Free sources only: MusicBrainz, then a Wikidata item that links back to the same MusicBrainz id,
+  then English Wikipedia and Commons images. Each fact keeps its source and licence. No Apple Music
+  or Last.fm enrichment.
+- A shared name never establishes identity. Automatic linking needs clear song, ISRC or YouTube
+  channel evidence weighed against every same-named rival; anything unclear goes to the owner as
+  candidates, and owner decisions prevail. The exact rules live in music-app #11's
+  `supabase/functions/artists/match.ts`.
+- A private song takes part only when outside lookup is allowed for it (shared OR
+  `allow_external_lookup`), on every enrichment path. What leaves the app and the server is
+  described in [PRIVACY.md](PRIVACY.md) and the [outbound audit](product/outbound-audit.md); the
+  versions that cover artist profiles are in musicat-native #52 until it merges.
 
-Backend (deployed, unmerged):
+### Status
 
-- Free sources only: MusicBrainz, then a Wikidata item that links back to the same MBID, then
-  English Wikipedia and Commons images. Each fact keeps its source and licence.
-- Stable artist UUIDs with source-id mappings; owner overrides and rejections are recorded and
-  reversible.
-- Automatic linking needs clear evidence, weighed against every same-named MusicBrainz artist:
-  an exact ISRC or YouTube channel id; one song only that candidate has, with no album needed; a
-  title other candidates share, told apart by the song's album or length; or, with no song
-  evidence, at least two of the library's album titles. A name alone never links, ties go to the
-  owner as candidates, and same-named artists stay separate (rules in #11's
-  `supabase/functions/artists/match.ts`).
-- Private songs take part only when outside lookup is allowed for them (shared OR
-  `allow_external_lookup`). The same rule applies when an artist is opened, when the owner runs
-  the work by hand and to the background pass. A consent preflight ran before backfill.
-- Live state at deployment (from the record): `artists` function v1, `artist_enrichment =
-  'opened'`, `artist_autolink = true`, library pass off, no `musicat-artists` cron; 563 artists,
-  22,712 credits, 11,356 tracks, all shared. Two artists enriched, one waiting for owner review.
-- Local `npm run check:backend` passed (reported on #11).
+| Part | State on December 9, 2026 | Evidence | Next action |
+|---|---|---|---|
+| Backend (music-app #11) | Deployed to production from `2fe2071`; draft, **not merged** | [Deployment record](https://github.com/vincentt-cmd/music-app/pull/11#issuecomment-7541435160) | Review, then merge with owner approval |
+| Native client (musicat-native #52) | Draft, **not merged**, conflicts with `main` in `CHANGELOG.md`; in no release; installed builds not checked | Pull request diff | Rebase, review, run `ci passed` on the new head, merge with owner approval |
+| Signed-in end to end | **Not run**: no user token was available | Database side checked as owner and listener (deployment record) | Run once a token is available |
+| Screenshots | **None**. The old "backend undeployed" blocker is resolved; no isolated signed-in capture route exists | None | Capture once a route exists, or leave the gap to the owner at merge |
+| Original title and right-click symptom | Not reproduced | None | Reproduce or close |
 
-Native (#52, unmerged):
-
-- The artist page opens at once and fills the profile and catalogue progressively, from a cache
-  of read profiles that is cleared when the account changes.
-- Musicat artists route by profile UUID. YouTube Music artist ids are kept through playlist save
-  and reload.
-- The page takes its title from the profile and falls back to the profile portrait.
-- #52's `docs/PRIVACY.md` and `docs/product/outbound-audit.md` describe the server-side lookups.
-  Those updates reach `main` only with #52.
-
-### Remaining
-
-1. Review #11 and merge it (owner approval), so music-app `main` matches what is deployed.
-2. Rebase #52 onto `main` to clear the `CHANGELOG.md` conflict, then review it. Its required
-   `ci passed` check has not reported, so it has to run on the rebased head. Merging needs owner
-   approval.
-3. Run the signed-in flow end to end: the profile endpoint through the function and the artist
-   page in the app.
-4. Capture actual-app screenshots for #52.
+The backend's operational detail (live migration versions, settings, how to stop enrichment and
+roll back) is in music-app's `AGENTS.md` and `docs/DEPLOYMENT.md`. `docs/DEPLOYMENT.md` exists only
+on music-app #11's branch until it merges. Do not reapply the artist migrations or the superseded
+pre-deployment patch; that file says why.
 
 ### Not built
 
-- Owner review UI for candidates, overrides and rejections. Today these are handled through the
-  backend.
+- Owner review UI for candidates, overrides and rejections. Today these go through the backend.
 - Hover prefetch of artist profiles.
 
 ### Optional
 
-- Turn on the library pass (`artist_library_pass(true)`) to enrich artists nobody has opened.
-  Needs owner approval. `artist_enrichment = 'off'` stops every outside lookup.
+- Turn on the library pass (`artist_library_pass(true)`) to enrich artists nobody has opened. Needs
+  owner approval.
 
-### Evidence gaps
+## History
 
-- **Signed-in end to end:** not run, because no user token was available. The database side was
-  checked as owner and as listener.
-- **Screenshots:** none. The earlier blocker, an undeployed backend, is resolved. What is
-  missing now is an isolated signed-in capture route.
-- **Original symptom:** the artist title and right-click problem that started this work has not
-  been reproduced.
-- **Hosted CI:** on #11, "Edge functions and database" did not start because of GitHub billing.
-  That is neither a pass nor a test failure; the local check above is the evidence. Native
-  Actions run in this public repository and are separate from the private backend checks and
-  from Supabase runtime jobs. CodeRabbit is advisory.
+Earlier plans are kept as dated evidence, not as current tasks:
 
-### Do not replay
-
-- Live migration versions are `20261209051940` (`artist_profiles`) and `20261209052011`
-  (`playlist_artist_ids`). The files in #11 are named `20261209000000` and `20261209010000`. Do
-  not reapply them under the file names.
-- The pre-deployment patch kept outside the repositories (`musicat-patches/artist-profiles`) is
-  superseded by #11 at `2fe2071`; a `SUPERSEDED.md` there says so. Do not apply it.
-
-## Other open work
-
-Items deferred at the [stable baseline](product/baseline.md#deferred) still stand unless a later
-pull request closed them. Open pull requests are listed at
-<https://github.com/vincentt-cmd/musicat-native/pulls>.
+- [Stable baseline](product/baseline.md): the installer and production backend as of December 7–8.
+- [December 6 roadmap draft](research/product-roadmap.md), listed in the
+  [research index](research/README.md).
+- Unmerged December 7 drafts, about 230 commits behind `main`: musicat-native
+  [#10](https://github.com/vincentt-cmd/musicat-native/pull/10) (`docs/product/progress.md`,
+  `backlog.md`) and musicat-native [#13](https://github.com/vincentt-cmd/musicat-native/pull/13)
+  (`docs/ROADMAP.md`, `docs/PROGRESS.md`). Their native-client rows describe pull requests that
+  have since merged or closed. If either is merged later, its still-relevant items move into this
+  file rather than forming a second roadmap.

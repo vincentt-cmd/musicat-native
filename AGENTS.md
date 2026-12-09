@@ -255,6 +255,25 @@ line saying what someone using Sonora can now do, since the notes are posted to 
 implementation details and any work no user can observe. Cutting a release is the
 `release-sonora` skill.
 
+## Musicat documents: reading order
+
+Before Musicat product, backend or release work, read in this order and stop at what the task needs:
+
+1. This file, for the working rules.
+2. [docs/ROADMAP.md](docs/ROADMAP.md): goals, priorities, done criteria and dated status links.
+   Until musicat-native #60 merges it exists only on the `docs/artist-profiles-roadmap` branch.
+3. The runbook for the area: [docs/PRIVACY.md](docs/PRIVACY.md) and the
+   [outbound audit](docs/product/outbound-audit.md) for anything that sends data out (the artist
+   profile versions are on musicat-native #52's branch until it merges);
+   [docs/product/baseline.md](docs/product/baseline.md) for the installer and release baseline;
+   music-app's `AGENTS.md` and `docs/DEPLOYMENT.md` for the backend (`docs/DEPLOYMENT.md` is on
+   music-app #11's `artist-profiles` branch until it merges).
+4. The [research index](docs/research/README.md), as dated history.
+
+Name a pull request with its repository (musicat-native #52, music-app #11), since both number
+from 1. A file that exists only on an unmerged branch is read from that branch, never assumed to
+be on `main`. Current code and the deployment record outrank any status written in a document.
+
 ## Musicat lyrics research
 
 Before changing lyrics lookup, provider integrations, matching, timing formats, or the lyrics backend/renderer, read [provider integration research](docs/research/lyrics/provider-integrations.md). Build on the existing findings rather than repeating research. Treat the document as a dated research handoff, not a verified live API contract; recheck endpoints, access terms, and source code before implementation. Preserve native timing, exact-recording validation, provenance, and owner corrections. Distinguish verified findings from assumptions, and update the research document with significant new evidence, source references, benchmark results, and unresolved questions. Do not commit credentials or raw copyrighted lyrics payloads.
