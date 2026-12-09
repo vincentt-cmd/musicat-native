@@ -146,6 +146,9 @@ pub struct Detail {
     reload_after_order: bool,
     /// Where the open playlist is kept between visits.
     kept: Option<Kept>,
+    /// Where the load under way keeps the playlist once it is whole: a handle made as the load
+    /// started, so a drop while it ran turns its rows away rather than keeping them again.
+    loading_kept: Option<Kept>,
     /// Reads the kept playlist while the provider's is on its way.
     restoring: Option<Task<()>>,
     /// Whether the page shows the kept playlist while the provider's is on its way. The
@@ -171,7 +174,8 @@ impl Detail {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedOut => {
                 // what the account kept goes with it, and nothing still on its way lands after
-                if let Some(kept) = this.kept.take() {
+                let handles = (this.kept.take(), this.loading_kept.take());
+                if let Some(kept) = handles.0.or(handles.1) {
                     let forget = crate::kept_pages::forget(Some(kept.scope().to_owned()));
                     drop(this.io.spawn_blocking(forget));
                 }
@@ -351,6 +355,7 @@ impl Detail {
             release_tries: 0,
             reload_after_order: false,
             kept: None,
+            loading_kept: None,
             restoring: None,
             restored: false,
             stale: false,
@@ -860,12 +865,14 @@ impl Detail {
         self.loaded = true;
     }
 
-    /// Keeps the open playlist for the next visit once every row of it came from the provider.
+    /// Keeps the open playlist for the next visit once every row of it came from the provider,
+    /// through the handle its load started with.
     fn keep_complete(&self, cx: &App) {
         if !self.playlist_tracks_complete() {
             return;
         }
-        let (Some(kept), Some(playlist)) = (self.kept.clone(), self.playlist.clone()) else {
+        let (Some(kept), Some(playlist)) = (self.loading_kept.clone(), self.playlist.clone())
+        else {
             return;
         };
         if self.id.as_ref() != Some(&playlist.id) {
@@ -885,7 +892,8 @@ impl Detail {
         if let Some(kept) = Kept::playlist(session, id) {
             drop(self.io.spawn_blocking(kept.forget()));
         }
-        // the open page is kept again through a handle made after the drop
+        // the open page is read through a handle made after the drop, and kept again once a load
+        // started after it is whole
         if self.id.as_ref() == Some(id) && self.kept.is_some() {
             self.kept = Kept::playlist(session, id);
         }
@@ -907,6 +915,10 @@ impl Detail {
 
         self.loading = true;
         self.error = None;
+        self.loading_kept = match kind {
+            Collection::Playlist => Kept::playlist(self.session.read(cx), &id),
+            Collection::Album => None,
+        };
         cx.notify();
 
         let local = id
@@ -1142,6 +1154,7 @@ impl Detail {
         self.restoring = None;
         // a page's handle names that page alone, so the next page never writes through it
         self.kept = None;
+        self.loading_kept = None;
         self.restored = false;
         self.stale = false;
         self.kept_listed = false;
