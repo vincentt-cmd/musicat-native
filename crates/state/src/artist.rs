@@ -39,6 +39,7 @@ pub struct ArtistDetail {
     filling_request: Option<AbortHandle>,
     /// The quiet reload of the page once the countdown of its upcoming release ends.
     release: Option<Task<()>>,
+    release_request: Option<AbortHandle>,
     /// The provider's own profile of the artist, for a provider that keeps one, filled in
     /// beside the overview and never holding it up.
     dossier: Option<Arc<ArtistDossier>>,
@@ -73,10 +74,21 @@ impl ArtistDetail {
                     cx.notify();
                 }
             }
-            SessionEvent::Reconnected => {}
-            // Offline sends nothing, so a profile ask still waiting stops while the one on
+            // A streaming page that offline stopped before its overview landed asks again.
+            SessionEvent::Reconnected => {
+                if let Some(id) = this.id.clone().filter(|id| !id.is_local())
+                    && this.artist.is_none()
+                    && !this.loading
+                {
+                    this.open(&id, cx);
+                }
+            }
+            // Offline sends nothing, so every streaming ask still waiting stops while what is on
             // screen stays.
-            SessionEvent::WentOffline => this.stop_dossier(),
+            SessionEvent::WentOffline => {
+                this.stop_streaming();
+                cx.notify();
+            }
             SessionEvent::LocalChanged => {
                 if let Some(id) = this.id.clone().filter(ItemId::is_local) {
                     this.clear();
@@ -116,6 +128,7 @@ impl ArtistDetail {
             filling: false,
             fill: None,
             filling_request: None,
+            release_request: None,
             release: None,
             dossier: None,
             dossier_task: None,
@@ -351,6 +364,7 @@ impl ArtistDetail {
                 anyhow::Ok((artist, catalogue))
             }
         });
+        self.release_request = Some(request.abort_handle());
         self.release = Some(cx.spawn(async move |this, cx| {
             let loaded = join(request).await;
 
@@ -521,6 +535,31 @@ impl ArtistDetail {
         }
     }
 
+    /// Stops every ask a streaming page still has out, the overview, its discography, a
+    /// release reload and the profile, and keeps whatever already landed on screen. A local
+    /// page reads no network and keeps loading.
+    fn stop_streaming(&mut self) {
+        self.stop_dossier();
+        if self.id.as_ref().is_none_or(ItemId::is_local) {
+            return;
+        }
+        self.task = None;
+        self.fill = None;
+        self.release = None;
+        for request in [
+            self.request.take(),
+            self.filling_request.take(),
+            self.release_request.take(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            request.abort();
+        }
+        self.loading = false;
+        self.filling = false;
+    }
+
     fn clear(&mut self) {
         self.task = None;
         self.fill = None;
@@ -530,6 +569,7 @@ impl ArtistDetail {
         for request in [
             self.request.take(),
             self.filling_request.take(),
+            self.release_request.take(),
             self.dossier_request.take(),
         ]
         .into_iter()

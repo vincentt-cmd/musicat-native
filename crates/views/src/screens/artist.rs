@@ -1603,13 +1603,15 @@ fn profile_details(
                     .gap_1()
                     .children(dossier.links.iter().enumerate().map(|(at, link)| {
                         let url = link.url.clone();
+                        // Keyed by the address, so a link the profile gains later never takes
+                        // over the identity of one already shown.
                         div()
-                            .id(("artist-about-link-item", at))
+                            .id(SharedString::from(format!("artist-about-link-item-{url}")))
                             .role(Role::ListItem)
                             .aria_position_in_set(at + 1)
                             .aria_size_of_set(count)
                             .child(
-                                Button::new(("artist-about-link", at))
+                                Button::new(SharedString::from(format!("artist-about-link-{url}")))
                                     .label(link_label(&link.kind, &link.url))
                                     .ghost()
                                     .small()
