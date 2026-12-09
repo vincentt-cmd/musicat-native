@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -951,6 +951,7 @@ impl Playback {
         let keep_tracks = settings.read(cx).keep_tracks();
         let cache_gb = settings.read(cx).cache_gb();
         let vault = Arc::new(Vault::standard(crate::vault::bytes(cache_gb)));
+        vault.share();
         vault.set_caching(keep_tracks);
         let unlock = crate::vault::unlock(vault.clone(), cx);
         let (equalizer, meter) = (equalizer.read(cx).reader(), equalizer.read(cx).meter());
@@ -3372,9 +3373,9 @@ impl Playback {
         ));
     }
 
-    /// Asks the account that signed in about a queue restored offline, and drops the songs it
-    /// may no longer play, showing the rest as it has them now. An unanswered check is asked
-    /// again at the next sign-in.
+    /// Asks the account that signed in about a queue restored offline, showing its songs as the
+    /// account has them now, and drops the ones it may no longer play when the provider's
+    /// answers are whole. An unanswered check is asked again at the next sign-in.
     fn vet(&mut self, cx: &mut Context<Self>) {
         if !self.unvetted || self.vetting.is_some() {
             return;
@@ -3396,6 +3397,7 @@ impl Playback {
         if asked.is_empty() {
             return;
         }
+        let checked: HashSet<String> = asked.iter().cloned().collect();
         self.vetting = Some(Io::global(cx).load(
             async move { client.tracks_by_id(&asked).await },
             move |this: &mut Self, read, cx| {
@@ -3404,7 +3406,9 @@ impl Playback {
                 if session.account_id() != account {
                     return;
                 }
-                // an empty answer is a failure unless the provider's answers are whole
+                // Only a provider whose answers are whole says a song is gone by leaving it
+                // out; any other may have failed to look it up. A song queued since the check
+                // was asked is not in it either way.
                 let whole = session.answers_whole();
                 match read {
                     Ok(read) if whole || !read.is_empty() => {
@@ -3413,7 +3417,12 @@ impl Playback {
                             .read(cx)
                             .ids()
                             .into_iter()
-                            .filter(|id| id.provider().is_some_and(|song| !read.contains_key(song)))
+                            .filter(|_| whole)
+                            .filter(|id| {
+                                id.provider().is_some_and(|song| {
+                                    checked.contains(song) && !read.contains_key(song)
+                                })
+                            })
                             .collect();
                         this.queue.update(cx, |queue, cx| {
                             queue.refresh(|id| read.get(&id.to_string()), cx)

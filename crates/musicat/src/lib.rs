@@ -111,7 +111,7 @@ impl MusicProvider for MusicatProvider {
     /// Plays the kept songs of the account whose sign-in is stored, and no other account's,
     /// while the project is out of reach.
     fn offline_playback(&self) -> Option<Arc<dyn PlaybackFactory>> {
-        MusicatClient::kept(SLUG).map(playback::factory)
+        MusicatClient::kept(SLUG).map(|client| playback::factory(client, false))
     }
 
     /// Opens the kept sign-in. A project that is only out of reach keeps the account, and one
@@ -185,7 +185,7 @@ fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSessio
             .fact(Downloads)
             .fact(WholeAnswers),
         api: Arc::new(client.clone()),
-        playback: playback::factory(client),
+        playback: playback::factory(client, true),
         shape: Shape::Catalog(Catalog::Fixed),
         authenticated: true,
     }

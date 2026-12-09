@@ -90,13 +90,16 @@ struct Facts {
 }
 
 /// Starts the playback engine for a session, signed in or played offline from the kept
-/// sign-in. Tracks are kept on the shelf of the account the client is for.
-pub fn factory(client: MusicatClient) -> Arc<dyn PlaybackFactory> {
+/// sign-in. Tracks are kept on the shelf of the account the client is for. Only an engine that
+/// is `online` asks the media function about kept copies as they play, so one started offline,
+/// offline mode included, never reaches the network for a kept song.
+pub fn factory(client: MusicatClient, online: bool) -> Arc<dyn PlaybackFactory> {
     engine::factory(move |config| Musicat {
         client: client.clone(),
         media: ranged::media("musicat", || client.http().clone()),
         shelf: client.shelf_in(config.vault.as_ref()),
         replaced: Arc::default(),
+        online,
     })
 }
 
@@ -110,6 +113,8 @@ struct Musicat {
     /// The downloads the media function now serves from another file, with the tier each was
     /// downloaded at. The next play fetches that file and keeps it as the download.
     replaced: Replaced,
+    /// Whether this engine runs for a signed-in session, which may ask about kept copies.
+    online: bool,
 }
 
 /// Downloads to fetch again, by track id, with the tier to fetch them at.
@@ -143,7 +148,9 @@ impl Musicat {
             false => Some(tier),
         };
         log::debug!("playback: musicat {id} started from the vault at {kept:?}");
-        self.recheck(shelf.clone(), id, tier, kept, facts.path, pinned);
+        if self.online {
+            self.recheck(shelf.clone(), id, tier, kept, facts.path, pinned);
+        }
         Some(Loaded {
             stream,
             prepared,
@@ -235,7 +242,13 @@ impl Musicat {
                 // the newer file lands as the download, and stops being owed once it is whole
                 let replaced = self.replaced.clone();
                 let owed = id.to_owned();
+                let client = self.client.clone();
+                // Signing out marks the client before it clears the cache, so a keep that began
+                // after the clear sees the mark here and is not kept.
                 let describe = move || {
+                    if client.left() {
+                        return None;
+                    }
                     if renew {
                         replaced
                             .lock()

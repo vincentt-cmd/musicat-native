@@ -39,7 +39,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::mem::DropGuard;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -76,6 +76,9 @@ const HEAD: usize = 64;
 /// How long a lookup made before the vault has its key waits for it. Reading the keychain takes
 /// milliseconds, so this only runs out while the keychain is prompting or stuck.
 const UNLOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// The vault the app plays through, see [`Vault::share`].
+static SHARED: Mutex<Weak<Vault>> = Mutex::new(Weak::new());
 
 /// Answers the facts a provider keeps beside a track once the whole track has arrived, or
 /// `None` when the provider cannot vouch that it has.
@@ -151,6 +154,20 @@ impl Vault {
     /// `$XDG_DATA_HOME/sonora/downloads`.
     pub fn standard(limit: u64) -> Self {
         Self::new(standard_root(), pinned_root(), limit)
+    }
+
+    /// Makes this the vault [`shared`](Self::shared) answers, for the app's own vault.
+    pub fn share(self: &Arc<Self>) {
+        *SHARED.lock().unwrap_or_else(|held| held.into_inner()) = Arc::downgrade(self);
+    }
+
+    /// The app's vault, for a provider that reaches its kept tracks with no engine running, as
+    /// signing out does after a run that never started one. `None` before the app made it.
+    pub fn shared() -> Option<Arc<Self>> {
+        SHARED
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .upgrade()
     }
 
     /// Changes how much the cache may hold. A lower limit evicts the least recently played

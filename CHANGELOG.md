@@ -9,7 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Musicat songs you played are kept on this computer, so they play again with no download and play offline. Signing out clears the songs kept for your account, and a song removed from the library is let go once you are back online.
+- Musicat songs you played are kept on this computer, so they play again with no download and play offline. Signing out clears the songs kept for your account, and a song removed from the library is let go the next time it plays online.
 - Download Musicat songs, albums and playlists to keep them whatever the cache size. A song downloaded on its own and within an album or playlist stays until every one of those downloads is removed, then stays in the cache like any song you played. A downloaded playlist follows the songs added to it or taken out, a downloaded song whose file was replaced is downloaded again the next time it plays online, and each Musicat account on a computer has its own downloads.
 - Starting Musicat with no connection brings back the queue you left, so the songs kept on this computer can be played again. The queue is checked with your account once you are back online.
 - Close a running Musicat from the command line with `quit`, which saves your queue and settings just like Quit in the app.

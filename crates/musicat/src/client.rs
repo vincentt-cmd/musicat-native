@@ -132,9 +132,10 @@ struct Served {
     kbps: Option<u32>,
 }
 
+/// What `play-batch` answers. `links` is required, so an answer without it is an error rather
+/// than one that serves nothing.
 #[derive(Deserialize)]
 struct Links {
-    #[serde(default)]
     links: HashMap<String, Served>,
 }
 
@@ -266,12 +267,8 @@ impl MusicatClient {
     /// thread. Other accounts' caches are not touched. Its downloads stay, sealed under this
     /// account.
     pub fn sign_out(slug: &str) {
-        let held = OPEN
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .find(|(held, _)| held == slug)
-            .map(|(_, client)| client.clone());
+        // the kept sign-in names the account when this run never opened it
+        let held = Self::kept(slug);
         Self::close(slug);
         let Some(client) = held else {
             return;
@@ -282,7 +279,11 @@ impl MusicatClient {
             .shelf
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take();
+            .take()
+            .or_else(|| {
+                music::vault::Vault::shared()
+                    .map(|vault| vault.shelf("musicat").within(client.identity()))
+            });
         // this account's cache alone, refused to every keep still in flight from here on
         if let Some(shelf) = shelf {
             shelf.forget_cache();
