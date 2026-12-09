@@ -3,6 +3,8 @@
 //! the app already holds for the account. The name and picture come from the Musicat account and
 //! cannot be changed from here, so the dialog leads to the Account category of settings instead.
 
+use std::collections::HashSet;
+
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, FontWeight, Global, SharedString, Window, div};
 use i18n::t;
@@ -229,7 +231,15 @@ impl ProfileDialog {
     fn recent(&self, cx: &mut Context<Self>) -> AnyElement {
         let history = Sonora::global(cx).history.read(cx);
         let card = InfoCard::new(t!("profile-recent")).spoken("profile-recent-card");
-        let tracks: Vec<Track> = history.tracks().iter().take(LISTED).cloned().collect();
+        // a song played twice lists once, at its latest play, so every card keeps its own id
+        let mut seen = HashSet::new();
+        let tracks: Vec<Track> = history
+            .tracks()
+            .iter()
+            .filter(|track| track.id.as_ref().is_none_or(|id| seen.insert(id.clone())))
+            .take(LISTED)
+            .cloned()
+            .collect();
         let rows = match (history.state(), tracks.is_empty()) {
             (_, false) => {
                 let count = tracks.len();
