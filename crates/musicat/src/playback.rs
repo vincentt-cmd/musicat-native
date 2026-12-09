@@ -167,12 +167,7 @@ impl Fetch for Musicat {
             .inspect_err(|error| log::warn!("playback: no musicat row for {id}: {error:#}"))
             .ok();
         // the upload is described by its row, an Opus copy by what the media function served
-        let served = match link.original {
-            true => None,
-            false => Some(Encoding::Opus {
-                kbps: link.kbps.unwrap_or(0),
-            }),
-        };
+        let served = link.copy.map(|kbps| Encoding::Opus { kbps });
         let response = self.media.get(&link.audio).send().await.map_err(lost)?;
         let status = response.status();
         if !status.is_success() {
@@ -209,7 +204,7 @@ impl Fetch for Musicat {
             .flatten();
         log::info!(
             "playback: musicat {id} asked at {tier} plays {} of {} bytes, ranges {seekable}:              link after {} ms, storage answered after {} ms, ready to decode after {} ms",
-            match link.kbps.filter(|_| !link.original) {
+            match link.copy {
                 Some(kbps) => format!("an opus copy at {kbps} kbps"),
                 None => "the upload".to_owned(),
             },

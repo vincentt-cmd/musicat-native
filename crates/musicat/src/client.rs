@@ -93,22 +93,29 @@ pub(crate) struct Row {
 
 /// Where one track plays from, as the media function's `play-batch` answers. Both addresses are
 /// signed and stop working after six hours.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug)]
 pub(crate) struct Link {
     pub audio: String,
-    /// Whether `audio` is the upload itself rather than an Opus copy of it. The media function
-    /// calls this `lossless`, though the upload can be a lossy file.
-    #[serde(default, rename = "lossless")]
-    pub original: bool,
-    /// The bit rate of the Opus copy `audio` is, in kilobits a second. `None` for the upload.
+    /// The bit rate of the Opus copy `audio` is, in kilobits a second, or `None` when `audio` is
+    /// the upload itself.
+    pub copy: Option<u32>,
+}
+
+/// One link as the media function writes it, checked into a [`Link`] by [`Client::link`].
+#[derive(Deserialize)]
+struct Served {
+    audio: String,
+    /// Whether `audio` is the upload rather than an Opus copy. The media function calls the
+    /// upload `lossless`, though it can be a lossy file.
+    lossless: bool,
     #[serde(default)]
-    pub kbps: Option<u32>,
+    kbps: Option<u32>,
 }
 
 #[derive(Deserialize)]
 struct Links {
     #[serde(default)]
-    links: HashMap<String, Link>,
+    links: HashMap<String, Served>,
 }
 
 /// What Supabase Auth answers a sign-in or a refresh with.
@@ -452,10 +459,21 @@ impl MusicatClient {
             .json()
             .await
             .context("cannot read the musicat links")?;
-        answer
+        let served = answer
             .links
             .remove(id)
-            .with_context(|| format!("musicat has no track {id}, or it is not shared"))
+            .with_context(|| format!("musicat has no track {id}, or it is not shared"))?;
+        let copy = match (served.lossless, served.kbps) {
+            (true, _) => None,
+            (false, Some(kbps)) if kbps > 0 => Some(kbps),
+            (false, _) => {
+                anyhow::bail!("musicat served a copy of {id} at {tier} without its bit rate")
+            }
+        };
+        Ok(Link {
+            audio: served.audio,
+            copy,
+        })
     }
 
     /// Every track the account may see, in the order of their ids, read a page at a time.
