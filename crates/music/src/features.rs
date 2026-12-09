@@ -367,31 +367,6 @@ pub trait LibraryUploads: Send + Sync {
     async fn commit(&self, commit: UploadCommit<'_>) -> Result<Committed>;
 }
 
-/// The owner's private songs, the ones only the owner can see and play, as counted at one
-/// moment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PrivateSongs {
-    pub count: u64,
-    /// When the newest of them reached the library. A share goes no further than this, so a
-    /// song uploaded after the count stays as it is. `None` when there are none.
-    pub newest: Option<jiff::Timestamp>,
-}
-
-/// The owner shares the songs only they can play with every other account signed in to the
-/// library, never with anyone signed out. Only the owner is offered this, and the service
-/// checks it again on every request.
-#[async_trait]
-pub trait LibrarySharing: Send + Sync {
-    /// How many of the owner's songs are private now, read from the service rather than from
-    /// any list kept here.
-    async fn private_songs(&self) -> Result<PrivateSongs>;
-
-    /// Shares, in one change, every private song that reached the library by `through`, and
-    /// answers how many the service says it changed. A song made private since the count is
-    /// shared with them, and one uploaded since is left private.
-    async fn share_private_songs(&self, through: jiff::Timestamp) -> Result<u64>;
-}
-
 /// The service marks songs made by AI, so the queue can leave them out when the listener asks
 /// for that.
 #[async_trait]
@@ -501,7 +476,6 @@ impl Feature for dyn FileDeletion {}
 impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
 impl Feature for dyn LibraryUploads {}
-impl Feature for dyn LibrarySharing {}
 impl Feature for dyn AiMarks {}
 impl Feature for dyn Invites {}
 impl Feature for dyn AccountSecurity {}

@@ -10,12 +10,9 @@ use gpui::{
 };
 use i18n::t;
 use router::{Destination, SettingsPage, navigate};
-use state::{
-    Decision, Halt, Match, ShareOutcome, Sonora, Step, UploadFailure, UploadItem, Uploads, Verdict,
-};
+use state::{Decision, Halt, Match, Sonora, Step, UploadFailure, UploadItem, Uploads, Verdict};
 use ui::{ActiveTheme as _, Artwork, Button, Label, Perch, TabBar, Text, Tipped as _};
 
-use super::rows::Row;
 use super::{Group, SettingsView, Slot};
 use crate::shared::row_button::RowButton as _;
 
@@ -53,77 +50,12 @@ pub(super) struct UploadAlbums {
 }
 
 impl SettingsView {
-    /// Studio's library section: the row that opens the uploads, for an account that may upload,
-    /// and the one that shares its private songs, for an account that may share them.
+    /// Studio's library section: the row that opens the uploads, for an account that may upload.
     pub(super) fn manage_library_groups(&self, cx: &App) -> Vec<Group> {
-        let shares = Sonora::global(cx).sharing.read(cx).available(cx);
-        let rows = [
-            uploads_open(cx).then_some(Slot::UploadsLink),
-            shares.then_some(Slot::ShareLibrary),
-        ];
-        match rows.iter().any(Option::is_some) {
-            true => vec![Group::new("settings-group-library").rows(rows.into_iter().flatten())],
+        match uploads_open(cx) {
+            true => vec![Group::new("settings-group-library").rows([Slot::UploadsLink])],
             false => Vec::new(),
         }
-    }
-
-    /// How many songs only the owner can play, and the one button that shares them all with
-    /// every other signed-in account. The count is the service's, and the line under the title
-    /// says who will hear them before the button is pressed.
-    pub(super) fn share_library_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let entity = Sonora::global(cx).sharing.clone();
-        let sharing = entity.read(cx);
-        let count = sharing.counted().map(|counted| counted.count);
-        let status = match (sharing.outcome(), sharing.sharing()) {
-            (_, true) => t!("settings-share-library-sharing"),
-            (Some(ShareOutcome::Shared(shared)), false) => {
-                t!("settings-share-library-shared", count = shared)
-            }
-            (Some(ShareOutcome::Unchanged), false) => t!("settings-share-library-unchanged"),
-            (Some(ShareOutcome::Failed), false) => t!("settings-share-library-failed"),
-            (None, false) => match (count, sharing.counting(), sharing.count_failed()) {
-                (_, true, _) => t!("settings-share-library-counting"),
-                (_, false, true) => t!("settings-share-library-count-failed"),
-                (Some(0), false, false) => t!("settings-share-library-none"),
-                (Some(count), false, false) => {
-                    t!("settings-share-library-private", count = count)
-                }
-                (None, false, false) => t!("settings-share-library-counting"),
-            },
-        };
-        let control = match (sharing.count_failed() && !sharing.counting(), count) {
-            (true, _) => Button::new("share-library-recount")
-                .outline()
-                .small()
-                .label(t!("settings-share-library-recount"))
-                .on_click(move |_, _, cx| {
-                    Sonora::global(cx)
-                        .sharing
-                        .clone()
-                        .update(cx, |sharing, cx| sharing.recount(cx));
-                })
-                .into_any_element(),
-            (false, Some(count)) if count > 0 || sharing.sharing() => {
-                let label = match sharing.sharing() {
-                    true => t!("settings-share-library-sharing"),
-                    false => t!("settings-share-library-button", count = count),
-                };
-                Button::new("share-library")
-                    .outline()
-                    .small()
-                    .label(label)
-                    .disabled(!sharing.can_share())
-                    .on_click(move |_, _, cx| {
-                        entity.update(cx, |sharing, cx| sharing.share(cx));
-                    })
-                    .into_any_element()
-            }
-            _ => div().into_any_element(),
-        };
-        Row::new(t!("settings-share-library"), control)
-            .detail(t!("settings-share-library-detail"))
-            .status(status)
-            .into_any_element()
     }
 
     pub(super) fn uploads_groups(&self, cx: &App) -> Vec<Group> {

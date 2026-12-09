@@ -1,8 +1,8 @@
 //! The owner's uploads into the Musicat library, the way Musicat Desktop makes them: a signed
 //! link from the media function for each file, the original bytes sent there untouched, then one
 //! `tracks` row once the files are in place. The media function signs links for the owner alone,
-//! and row-level security lets only the owner write `tracks`. A new row never names `shared`, so
-//! the column's default keeps the song private.
+//! and row-level security lets only the owner write `tracks`. Every song in the library is shared
+//! with signed-in listeners, so a new row says so itself rather than rely on the column's default.
 
 use std::fs::File;
 use std::io::{self, BufReader, Read};
@@ -222,6 +222,7 @@ impl LibraryUploads for MusicatClient {
             "cover_key": commit.cover_key,
             "lyrics": file.lyrics,
             "content_sha256": file.sha256,
+            "shared": true,
         });
         let written = self
             .send(
