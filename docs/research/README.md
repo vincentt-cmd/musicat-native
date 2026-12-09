@@ -22,9 +22,18 @@ Read the relevant documents before planning or implementation. These are dated r
 | [SoundCloud branch review](soundcloud-branch.md) | Upstream's unmerged SoundCloud provider and its compatibility |
 | [Reconciliation plan](reconciliation-plan.md) | December 7 plan for the open PRs and divergent branches; the PRs it names have since merged or closed |
 | [Architecture review roadmap](architecture-review-roadmap.md) and [progress log](architecture-review-progress.md) | Archived December 7 roadmap (decision gates A–D, comparisons owed) and the review's log, including where the paused benchmark stopped |
-| [Architecture synthesis](architecture-synthesis.md) | December 7 consolidation of the six research reports below (proposals, not decisions) |
-| [Local-first sync](local-first-sync.md), [Recording identity](recording-identity.md), [Backend](backend-architecture.md) | December 7 research feeding ADRs 0008, 0009, 0005 and 0007 |
-| [Audio playback](audio-playback.md), [Recommendations](recommendations.md), [Listen Together](listen-together.md) | December 7 research kept for later milestones |
+| [Architecture synthesis](architecture-synthesis.md) | December 7 umbrella proposal: invariants, decision register, parallel tracks. Proposed, not accepted |
+| [Architecture reconciliation](architecture-reconciliation.md) | The synthesis read against the records and the code: conflicts, missing dependencies, what Sonora already has, what to leave out |
+| [Recording identity](recording-identity.md) | Work, recording, version, release and asset vocabulary; MusicBrainz, Chromaprint, AcoustID, beets, Music Assistant |
+| [Local-first sync](local-first-sync.md) | Persistent scoped SQLite catalogue; PowerSync, Electric, RxDB; cursor, tombstone and revocation rules |
+| [Backend architecture](backend-architecture.md) | Modular monolith, durable Postgres jobs (River, Graphile), media lifecycle, provider orchestration |
+| [Recommendations](recommendations.md) | Catalogue-aware hybrid recommender; ListenBrainz, Implicit, LightFM, audio model rights |
+| [Listen Together](listen-together.md) | Server-authoritative timeline, clock math, Realtime authorization; Syncplay, Snapcast, Jellyfin |
+| [Audio playback](audio-playback.md) | Engine, range delivery, cache, gapless, position semantics; Symphonia, CPAL, libmpv |
+| [Sonora Sessions review](listen-together/sonora-sessions-review.md) | Client and server read for Musicat Listen Together: AGPL, protocol, auth, Supabase, identity, authorization, clock, queue, reconnection, deployment |
+| [Musicat audio cache](musicat-audio-cache.md) | Sonora's vault for a Musicat cache and offline downloads: keys, account scope, sign-out, eviction, revocation |
+| [PowerSync feasibility](powersync-feasibility.md) | Whether PowerSync's Rust SDK can live inside the native client (gate B) |
+| [Lyrics queue validation](lyrics-queue-validation.md) | `lyrics_jobs` crash recovery, leases and idempotency: code reading done, runtime cases planned |
 | [Research checked against code](research-vs-code.md) | Conflicts and defects found, plus first milestones for audio, recommendations and Listen Together |
 | [Security findings](security-findings.md) | Prioritised security and data-integrity findings, with where each fix stands |
 

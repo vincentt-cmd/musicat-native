@@ -27,5 +27,9 @@ new record that names the one it supersedes.
 Records 0004, 0008, 0009 and 0005 are the four search and data decision gates (A–D). Each is
 decided on its own evidence; see [the roadmap](../research/architecture-review-roadmap.md#decision-gates).
 
+The December 7 long-term research and how it maps onto these records are in
+[research/architecture-reconciliation.md](../research/architecture-reconciliation.md). It
+changes no record's status. A direction it proposes becomes in force only through a new record.
+
 Each record separates what was **measured**, what was **read from code** and what is **assumed**.
 A number without a date and a source is an assumption.

@@ -1,7 +1,8 @@
 # Musicat progress log
 
 > **Archived December 9, 2026.** This is the architecture review's progress log, first added as
-> `docs/PROGRESS.md` in musicat-native #8 and moved here, unchanged apart from relative links, below this note. Its last entry
+> `docs/PROGRESS.md` in musicat-native #8 (with the entries musicat-native #13 added) and moved
+> here, unchanged apart from relative links, below this note. Its last entry
 > is from December 7, 2026. It is dated evidence, not current status, and it no longer takes new
 > entries: current goals and done criteria are in [docs/ROADMAP.md](../ROADMAP.md), and pull
 > request and deployment state is read from GitHub. The instruction below to append entries
@@ -10,6 +11,159 @@
 The newest entry is first. Each entry says what was done, what was verified and how, and what
 is open, so that work can resume from this file without the conversation that produced it.
 Append a new entry; do not rewrite an old one.
+
+## December 7, 2026: lyrics job-row fencing and retry bound written
+
+- `music-app` draft PR #4 (`lyrics-worker-finish`, stacked on #3): a run whose lease ran out can't
+  write its job row, and a job stops after three runs that didn't finish. It is written with the
+  lyrics worker session, which asked for it. Not run and not applied: the SQL and unit tests wait
+  for the benchmark. Details in [lyrics-queue-validation.md](lyrics-queue-validation.md#status-of-the-fix-december-7).
+- #8's commit `19c17f7e` (security findings, freeze amendment 10, the Typesense result) merged into
+  #13. Both PROGRESS entries kept.
+
+## December 7, 2026: member removal corrected; per-account vault approved; scope closed
+
+- Listen Together: removing a member must take effect at once (membership revoked, connection
+  closed, further commands and rejoin refused), not through token expiry. Read from code: today's
+  server leaves the socket open and allows an immediate rejoin. Recorded in the review's section 13
+  and [reconciliation 8.12](architecture-reconciliation.md#812-owner-decisions-december-7-fourth-round).
+- Per-account vault with its own keychain entry approved, subject to runtime validation.
+- Lyrics: the guarded job finish and the attempts cap are with the lyrics worker session.
+- Research scope closed. After the benchmark: the four planned experiments only. Licence files and
+  a security-advisory check before the session server is distributed or hosted.
+
+## December 7, 2026: owner decisions on Listen Together, caching, PowerSync and the lyrics queue
+
+Recorded in [reconciliation 8.11](architecture-reconciliation.md#811-owner-decisions-december-7-third-round)
+and the documents it links. Docs only. The benchmark kept running; nothing was built or deployed.
+
+### Done
+
+- Listen Together decisions and release requirements: [sessions review, section 13](listen-together/sonora-sessions-review.md#13-owner-decisions-december-7-and-what-they-require).
+- Licence review completed: all 94 server crates looked up at their exact versions on crates.io;
+  all are permissive or offer a permissive choice.
+- Audio cache decisions, and the per-account key investigation (one vault per account recommended):
+  [musicat-audio-cache.md](musicat-audio-cache.md#7-owner-decisions-december-7).
+- PowerSync constraints: no dependency downgrades or workarounds; objective comparison with D-proj.
+- Lyrics queue requirements; test cases 3, 6 and 7 tightened and case 8 added. The lock-fix session
+  was sent the requirements.
+- Backlog (PR #14): the parked Listen Together row and items 33–34 updated to the decisions.
+
+### Verified, and how
+
+| Finding | How |
+|---|---|
+| All 94 sessions-server dependencies are permissive or offer a permissive choice | crates.io registry metadata per exact version from `Cargo.lock` |
+| Entry keys derive from one master key, provider and salt; the account scope is not part of them | `Shelf::key` in `crates/music/src/vault.rs` |
+| The cache has a switch and a size limit in settings; downloads have no limit | `keep_tracks`, `cache_gb` in `crates/state/src/settings.rs` |
+
+### Open, after the benchmark
+
+- Local Listen Together prototype (never hosted), with `cargo deny`.
+- PowerSync isolated Windows experiment.
+- Lyrics queue runtime cases against the lock-fix branch.
+- Output-latency measurement.
+
+## December 7, 2026: Sessions review, vault, PowerSync and lyrics queue investigations
+
+Docs only, on #13. Nothing built, run or deployed. The search benchmark was in a timed run
+(`a0 default t3`) throughout, so every check was code or documentation reading.
+
+### Done
+
+- [Sonora Sessions review](listen-together/sonora-sessions-review.md): server
+  `sonorahq/sonora-sessions` at `771522ca` and the client read in full. Adapting it is feasible
+  and small; it has no authentication and lets any member control playback. Exact-upload playback
+  and per-listener media authorization already hold.
+- [Musicat audio cache](musicat-audio-cache.md): encryption does not isolate accounts;
+  sign-out leaves files; kept tracks are served before the provider is asked. Constraints proposed
+  for two separate backlog items.
+- [PowerSync feasibility](powersync-feasibility.md): Rust SDK 0.2.1, tested on Linux
+  only; its default `rusqlite 0.39` conflicts with Sonora's `0.43`.
+- [Lyrics queue validation](lyrics-queue-validation.md), part 1: atomic claims and a
+  lease-fenced job row; unfenced `track_lyrics` writes, an owner-lock race (being fixed on a
+  separate `music-app` branch) and no attempts cap.
+- Reconciliation sections 8.3 to 8.9: consumed and presented positions kept apart, a wired and
+  Bluetooth latency measurement plan, native first.
+
+### Verified, and how
+
+| Finding | How |
+|---|---|
+| The server has no authentication; the six-digit code is the only credential | `src/hub.rs`, `src/socket.rs` |
+| 76 of 94 server dependencies are permissive; 18 unchecked | `Cargo.lock` against local crate manifests |
+| Musicat covers never leave the client; titles and artists do | `outgoing()` in `crates/state/src/listening/mod.rs`, `MusicProvider::public_art` default |
+| The vault's account scope changes file names only, not keys | `crates/music/src/vault.rs` name derivation |
+| Jellyfin serves a kept track before contacting its server | `crates/jellyfin/src/playback.rs` `load` |
+| `powersync` 0.2.1 depends on `rusqlite 0.39` | Its `Cargo.toml` on docs.rs |
+| The `track_lyrics` upsert writes `locked: false` from a lock read at the start of the run | `supabase/functions/media/index.ts` `lyricsWork` |
+
+### Open
+
+- After the benchmark: lyrics queue runtime cases, the PowerSync throwaway build, the output-latency
+  measurement, `cargo deny` on the sessions server.
+- Owner decisions: room control policy, offline lease window, whether sign-out keeps downloads.
+
+## December 7, 2026: owner decisions on the reconciliation; two questions answered from code
+
+The owner approved the reconciliation's approach: Sonora's implementation takes precedence over
+the research's assumptions. Decisions and directions are in
+[reconciliation section 8](architecture-reconciliation.md#8-owner-decisions-and-follow-up-findings-december-7)
+and the [roadmap](architecture-review-roadmap.md#investigations-approved-december-7).
+
+### Verified, and how
+
+| Finding | How |
+|---|---|
+| The Musicat provider keeps no audio in the vault: no shelf, `Recording::through` | `crates/musicat/src/playback.rs`, `engine::Fetch::shelf` default, `crates/music/src/vault.rs` |
+| Jellyfin and Plex scope their shelves per account with `within`; Spotify, Apple Music and Deezer do not | `.shelf(` call sites |
+| Position = samples drawn by the output since the track started, updated every 64 samples, with no output-latency correction; default device buffer 2048 frames (about 43 ms at 48 kHz) | `Mark::at`, `Sink::played`, `crates/sound/src/output/mod.rs` |
+| The session server is published: `sonorahq/sonora-sessions`, Rust, AGPL-3.0, with a Dockerfile | `gh api repos/sonorahq/sonora-sessions` |
+
+### Open
+
+- Session client review, lyrics queue fault test, PowerSync feasibility check, loopback
+  measurement of position against the speaker.
+- Desktop: replace the silent YouTube stand-in with a listener's choice.
+
+## December 7, 2026: long-term research preserved and reconciled
+
+Branch `docs/architecture-synthesis`, stacked on #8. Docs only. No code, migration, dependency
+or deployment. The frozen search benchmark and its documents are untouched.
+
+### Done
+
+- Added the architecture synthesis and six research reports unchanged under `docs/research/`
+  (recording identity, local-first sync, backend architecture, recommendations, Listen Together,
+  audio playback). The engineering notes, lyrics handoff and unified search research they cite
+  were already here and are byte-identical, so no second copy was made.
+- Wrote [research/architecture-reconciliation.md](architecture-reconciliation.md):
+  each direction as in force, proposed or experiment; conflicts with records 0006–0009; missing
+  dependencies; what to leave out; owner decisions.
+- Added a long-term track table to the [roadmap](architecture-review-roadmap.md#long-term-engineering-direction-proposed)
+  and brought its native-client rows up to date with #7, #9, #10 and #11.
+
+### Verified, and how
+
+| Finding | How |
+|---|---|
+| None of the six reports audited a Musicat repository. They describe Desktop as the listener app. | Each report's evidence section |
+| Sonora's engine is Symphonia and CPAL on pinned forks, with a gapless join and resumable ranged seeks | `Cargo.toml`, `crates/engine/src/lib.rs`, `crates/sound/src/ranged.rs` |
+| Kept tracks are a sealed, size-limited persistent cache plus downloads | `crates/music/src/vault.rs` |
+| The bundled SQLite is built with FTS5 | `libsqlite3-sys` 0.40 `build.rs` |
+| A typed capability registry and a `Radio` trait exist | `crates/music/src/features.rs`, `crates/logic/src/station.rs` |
+| Sonora Session already samples a server clock and corrects drift, against Sonora's own server | `crates/state/src/listening/` |
+| Desktop's Listen Together uses private Supabase Realtime channels | Desktop `src/features/listen-together/engine/session.ts` |
+| Desktop silently plays a YouTube stand-in when a SoundCloud track fails | Desktop `src/features/player/engine/streamResolver.ts` lines 117–125 |
+| The synthesis's early search numbers match the preserved T1 results | [benchmark-results](search/benchmark-results.md) |
+| PR states: #5 and #6 open, checks green; #9 and #11 draft, stacked on #5 | `gh pr view` |
+
+### Open
+
+- Owner decisions listed in the reconciliation, section 6, including re-confirming YouTube Music
+  search on by default and Desktop's silent stand-in.
+- Not checked: whether kept tracks are separated per account; whether the engine's position
+  accounts for output latency; whether PowerSync has a supported Rust client.
 
 ## December 7, 2026 (20:56 UTC): benchmark stopped at the owner's request; where to resume
 
