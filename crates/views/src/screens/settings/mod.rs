@@ -1515,7 +1515,6 @@ impl SettingsView {
             Slot::Icons => self.icon_cards(window, cx),
             Slot::Corners => self.corner_cards(window, cx),
             Slot::PlayerBarLayout => self.player_bar_cards(window, cx),
-            Slot::StreamQuality => self.quality_cards(window, cx),
             slot => self.slot_element(slot, window, cx),
         }
     }
