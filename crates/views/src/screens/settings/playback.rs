@@ -237,6 +237,7 @@ impl SettingsView {
             let quality = offer.quality;
             MenuItem::new(quality.id(), i18n::lookup(quality_key(quality), None))
                 .selected(quality == current)
+                .description(encoding_label(&offer))
                 .detail(
                     div()
                         .text_color(theme.muted_foreground)
