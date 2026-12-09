@@ -613,7 +613,9 @@ fn sleep_label(sleep: Option<Sleep>) -> SharedString {
 pub(super) fn quality_key(quality: Quality) -> &'static str {
     match quality {
         Quality::HiRes => "settings-stream-quality-hi-res",
+        Quality::Original => "settings-stream-quality-original",
         Quality::Lossless => "settings-stream-quality-lossless",
+        Quality::VeryHigh => "settings-stream-quality-very-high",
         Quality::High => "settings-stream-quality-high",
         Quality::Normal => "settings-stream-quality-normal",
         Quality::Low => "settings-stream-quality-low",
@@ -634,6 +636,10 @@ pub(super) fn encoding_label(offer: &Offer) -> SharedString {
             kbps = i64::from(kbps)
         ),
     };
+    // the upload itself comes in whatever format it was uploaded in, so it names no codec
+    if offer.quality == Quality::Original {
+        return t!("settings-stream-quality-as-uploaded");
+    }
     match offer.encoding {
         Encoding::Flac { depth, rate } => {
             // 44100 reads as 44.1 and 192000 as 192

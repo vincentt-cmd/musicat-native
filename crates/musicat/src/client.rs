@@ -29,8 +29,6 @@ const PAGE: usize = 1000;
 const LISTING_AGE: Duration = Duration::from_secs(60);
 /// How long before an access token runs out it is swapped for a fresh one.
 const TOKEN_MARGIN: i64 = 60;
-/// The quality that asks the media function for the upload itself rather than an Opus copy.
-const ORIGINAL: &str = "lossless";
 /// What an album or artist id starts with. Musicat keeps neither as a row, so both are made
 /// from the names its tracks carry.
 const ALBUM: &str = "al:";
@@ -98,9 +96,13 @@ pub(crate) struct Row {
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Link {
     pub audio: String,
-    /// Whether `audio` is the upload itself rather than an Opus copy of it.
+    /// Whether `audio` is the upload itself rather than an Opus copy of it. The media function
+    /// calls this `lossless`, though the upload can be a lossy file.
+    #[serde(default, rename = "lossless")]
+    pub original: bool,
+    /// The bit rate of the Opus copy `audio` is, in kilobits a second. `None` for the upload.
     #[serde(default)]
-    pub lossless: bool,
+    pub kbps: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -436,13 +438,14 @@ impl MusicatClient {
             .map_err(lost)
     }
 
-    /// Where the upload of track `id` plays from, signed for this account. The media function
-    /// leaves out a track the account may not see, which reads here as an error.
-    pub(crate) async fn link(&self, id: &str) -> Result<Link> {
+    /// Where track `id` plays from at `tier`, signed for this account: the Opus copy nearest
+    /// that tier's bit rate, or the upload for the original tier or a track with no copy. The
+    /// media function leaves out a track the account may not see, which reads here as an error.
+    pub(crate) async fn link(&self, id: &str, tier: &str) -> Result<Link> {
         let body = serde_json::json!({
             "action": "play-batch",
             "trackIds": [id],
-            "quality": ORIGINAL,
+            "quality": tier,
         });
         let response = checked(self.media(body).await?, "play-batch").await?;
         let mut answer: Links = response

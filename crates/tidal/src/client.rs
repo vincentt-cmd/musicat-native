@@ -2137,8 +2137,8 @@ fn path_of(url: &str) -> &str {
 fn audio_quality(quality: Quality) -> &'static str {
     match quality.within(QUALITIES) {
         Quality::HiRes => "HI_RES_LOSSLESS",
-        Quality::Lossless => "LOSSLESS",
-        Quality::High | Quality::Normal => "HIGH",
+        Quality::Lossless | Quality::Original => "LOSSLESS",
+        Quality::VeryHigh | Quality::High | Quality::Normal => "HIGH",
         Quality::Low => "LOW",
     }
 }

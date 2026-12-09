@@ -563,6 +563,10 @@ struct Values {
     /// Set once Musicat has been added to a list saved before it existed, so a user who turns it
     /// off afterwards is not given it back.
     musicat_lyrics_offered: bool,
+    /// Set once a stream level saved before Musicat offered levels was put back to the default.
+    /// Musicat always played the upload until then, so an older choice made for another service
+    /// never moves it onto an Opus copy unasked.
+    musicat_levels_offered: bool,
     lyrics_providers: Vec<String>,
     /// Every known lyrics source, the preferred one first. Lyrics of the same kind from two
     /// sources go to the one listed higher.
@@ -940,6 +944,7 @@ impl Default for Values {
             lyrics_enabled: true,
             plex_lyrics_offered: false,
             musicat_lyrics_offered: false,
+            musicat_levels_offered: false,
             lyrics_provider_priority: lyrics_priority(&[]),
             // Kugou and NetEase, the last two, start switched off.
             lyrics_providers: LYRICS_SOURCES[..9]
@@ -1307,7 +1312,8 @@ impl AppSettings {
             }
         };
         let parsed = bytes.map(|bytes| (serde_json::from_slice::<Values>(json(&bytes)), bytes));
-        let parsed = parsed.map(|(values, bytes)| (values.map(offer_new_lyrics), bytes));
+        let parsed = parsed
+            .map(|(values, bytes)| (values.map(offer_new_lyrics).map(keep_musicat_upload), bytes));
         let (values, writable, disk, broken) = match parsed {
             Some((Ok(values), bytes)) => (values.settled(), writable, Some(bytes), None),
             Some((Err(_), bytes)) if empty_settings(&bytes) => {
@@ -1316,6 +1322,7 @@ impl AppSettings {
                     jellyfin_lyrics_offered: true,
                     plex_lyrics_offered: true,
                     musicat_lyrics_offered: true,
+                    musicat_levels_offered: true,
                     ..Values::default()
                 };
                 (values.settled(), writable, Some(bytes), None)
@@ -1332,6 +1339,7 @@ impl AppSettings {
                     jellyfin_lyrics_offered: true,
                     plex_lyrics_offered: true,
                     musicat_lyrics_offered: true,
+                    musicat_levels_offered: true,
                     ..Values::default()
                 };
                 (values.settled(), writable, None, None)
@@ -3575,6 +3583,16 @@ fn json(bytes: &[u8]) -> &[u8] {
 /// Whether a file contains no settings to protect, allowing a later preference change to save.
 fn empty_settings(bytes: &[u8]) -> bool {
     json(bytes).iter().all(u8::is_ascii_whitespace)
+}
+
+/// Puts a stream level saved before Musicat offered levels back to the default once, which plays
+/// Musicat's upload as every earlier build did. A level picked afterwards is kept.
+fn keep_musicat_upload(mut values: Values) -> Values {
+    if !values.musicat_levels_offered {
+        values.stream_quality = Quality::default().id().to_owned();
+        values.musicat_levels_offered = true;
+    }
+    values
 }
 
 /// A saved provider list replaces the default one, so each server source added since reaches

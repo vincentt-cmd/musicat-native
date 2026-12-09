@@ -2094,8 +2094,8 @@ fn playable<'a>(track_id: &str, data: &'a Value) -> Result<(String, &'a str)> {
 fn formats_from(quality: Quality) -> &'static [&'static str] {
     let first = match quality.within(QUALITIES) {
         Quality::HiRes => 0,
-        Quality::Lossless => 1,
-        Quality::High => 2,
+        Quality::Lossless | Quality::Original => 1,
+        Quality::High | Quality::VeryHigh => 2,
         Quality::Normal | Quality::Low => 3,
     };
     &FORMATS[first..]

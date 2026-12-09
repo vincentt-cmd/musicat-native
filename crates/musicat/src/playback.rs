@@ -1,9 +1,10 @@
 //! Playback for Musicat: what [`engine`] needs that is Musicat's own.
 //!
-//! A track plays from the upload itself. The media function signs an address for the file in
-//! storage once it has checked the account may see the track, and the stream takes the bytes as
-//! they come. A signed address stops working after six hours, so a seek that has to start a
-//! second download asks for a fresh one when the address it holds is refused.
+//! A track plays from the upload itself or from an Opus copy of it, at the level the listener
+//! chose. The media function signs an address for the file in storage once it has checked the
+//! account may see the track, and the stream takes the bytes as they come. A signed address stops
+//! working after six hours, so a seek that has to start a second download asks for a fresh one
+//! when the address it holds is refused, and refuses one that names another file.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use engine::{self, Fetch};
 use music::vault::Recording;
-use music::{Ask, Encoding, PlaybackFactory, TrackId};
+use music::{Ask, Encoding, Offer, PlaybackFactory, Quality, TrackId};
 use reqwest::header::HeaderMap;
 use sound::aac::Aac;
 use sound::decode::{Decoded, Media};
@@ -21,6 +22,39 @@ use sound::ranged::{self, Address, Reach};
 use sound::stream::{Plain, Stream};
 
 use crate::client::{MusicatClient, Row, lost};
+
+/// The levels the media function serves, best first. The Opus copies are made after upload, so
+/// a track without one at a level plays the copy nearest it, or the upload when it has none.
+pub const QUALITIES: &[Offer] = &[
+    Offer {
+        quality: Quality::Original,
+        encoding: Encoding::Other,
+        up_to: false,
+    },
+    Offer {
+        quality: Quality::VeryHigh,
+        encoding: Encoding::Opus { kbps: 320 },
+        up_to: false,
+    },
+    Offer {
+        quality: Quality::High,
+        encoding: Encoding::Opus { kbps: 160 },
+        up_to: false,
+    },
+    Offer {
+        quality: Quality::Normal,
+        encoding: Encoding::Opus { kbps: 96 },
+        up_to: false,
+    },
+    Offer {
+        quality: Quality::Low,
+        encoding: Encoding::Opus { kbps: 32 },
+        up_to: false,
+    },
+];
+
+/// The tier the media function asks for the upload by.
+const UPLOAD: &str = "lossless";
 
 /// A track downloading, and what its row says about its length and encoding.
 #[derive(Clone)]
@@ -49,17 +83,46 @@ struct Musicat {
     media: reqwest::Client,
 }
 
-/// Asks the media function for a fresh address of one track's upload.
+/// Asks the media function for a fresh address of the file one track is playing from, at the
+/// tier it was loaded at.
 struct Renewal {
     client: MusicatClient,
     id: String,
+    tier: &'static str,
+    /// The storage path of the file being played, which a fresh address has to name too. A copy
+    /// made or removed since would otherwise splice another file's bytes into this one.
+    path: String,
 }
 
 #[async_trait]
 impl ranged::Renew for Renewal {
     async fn url(&self) -> Result<(String, HeaderMap)> {
-        Ok((self.client.link(&self.id).await?.audio, HeaderMap::new()))
+        let audio = self.client.link(&self.id, self.tier).await?.audio;
+        if stored(&audio) != self.path {
+            anyhow::bail!(
+                "musicat now serves another file for {} at {}, not splicing it into this one",
+                self.id,
+                self.tier
+            );
+        }
+        Ok((audio, HeaderMap::new()))
     }
+}
+
+/// The tier the media function knows a level by, after it is moved onto one Musicat serves.
+fn tier(quality: Quality) -> &'static str {
+    match quality.within(QUALITIES) {
+        Quality::Low => "low",
+        Quality::Normal => "normal",
+        Quality::High => "high",
+        Quality::VeryHigh => "veryhigh",
+        Quality::Original | Quality::Lossless | Quality::HiRes => UPLOAD,
+    }
+}
+
+/// A signed address without its query, which names the file in storage and not the signature.
+fn stored(address: &str) -> &str {
+    address.split('?').next().unwrap_or(address)
 }
 
 /// What the row says the upload is encoded as.
@@ -93,18 +156,23 @@ impl Fetch for Musicat {
     /// Asks for the signed address and the row at the same time, then opens the file. An MP4
     /// file whose index sits at its end fetches that index by a range request before the rest
     /// arrives.
-    async fn load(&self, track: &TrackId, _ask: Ask) -> Result<Loaded> {
+    async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
         let id = track.require_provider()?;
+        let tier = tier(ask.quality);
         let asked = Instant::now();
-        let (link, row) = tokio::join!(self.client.link(id), self.client.row(id));
+        let (link, row) = tokio::join!(self.client.link(id, tier), self.client.row(id));
         let linked = asked.elapsed();
         let link = link?;
         let row = row
             .inspect_err(|error| log::warn!("playback: no musicat row for {id}: {error:#}"))
             .ok();
-        if !link.lossless {
-            log::warn!("playback: musicat sent a converted copy of {id}, not the upload");
-        }
+        // the upload is described by its row, an Opus copy by what the media function served
+        let served = match link.original {
+            true => None,
+            false => Some(Encoding::Opus {
+                kbps: link.kbps.unwrap_or(0),
+            }),
+        };
         let response = self.media.get(&link.audio).send().await.map_err(lost)?;
         let status = response.status();
         if !status.is_success() {
@@ -128,6 +196,8 @@ impl Fetch for Musicat {
                 let renewal: Arc<dyn ranged::Renew> = Arc::new(Renewal {
                     client: self.client.clone(),
                     id: id.to_owned(),
+                    tier,
+                    path: stored(&link.audio).to_owned(),
                 });
                 let (media, url) = (self.media.clone(), link.audio.clone());
                 let reach = Reach::new("musicat", id, move |_| {
@@ -138,8 +208,11 @@ impl Fetch for Musicat {
             })
             .flatten();
         log::info!(
-            "playback: musicat {id} is {} bytes, ranges {seekable}: link after {} ms, storage \
-             answered after {} ms, ready to decode after {} ms",
+            "playback: musicat {id} asked at {tier} plays {} of {} bytes, ranges {seekable}:              link after {} ms, storage answered after {} ms, ready to decode after {} ms",
+            match link.kbps.filter(|_| !link.original) {
+                Some(kbps) => format!("an opus copy at {kbps} kbps"),
+                None => "the upload".to_owned(),
+            },
             total.unwrap_or(0),
             linked.as_millis(),
             answered.as_millis(),
@@ -150,7 +223,7 @@ impl Fetch for Musicat {
             prepared,
             file,
             duration: row.as_ref().and_then(Row::length),
-            encoding: row.as_ref().and_then(encoding),
+            encoding: served.or_else(|| row.as_ref().and_then(encoding)),
         })
     }
 
