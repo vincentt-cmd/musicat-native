@@ -9,7 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Home and the playlists you open show at once on a revisit and after a restart, from what they showed last, and update behind it. Home also shows while your account signs back in or is offline. A playlist you edit, delete or leave is asked for whole again.
+- Home and the playlists you open show at once on a revisit and after a restart, from what they showed last, and update behind it. Home, with its Quick picks, also shows while your account signs back in or is offline, and a playlist you opened before opens offline too, read only; songs not downloaded still need a connection to play. A playlist you edit, delete or leave is asked for whole again.
 - Close a running Musicat from the command line with `quit`, which saves your queue and settings just like Quit in the app.
 - Settings → About shows the commit an installed Musicat build was made from beside its version, so two builds of the same version can be told apart.
 - Choose Musicat's streaming quality from the Streaming quality menu under Settings → Playback: Low, Normal, High or Very high (Opus at 32, 96, 160 or 320 kbps) to use less data, or Original, the file as uploaded, which stays the default. A song without a copy at your level plays the nearest one it has, or the original file.

@@ -897,7 +897,8 @@ impl DetailView {
     /// The page an album or a playlist shows instead of its header and its table when it cannot
     /// be read: the No connection state as soon as the network is gone, whatever rows this page
     /// happens to hold, and the failure of its own load otherwise. A downloaded album or
-    /// playlist opens from its kept copy instead, network or not.
+    /// playlist opens from its kept copy instead, network or not, and so does a playlist shown
+    /// from the copy kept when it was last opened.
     fn failure(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let detail = self.detail.read(cx);
         let id = detail.id()?.to_owned();
@@ -908,7 +909,7 @@ impl DetailView {
                 .set(kind, &id)
                 .is_some()
         });
-        if kept && detail.error().is_none() {
+        if (kept || detail.is_stale()) && detail.error().is_none() {
             return None;
         }
         let reason = match trouble::unreachable(Shelf::of(&id), cx) {

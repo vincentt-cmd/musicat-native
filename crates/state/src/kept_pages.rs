@@ -230,6 +230,70 @@ impl LatestHome {
     }
 }
 
+/// A playlist kept for the stored account while it signs back in or carries on offline, before
+/// the account is known. Like [`LatestHome`], the account is the one whose pages were kept last,
+/// since signing out drops an account's pages.
+#[derive(Clone)]
+pub(crate) struct StoredPlaylist {
+    cache: Cache,
+    provider: String,
+    id: String,
+    epoch: u64,
+}
+
+impl StoredPlaylist {
+    /// `None` unless the session is restoring a stored account or carrying on offline with one,
+    /// and for a local playlist.
+    pub(crate) fn of(session: &Session, id: &ItemId) -> Option<Self> {
+        let pending = matches!(
+            session.state(),
+            SessionState::Restoring | SessionState::Offline(_)
+        );
+        if !pending || session.local_only() || id.is_local() {
+            return None;
+        }
+        Some(Self {
+            cache: Cache::standard(),
+            provider: session.provider_slug()?.to_owned(),
+            id: id.as_str().to_owned(),
+            epoch: EPOCH.load(Ordering::SeqCst),
+        })
+    }
+
+    /// The kept playlist and where it is filed, unless none was kept for the stored account, it
+    /// is too old or it no longer parses. This blocks on sqlite.
+    pub(crate) fn read<T: DeserializeOwned>(&self) -> Option<(Kept, T)> {
+        let scope = self.scope()?;
+        let kept = Kept {
+            cache: self.cache.clone(),
+            key: format!("{PLAYLISTS}{scope}/{}", self.id),
+            scope,
+            epoch: self.epoch,
+        };
+        let (_, value) = kept.read()?;
+        Some((kept, value))
+    }
+
+    /// `<provider>/<account>` of the page this provider kept last: its feed, or else a playlist.
+    fn scope(&self) -> Option<String> {
+        let latest = |prefix: String| match self.cache.read_latest(&prefix, |_| ()) {
+            Ok(found) => found.map(|(key, ())| key),
+            Err(error) => {
+                log::warn!("kept pages: cannot read a kept page: {error:#}");
+                None
+            }
+        };
+        if let Some(key) = latest(format!("{HOME}{}/", self.provider)) {
+            return key.strip_prefix(HOME).map(str::to_owned);
+        }
+        // `playlist-v1/<provider>/<account>/<playlist>`: an account id holds no slash
+        let key = latest(format!("{PLAYLISTS}{}/", self.provider))?;
+        let rest = key.strip_prefix(PLAYLISTS)?.strip_prefix(&self.provider)?;
+        let account = rest.strip_prefix('/')?.split('/').next()?;
+        Some(format!("{}/{account}", self.provider))
+    }
+}
+
 /// Turns away every write asked for until now, at once, and answers the drop of the pages of
 /// `scope`, or of every page when it is `None`, to run off the main thread. Signing out passes
 /// the account's scope and clearing the cache passes `None`.

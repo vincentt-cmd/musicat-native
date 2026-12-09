@@ -102,14 +102,29 @@ pub struct Home {
     primed: Option<String>,
     /// Reads the feed kept last while the stored account is not known yet.
     priming: Option<Task<()>>,
+    /// The feed this run kept whole and where, so Quick picks mixed from the library are kept
+    /// with it.
+    whole: Option<(Kept, KeptFeed)>,
+    /// The mix last kept with the feed, so the same one is not written twice.
+    mix_kept: Rc<Vec<Track>>,
+    /// Whether Quick picks are a mix kept from an earlier run that the library has not been
+    /// checked against yet.
+    kept_mix: bool,
+    /// Whether a new mix waits for the page to go out of sight, so the kept one does not change
+    /// under the listener's eyes.
+    remix: bool,
 }
 
 /// Home's feed as `cache.sqlite` keeps it between runs.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct KeptFeed {
     recent: Vec<GenreItem>,
     picks: Option<Vec<Track>>,
     sections: Vec<GenreSection>,
+    /// The Quick picks mixed from the library, for a provider with no picks of its own, so the
+    /// next run shows the same ones before its library is ready.
+    #[serde(default)]
+    mixed: Option<Vec<Track>>,
 }
 
 /// The shelf of editors' picks as `cache.sqlite` keeps it.
@@ -215,6 +230,10 @@ impl Home {
             fresh: None,
             primed: None,
             priming: None,
+            whole: None,
+            mix_kept: Rc::new(Vec::new()),
+            kept_mix: false,
+            remix: false,
         };
         home.feed(cx);
         home.prime(cx);
@@ -280,6 +299,10 @@ impl Home {
         self.fresh = None;
         self.primed = None;
         self.priming = None;
+        self.whole = None;
+        self.mix_kept = Rc::new(Vec::new());
+        self.kept_mix = false;
+        self.remix = false;
     }
 
     /// Drops the feed and asks the provider for it again, showing the loading shelves meanwhile.
@@ -381,9 +404,12 @@ impl Home {
                     recent: feed.listen_again,
                     picks: feed.quick_picks,
                     sections: feed.sections,
+                    mixed: None,
                 };
                 if !feed.sections.is_empty() || !feed.recent.is_empty() {
+                    let whole = (kept.clone(), feed.clone());
                     io.spawn_blocking(move || kept.keep(&feed)).await.ok();
+                    this.update(cx, |this, _| this.whole = Some(whole)).ok();
                 }
             }
             this.update(cx, |this, cx| this.fed(cx)).ok();
@@ -461,8 +487,13 @@ impl Home {
         let mut recent = feed.recent;
         recent.truncate(RECENT_LIMIT);
         self.recent = Rc::new(recent);
-        if let Some(picks) = feed.picks {
-            self.picks = Rc::new(picks);
+        match (feed.picks, feed.mixed) {
+            (Some(picks), _) => self.picks = Rc::new(picks),
+            (None, Some(mixed)) if !mixed.is_empty() => {
+                self.picks = Rc::new(mixed);
+                self.kept_mix = true;
+            }
+            (None, _) => {}
         }
         self.merge();
         self.sections = Rc::new(pruned(&feed.sections));
@@ -689,6 +720,12 @@ impl Home {
         if visible {
             return;
         }
+        if std::mem::take(&mut self.remix) {
+            let shelf = self.shelf(cx);
+            self.picks = picks(&self.library, shelf, self.picks_seed, cx);
+            self.merge();
+            self.keep_mix();
+        }
         match self.pending.take() {
             Some(pending) => self.take(pending, cx),
             None => self.compose(),
@@ -790,8 +827,11 @@ impl Home {
     /// Mixes picks from the library, but only in place of a provider's that never came: not
     /// while the account is still being restored or the feed is in flight, and never over picks
     /// already there. A signed-out run has no feed, so it mixes as soon as the library is ready.
+    ///
+    /// A mix kept from an earlier run stands until the library is ready. Then songs the library
+    /// no longer holds leave it, and a new mix takes its place once the page is out of sight.
     fn mix(&mut self, cx: &mut Context<Self>) {
-        if self.feeding || !self.picks.is_empty() || self.session.read(cx).is_pending() {
+        if self.feeding || self.session.read(cx).is_pending() {
             return;
         }
         let shelf = self.shelf(cx);
@@ -799,9 +839,62 @@ impl Home {
         if !ready {
             return;
         }
-        self.picks = picks(&self.library, shelf, self.picks_seed, cx);
+        let checking = std::mem::take(&mut self.kept_mix);
+        if !checking && !self.picks.is_empty() {
+            self.keep_mix();
+            return;
+        }
+        if checking {
+            let held: HashSet<&TrackId> = self
+                .library
+                .read(cx)
+                .state(shelf)
+                .tracks()
+                .iter()
+                .filter_map(|track| track.id.as_ref())
+                .collect();
+            let kept: Vec<Track> = self
+                .picks
+                .iter()
+                .filter(|track| track.id.as_ref().is_some_and(|id| held.contains(id)))
+                .cloned()
+                .collect();
+            if kept.len() != self.picks.len() {
+                self.picks = Rc::new(kept);
+            }
+            self.remix = self.visible && !self.picks.is_empty();
+            if !self.remix {
+                self.picks = Rc::new(Vec::new());
+            }
+        }
+        if self.picks.is_empty() {
+            self.picks = picks(&self.library, shelf, self.picks_seed, cx);
+        }
         self.merge();
+        self.keep_mix();
         cx.notify();
+    }
+
+    /// Keeps Quick picks mixed from the library with the feed this run kept whole, so the next
+    /// run starts from them. Picks the provider sent are kept with its feed already.
+    fn keep_mix(&mut self) {
+        let Some((kept, feed)) = self.whole.as_ref() else {
+            return;
+        };
+        if feed.picks.is_some()
+            || self.restored
+            || self.picks.is_empty()
+            || Rc::ptr_eq(&self.picks, &self.mix_kept)
+        {
+            return;
+        }
+        self.mix_kept = self.picks.clone();
+        let kept = kept.clone();
+        let feed = KeptFeed {
+            mixed: Some(self.picks.as_ref().clone()),
+            ..feed.clone()
+        };
+        drop(self.io.spawn_blocking(move || kept.keep(&feed)));
     }
 }
 
