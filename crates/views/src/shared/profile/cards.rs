@@ -9,7 +9,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, SharedString, Window, div};
 use i18n::t;
 use logic::profile::{CardKind, Layout, Move, Range, Visibility, top_artists, top_tracks};
-use music::{ItemId, Track};
+use music::{ItemId, Track, TrackId};
 use router::Destination;
 use state::{HistoryState, LibraryState, Sonora};
 use ui::{
@@ -197,7 +197,7 @@ impl ProfileDialog {
             )
             .icon(icon)
             .on_click(act(Box::new(move |this, cx| {
-                this.keep(cx, |kept| kept.layout = kept.layout.moved(kind, step))
+                this.rearrange(cx, |layout| layout.moved(kind, step))
             })));
             items.push(match layout.can_move(kind, step) {
                 true => item,
@@ -237,15 +237,15 @@ impl ProfileDialog {
             )
             .icon("icons/plus.svg")
             .on_click(act(Box::new(move |this, cx| {
-                this.keep(cx, |kept| kept.layout = kept.layout.show(kind))
+                this.rearrange(cx, |layout| layout.show(kind))
             }))),
             false => MenuItem::new(
                 SharedString::from(format!("{key}-hide")),
                 t!("profile-menu-hide"),
             )
-            .icon("icons/minus.svg")
+            .icon("icons/eye-off.svg")
             .on_click(act(Box::new(move |this, cx| {
-                this.keep(cx, |kept| kept.layout = kept.layout.hide(kind))
+                this.rearrange(cx, |layout| layout.hide(kind))
             }))),
         });
 
@@ -326,12 +326,7 @@ impl ProfileDialog {
         let history = Sonora::global(cx).history.read(cx);
         let tracks: Vec<Track> = history.tracks().iter().take(LISTED).cloned().collect();
         if tracks.is_empty() {
-            return match history.state() {
-                HistoryState::Failed => Vacancy::new(t!("profile-recent-failed"))
-                    .spoken("profile-recent-failed")
-                    .into_any_element(),
-                state => loading_or(state, "profile-recent-none", cx),
-            };
+            return loading_or(history.state(), "profile-recent-none", cx);
         }
         let count = tracks.len();
         div()
@@ -352,11 +347,8 @@ impl ProfileDialog {
         let shelf = self.session.read(cx).primary_shelf();
         let library = Sonora::global(cx).library.read(cx);
         let state = library.state(shelf);
-        if matches!(state, LibraryState::Loading) {
-            return Skeleton::new()
-                .w_full()
-                .h(theme.metrics.list_row)
-                .into_any_element();
+        if let Some(waiting) = unready(state, cx) {
+            return waiting;
         }
         let playlists = state.playlists().to_vec();
         if playlists.is_empty() {
@@ -364,8 +356,13 @@ impl ProfileDialog {
                 .spoken("profile-playlists-none")
                 .into_any_element();
         }
+        // a pinned playlist since deleted from the library neither shows nor takes a place
         let picked: Vec<ItemId> = match chosen {
-            Some(chosen) => chosen.clone(),
+            Some(chosen) => chosen
+                .iter()
+                .filter(|id| playlists.iter().any(|playlist| playlist.id == **id))
+                .cloned()
+                .collect(),
             None => playlists
                 .iter()
                 .take(PINNED)
@@ -477,11 +474,8 @@ impl ProfileDialog {
         let shelf = self.session.read(cx).primary_shelf();
         let library = Sonora::global(cx).library.read(cx);
         let state = library.state(shelf);
-        if matches!(state, LibraryState::Loading) {
-            return Skeleton::new()
-                .w_full()
-                .h(theme.metrics.list_row)
-                .into_any_element();
+        if let Some(waiting) = unready(state, cx) {
+            return waiting;
         }
         let albums = state.albums();
         if albums.is_empty() {
@@ -521,7 +515,7 @@ impl ProfileDialog {
 }
 
 /// The Fluent key of a card's title.
-fn title_key(kind: CardKind) -> &'static str {
+pub(super) fn title_key(kind: CardKind) -> &'static str {
     match kind {
         CardKind::NowPlaying => "profile-now-playing",
         CardKind::TopTracks => "profile-top-tracks",
@@ -553,16 +547,39 @@ fn range_key(range: Range) -> &'static str {
     }
 }
 
-/// A skeleton while the history loads, or the line `empty` names once it has nothing to show.
+/// A skeleton while the history loads, a line saying it could not be loaded when it failed, or
+/// the line `empty` names once it loaded with nothing to show.
 fn loading_or(state: &HistoryState, empty: &'static str, cx: &App) -> AnyElement {
     match state {
         HistoryState::Loading => Skeleton::new()
             .w_full()
             .h(cx.theme().metrics.list_row)
             .into_any_element(),
+        HistoryState::Failed => Vacancy::new(t!("profile-recent-failed"))
+            .spoken("profile-recent-failed")
+            .into_any_element(),
         _ => Vacancy::new(i18n::lookup(empty, None))
             .spoken(empty)
             .into_any_element(),
+    }
+}
+
+/// A skeleton while the library loads, or a line saying it could not be loaded when it failed,
+/// so a card never mistakes either for an empty library.
+fn unready(state: &LibraryState, cx: &App) -> Option<AnyElement> {
+    match state {
+        LibraryState::Loading => Some(
+            Skeleton::new()
+                .w_full()
+                .h(cx.theme().metrics.list_row)
+                .into_any_element(),
+        ),
+        LibraryState::Failed(_) => Some(
+            Vacancy::new(t!("profile-library-failed"))
+                .spoken("profile-library-failed")
+                .into_any_element(),
+        ),
+        _ => None,
     }
 }
 
@@ -590,10 +607,11 @@ fn track_card(
     track: &Track,
     plays: Option<usize>,
 ) -> AnyElement {
-    let id = track
-        .id
-        .as_ref()
-        .map(|id| SharedString::from(id.to_string()));
+    // a station opens the radio page, any other track its song page
+    let destination = track.id.as_ref().map(|id| match id {
+        TrackId::Station(_) => Destination::Radio,
+        id => Destination::Song(SharedString::from(id.to_string())),
+    });
     let meta = match plays {
         Some(plays) => t!(
             "profile-track-plays",
@@ -611,10 +629,8 @@ fn track_card(
     .meta(meta)
     .aria_position_in_set(index + 1)
     .aria_size_of_set(count)
-    .when_some(id, |card, id| {
-        card.press(move |_, window, cx| {
-            ProfileDialog::leave_for(Destination::Song(id.clone()), window, cx)
-        })
+    .when_some(destination, |card, destination| {
+        card.press(move |_, window, cx| ProfileDialog::leave_for(destination.clone(), window, cx))
     })
     .into_any_element()
 }

@@ -152,10 +152,11 @@ pub(super) const ALBUMS: [Song; 3] = [
     },
 ];
 
-/// The demo listener's cards: the usual layout with what they played last kept for friends,
-/// so the visitor's view shows what a friends-only card looks like before and after a request.
+/// The demo listener's cards: every card shown in the usual order, with what they played last
+/// kept for friends, so the visitor's view shows what a friends-only card looks like before and
+/// after a request.
 pub(super) fn layout() -> Layout {
-    Layout::default()
+    Layout::all_shown()
 }
 
 /// Who each of the demo listener's cards is meant for.

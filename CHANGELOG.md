@@ -9,7 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Profile, from the account button, shows who you are and cards for the song playing, your top songs and artists, what you played last, pinned playlists and saved albums. Edit your name, handle, bio and picture beside a live preview, and arrange the cards by dragging them between the two columns and a Hidden section only you see, or from each card's menu, which also picks a time range or marks a card friends only. Edits and the arrangement stay on this computer until Musicat quits and are not saved to your account. A demo shows how friends and requests could look, with made-up data, and sends nothing.
+- Profile, from the account button, shows who you are and cards for the song playing, your top songs and artists, what you played last, pinned playlists and saved albums. Edit your name, handle, bio and picture beside a live preview, and arrange the cards by dragging them between the two columns and a Hidden section only you see, where every card starts, or from each card's menu, which also picks a time range or marks a card friends only. Cards glide to their new places, and letting go anywhere over the lit Hidden section hides a card. Edits and the arrangement stay on this computer until Musicat quits and are not saved to your account. A demo shows how friends and requests could look, with made-up data, and sends nothing.
 - Choose Musicat's streaming quality under Settings → Playback: Low, Normal, High or Very high (Opus at 32, 96, 160 or 320 kbps) to use less data, or Original, the file as uploaded, which stays the default. A song without a copy at your level plays the nearest one it has, or the original file.
 - Studio → Manage library shows how many of your Musicat songs are private, and one button shares them all with everyone signed in to your library. Songs you upload afterwards stay private.
 - Musicat opens on a welcome screen: sign in with your email and password, or join with an invite code. It is the only way in: other services and local music no longer open the app in place of your Musicat account, and signing out of Musicat comes back to it.
@@ -51,6 +51,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Buttons leave more room between their icon and their label.
 - Settings open in a window over the page you were on, with the categories and search down the side, and close back onto that page with Escape, the close button or a click outside. They always open on General at the top, or on the page a link names. A new Account category holds your Musicat profile, email, password and Log out, apart from your streaming services.
 - The account button opens Profile, Settings and Log Out: Log Out signs you out of Musicat and back to the welcome screen. Other services are managed in Settings.
 - Musicat no longer looks for or installs updates, since the updates it followed were Sonora's. It returns once Musicat has its own update service.

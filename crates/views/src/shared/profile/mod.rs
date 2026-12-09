@@ -67,8 +67,12 @@ pub(crate) struct ProfileDialog {
     handle: Entity<Input>,
     bio: Entity<Input>,
     picking: Option<Task<()>>,
+    /// The id of the account the dialog opened for, which a switch of account closes it away from.
+    owner: Option<String>,
     /// The card the owner is dragging to a new place, while they do.
     dragging: Option<arrange::Dragging>,
+    /// How the cards glide and the Hidden section lights up.
+    motion: arrange::Motion,
 }
 
 /// Whose profile the dialog shows.
@@ -134,7 +138,18 @@ impl ProfileDialog {
                     sonora.history.clone(),
                     sonora.playback.clone(),
                 );
-                cx.observe(&session, |_, _, cx| cx.notify()).detach();
+                // a switch to another account closes the dialog, so a draft, a picture still
+                // being chosen or a card in hand never lands on the account that came after
+                cx.observe(&session, |this: &mut Self, _, cx| {
+                    let account = this.account(cx).map(|account| account.id);
+                    if this.shown && account != this.owner {
+                        this.shown = false;
+                        this.reset();
+                        this.focus.clear();
+                    }
+                    cx.notify();
+                })
+                .detach();
                 cx.observe(&library, |_, _, cx| cx.notify()).detach();
                 cx.observe(&history, |_, _, cx| cx.notify()).detach();
                 cx.observe(&playback, |_, _, cx| cx.notify()).detach();
@@ -169,7 +184,9 @@ impl ProfileDialog {
                     handle,
                     bio,
                     picking: None,
+                    owner: None,
                     dragging: None,
+                    motion: arrange::Motion::default(),
                 }
             });
             cx.set_global(Installed(dialog));
@@ -184,6 +201,7 @@ impl ProfileDialog {
         history.update(cx, |history, cx| history.refresh(cx));
         Self::entity(cx).update(cx, |this, cx| {
             this.reset();
+            this.owner = this.account(cx).map(|account| account.id);
             this.shown = true;
             this.focus.take_own(window, cx);
             cx.notify();
@@ -423,8 +441,9 @@ impl ProfileDialog {
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
     }
 
-    /// The picture, with the presence dot on its edge when `presence` names it. The dot is cut
-    /// out of the dialog's own surface, so it reads as set into the picture rather than ringed.
+    /// The picture, with the presence dot on its edge when `presence` names it. The dot is drawn
+    /// plain, with no ring, so nothing dark outlines it over the picture. The letters of a
+    /// picture-less profile take the foreground, as bright as the name beside them.
     fn picture(
         identity: &Identity,
         presence: Option<SharedString>,
@@ -443,7 +462,9 @@ impl ProfileDialog {
                 Some(picture) => Avatar::new(Some(picture.clone()))
                     .size(size)
                     .into_any_element(),
-                None => Initials::new(identity.name.clone(), size).into_any_element(),
+                None => Initials::new(identity.name.clone(), size)
+                    .text_color(theme.foreground)
+                    .into_any_element(),
             })
             .when_some(presence, |this, presence| {
                 this.child(
@@ -457,9 +478,7 @@ impl ProfileDialog {
                         .bottom(offset)
                         .size(dot)
                         .rounded_full()
-                        .bg(theme.status_success)
-                        .border_2()
-                        .border_color(theme.popover),
+                        .bg(theme.status_success),
                 )
             })
             .into_any_element()
@@ -722,7 +741,10 @@ impl ProfileDialog {
                             .rounded_full()
                             .border_2()
                             .border_color(theme.popover)
-                            .child(Initials::new(*name, theme.metrics.control_small))
+                            .child(
+                                Initials::new(*name, theme.metrics.control_small)
+                                    .text_color(theme.foreground),
+                            )
                     },
                 )))
                 .into_any_element();
@@ -1008,7 +1030,7 @@ impl Render for ProfileDialog {
                 .flex_col()
                 .gap(theme.metrics.inset)
                 .child(self.own_header(frame, cx))
-                .child(self.arrangement(frame, cx)),
+                .child(self.arrangement(frame, window, cx)),
             View::Demo(friendship) => div()
                 .flex()
                 .flex_col()

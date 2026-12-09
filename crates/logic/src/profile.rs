@@ -116,28 +116,26 @@ pub struct Layout {
 }
 
 impl Default for Layout {
-    /// What is playing and the top tracks lead the left column, what was played last and the
-    /// top artists the right, and the playlists and albums follow.
+    /// Every card starts hidden, in the usual order, so a new profile shows nothing until its
+    /// owner moves a card out.
     fn default() -> Self {
         Self {
-            columns: [
-                vec![
-                    CardKind::NowPlaying,
-                    CardKind::TopTracks,
-                    CardKind::PinnedPlaylists,
-                ],
-                vec![
-                    CardKind::Recent,
-                    CardKind::TopArtists,
-                    CardKind::SavedAlbums,
-                ],
-            ],
-            hidden: [Vec::new(), Vec::new()],
+            columns: [Vec::new(), Vec::new()],
+            hidden: arranged(),
         }
     }
 }
 
 impl Layout {
+    /// Every card shown in the usual order, for a profile made up to show what the cards look
+    /// like.
+    pub fn all_shown() -> Self {
+        Self {
+            columns: arranged(),
+            hidden: [Vec::new(), Vec::new()],
+        }
+    }
+
     pub fn column(&self, column: Column) -> &[CardKind] {
         match column.hidden {
             true => &self.hidden[column.index],
@@ -295,6 +293,8 @@ pub enum Over {
     Card(CardKind),
     /// The room under the last card of a column.
     ColumnEnd(Column),
+    /// Anywhere in or near the hidden section, away from its cards and the room under them.
+    Hidden,
 }
 
 /// A card the owner drags to a new place. Every place it is shown at is worked out from the
@@ -318,11 +318,16 @@ impl Drag {
 
     /// The layout to show while the pointer is `over`, or `None` to leave it as it is. Over a card
     /// on the same side of the hidden line the two trade places, and the same card again puts
-    /// them back. Over a card across the line the dragged one goes just before it, and under a
-    /// column it goes last in that column.
+    /// them back. Over a card across the line the dragged one goes just before it, under a
+    /// column it goes last in that column, and anywhere else in the hidden section a card that
+    /// was shown goes last in the shorter hidden column while a hidden one goes back to its place.
     pub fn target(&self, over: Over) -> Option<Layout> {
         match over {
             Over::Nothing => None,
+            Over::Hidden => Some(match self.start.is_hidden(self.card) {
+                true => self.start.clone(),
+                false => self.start.hide(self.card),
+            }),
             Over::Card(card) if card == self.card => None,
             Over::Card(card) if self.start.is_hidden(card) != self.start.is_hidden(self.card) => {
                 Some(self.start.inserted_before(self.card, card))
@@ -475,6 +480,23 @@ fn counted_plays(plays: &[Track], since: Option<i64>) -> impl Iterator<Item = &T
     })
 }
 
+/// The usual order of the cards in two columns: what is playing and the top tracks lead the
+/// left, what was played last and the top artists the right, and the playlists and albums follow.
+fn arranged() -> [Vec<CardKind>; 2] {
+    [
+        vec![
+            CardKind::NowPlaying,
+            CardKind::TopTracks,
+            CardKind::PinnedPlaylists,
+        ],
+        vec![
+            CardKind::Recent,
+            CardKind::TopArtists,
+            CardKind::SavedAlbums,
+        ],
+    ]
+}
+
 /// The shorter of two columns, the left one when they are as long.
 fn shorter(columns: &[Vec<CardKind>; 2]) -> usize {
     match columns[0].len() <= columns[1].len() {
@@ -502,11 +524,12 @@ mod tests {
     use CardKind::*;
 
     /// A drag works from the layout it started with: trading with a card and coming back over it
-    /// puts both back, crossing the hidden line inserts rather than trades, and the room under a
-    /// column takes the card last.
+    /// puts both back, crossing the hidden line inserts rather than trades, the room under a
+    /// column takes the card last, and the hidden section at large takes a shown card last in
+    /// its shorter column and a hidden one back to its place.
     #[test]
     fn a_drag_follows_the_places_it_started_from() {
-        let start = Layout::default().hide(SavedAlbums);
+        let start = Layout::all_shown().hide(SavedAlbums);
         let mut drag = Drag::new(NowPlaying, start.clone());
 
         let traded = drag.enter(Over::Card(TopArtists)).unwrap();
@@ -531,16 +554,29 @@ mod tests {
 
         let tail = drag.enter(Over::ColumnEnd(Column::hidden(1))).unwrap();
         assert_eq!(tail.hidden[1], vec![NowPlaying]);
+        let caught = drag.enter(Over::Hidden).unwrap();
+        assert_eq!(caught.hidden, [vec![SavedAlbums], vec![NowPlaying]]);
         assert_eq!(drag.enter(Over::Nothing), None);
         assert_eq!(drag.enter(Over::Card(NowPlaying)), None);
 
         // a hidden card dragged onto a shown one goes before it and is shown
-        let mut back = Drag::new(SavedAlbums, start);
+        let mut back = Drag::new(SavedAlbums, start.clone());
         let shown = back.enter(Over::Card(TopTracks)).unwrap();
         assert_eq!(
             shown.columns[0],
             vec![NowPlaying, SavedAlbums, TopTracks, PinnedPlaylists]
         );
         assert!(shown.hidden.iter().all(Vec::is_empty));
+        // a hidden card brought back over the section at large returns to its own place
+        assert_eq!(back.target(Over::Hidden), Some(start));
+    }
+
+    /// A new profile shows nothing: every card starts hidden until its owner moves one out.
+    #[test]
+    fn a_new_profile_starts_with_every_card_hidden() {
+        let layout = Layout::default();
+        assert!(layout.nothing_shown());
+        assert!(CardKind::ALL.iter().all(|kind| layout.is_hidden(*kind)));
+        assert_eq!(layout.hidden, Layout::all_shown().columns);
     }
 }
