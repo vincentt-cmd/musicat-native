@@ -49,7 +49,9 @@ any signed-in account can open, and looks it up the same way, except that MusicB
 receives YouTube's channel id for the artist, to find the MusicBrainz artist linked to that channel.
 Such a profile never shows which library songs credit the artist. The same page also asks YouTube
 Music, as a guest without any account, for that artist's own page by YouTube's id for the artist,
-and shows the description, picture and popular songs YouTube gives, credited to YouTube Music. An
+and shows the description, picture and popular songs YouTube gives, credited to YouTube Music. A
+library artist's page asks YouTube Music the same way only when its profile is linked for sure to
+a YouTube artist. An
 artist credited without YouTube's id gets no profile, asks YouTube nothing and opens on its name
 alone, so artists who only share a name are never shown as one.
 

@@ -508,6 +508,9 @@ pub struct ArtistDossier {
     /// so they may belong to another artist of the same name. False says only that the match
     /// was not a guess, not that anyone confirmed it.
     pub tentative: bool,
+    /// The artist's own ids on outside services, each linked for sure rather than guessed, so
+    /// a page opened from the library can show what those services say of the same artist.
+    pub sources: Vec<OutsideArtist>,
 }
 
 /// A text or address from a named source, with what the source asks a page to show beside it.

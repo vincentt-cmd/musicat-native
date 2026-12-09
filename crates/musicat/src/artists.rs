@@ -49,6 +49,20 @@ struct Answer {
     facts: Vec<Fact>,
     #[serde(default)]
     overrides: Overrides,
+    /// The artist's ids on other services. Only linked ones reach an account that is not the
+    /// owner's.
+    #[serde(default)]
+    identities: Vec<Identity>,
+}
+
+#[derive(Deserialize)]
+struct Identity {
+    source: String,
+    id: String,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    tentative: bool,
 }
 
 #[derive(Deserialize)]
@@ -338,6 +352,21 @@ impl Answer {
             portrait,
             links,
             tentative,
+            // a guessed or proposed link is never followed to another service's page
+            sources: self
+                .identities
+                .iter()
+                .filter(|identity| {
+                    SERVICES.contains(&identity.source.as_str())
+                        && identity.state.as_deref() == Some("linked")
+                        && !identity.tentative
+                        && !identity.id.is_empty()
+                })
+                .map(|identity| OutsideArtist {
+                    service: identity.source.clone(),
+                    id: identity.id.clone(),
+                })
+                .collect(),
             id: self.id,
             name: self.name,
         }
@@ -412,5 +441,28 @@ mod tests {
         let named_only = outside_id("youtube", None, "Daft Punk").unwrap();
         assert_eq!(outside_of(&named_only), None);
         assert_eq!(outside_of(&ItemId::provider(format!("{PROFILE}abc"))), None);
+    }
+
+    /// A profile leads to another service's page only through a link made for sure, never a
+    /// guess or a candidate the owner has not decided.
+    #[test]
+    fn a_profile_names_only_its_sure_links_to_other_services() {
+        let answer: Answer = serde_json::from_value(serde_json::json!({
+            "id": "a", "name": "A",
+            "identities": [
+                { "source": "youtube", "id": "UCsure", "state": "linked", "tentative": false },
+                { "source": "youtube", "id": "UCguess", "state": "linked", "tentative": true },
+                { "source": "youtube", "id": "UCmaybe", "state": "candidate" },
+                { "source": "musicbrainz", "id": "mbid", "state": "linked" }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            answer.dossier().sources,
+            vec![OutsideArtist {
+                service: "youtube".into(),
+                id: "UCsure".into(),
+            }]
+        );
     }
 }

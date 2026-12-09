@@ -391,6 +391,7 @@ impl ArtistDetail {
                         this.dossiers
                             .insert(id.clone(), (Instant::now(), dossier.clone()));
                         this.dossier = Some(dossier);
+                        this.ask_outside(&id, cx);
                         this.check = ProfileCheck::Idle;
                         match (pending, round < DOSSIER_ROUNDS, this.shown) {
                             (false, _, _) => {}
@@ -668,13 +669,23 @@ impl ArtistDetail {
     /// carried only a name, for a service without a public catalog, offline, or when the
     /// listener keeps outside catalogs off. A failed ask leaves the page as it is.
     fn ask_outside(&mut self, id: &ItemId, cx: &mut Context<Self>) {
+        if self.outside.is_some() || self.outside_request.is_some() {
+            return;
+        }
         let session = self.session.read(cx);
         let profiles = session
             .features_of(Shelf::of(id))
             .get::<dyn ArtistProfiles>();
+        // the credit's own id, else a link the profile made for sure, so a page opened from the
+        // library shows the same as one opened from a song of that service
         let Some(source) = profiles
             .as_ref()
             .and_then(|profiles| profiles.outside_source(id))
+            .or_else(|| {
+                self.dossier
+                    .as_deref()
+                    .and_then(|dossier| dossier.sources.first().cloned())
+            })
         else {
             return;
         };
