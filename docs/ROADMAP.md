@@ -86,7 +86,8 @@ Earlier plans are kept as dated evidence, not as current tasks:
   [research index](research/README.md).
 - Unmerged December 7 drafts, about 230 commits behind `main`: musicat-native
   [#10](https://github.com/vincentt-cmd/musicat-native/pull/10) (`docs/product/progress.md`,
-  `backlog.md`) and musicat-native [#13](https://github.com/vincentt-cmd/musicat-native/pull/13)
-  (`docs/ROADMAP.md`, `docs/PROGRESS.md`). Their native-client rows describe pull requests that
-  have since merged or closed. If either is merged later, its still-relevant items move into this
+  `backlog.md`), and musicat-native [#8](https://github.com/vincentt-cmd/musicat-native/pull/8)
+  with [#13](https://github.com/vincentt-cmd/musicat-native/pull/13) stacked on it
+  (`docs/ROADMAP.md`, `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `docs/decisions/`). Their native-client rows describe pull requests that
+  have since merged or closed. If any is merged later, its still-relevant items move into this
   file rather than forming a second roadmap.
