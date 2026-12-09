@@ -723,11 +723,13 @@ impl Shelf {
     }
 
     /// Takes the download of track `id` back from a move into the cache still under way, so the
-    /// move leaves the file. A download asks for it before it checks what is on disk.
-    pub fn claim(&self, id: &str) {
-        self.vault
-            .demoting()
-            .remove(&(self.provider, id.to_owned()));
+    /// move leaves the file, and says whether the download is on disk. Both happen under the lock
+    /// [`demote`](Self::demote) decides and removes under, so a download it answers yes for
+    /// stays.
+    pub fn claim(&self, id: &str) -> bool {
+        let mut demoting = self.vault.demoting();
+        demoting.remove(&(self.provider, id.to_owned()));
+        self.holds(id)
     }
 
     /// Moves the download `demotion` names into the cache, where it plays like any track that
@@ -745,16 +747,15 @@ impl Shelf {
             );
         }
         let key = (self.provider, demotion.id);
-        let ours = {
-            let mut demoting = self.vault.demoting();
-            let ours = demoting.get(&key) == Some(&demotion.ticket);
-            if ours {
-                demoting.remove(&key);
-            }
-            ours
-        };
+        // the decision and the removal hold the lock a claim takes, so a download that claims the
+        // file either keeps it or finds it gone; the lock order is demoting, then wanted
+        let mut demoting = self.vault.demoting();
+        if demoting.get(&key) != Some(&demotion.ticket) {
+            return;
+        }
+        demoting.remove(&key);
         // downloaded again while it moved: the download stays
-        if ours && !self.is_wanted(&key.1) {
+        if !self.is_wanted(&key.1) {
             self.discard(&key.1);
         }
     }

@@ -1786,8 +1786,7 @@ async fn download<F: Fetch>(fetch: &F, id: &TrackId, ask: Ask, progress: &Fracti
     let kept = id.to_string();
     shelf.settle().await;
     // a removal of this download still moving it into the cache leaves it in place now
-    shelf.claim(&kept);
-    if shelf.holds(&kept) {
+    if shelf.claim(&kept) {
         return Ok(());
     }
     let label = match shelf.keeps_plain() {
