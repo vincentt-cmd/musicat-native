@@ -5,6 +5,7 @@ Read the relevant documents before planning or implementation. These are dated r
 | Document | Scope |
 |---|---|
 | [Engineering notes](engineering-notes.md) | Backend, playback, architecture references, backups and release gates |
+| [Native Studio cloud uploads](studio-cloud-uploads.md) | December 7 reference for the owner uploader: Desktop behavior, source references, the proposed workflow and staging gates. Built in musicat-native #20 and #29 |
 | [Cross-session checkpoints](session-checkpoints.md) | Native migration, CI/CD, later lyrics fixes, cloud requests and rollout |
 | [Product roadmap](product-roadmap.md) | Historical December 6 draft: UX ideas, 65-track pilot, proposed priorities. Current roadmap: [ROADMAP](../ROADMAP.md) |
 | [Lyrics product plan](lyrics/product-plan.md) | Resolver contract, matching, UX, privacy and benchmark criteria |
