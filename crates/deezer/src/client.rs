@@ -1279,6 +1279,7 @@ impl MusicApi for DeezerClient {
                 .map(str::to_owned),
             banner: None,
             biography: None,
+            biography_credit: None,
             monthly_listeners: wire::number(&detail, &["nb_fan"]),
             followers: None,
             top_tracks: top.map(|page| wire::track_list(&page)).unwrap_or_default(),

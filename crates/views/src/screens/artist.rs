@@ -1300,6 +1300,11 @@ impl ArtistView {
             .biography
             .clone()
             .or_else(|| profiled.map(|biography| biography.value.clone()));
+        let open = self.credits_open;
+        let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.credits_open = !open;
+            cx.notify();
+        });
 
         Some(
             about_modal(
@@ -1310,18 +1315,18 @@ impl ArtistView {
                 cx,
             )
             .when_some(dossier, |modal, dossier| {
-                let open = self.credits_open;
-                let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.credits_open = !open;
-                    cx.notify();
-                });
-                modal
-                    .child(profile_details(dossier, profiled, cx))
-                    .when_some(
-                        credits(dossier, profiled, open, toggle, cx),
-                        |modal, credits| modal.child(credits),
-                    )
+                modal.child(profile_details(dossier, profiled, cx))
             })
+            .when_some(
+                credits(
+                    dossier.and_then(|dossier| dossier.portrait.as_ref()),
+                    profiled.or(artist.biography_credit.as_ref()),
+                    self.credits_open,
+                    toggle,
+                    cx,
+                ),
+                |modal, credits| modal.child(credits),
+            )
             .when(detail.can_link(cx) && !detail.is_linking(), |modal| {
                 modal.action(
                     Button::new("artist-about-link")
@@ -1667,12 +1672,12 @@ fn profile_details(
         .into_any_element()
 }
 
-/// The credits the licences of the profile's biography and portrait ask for, behind one small
+/// The credits the licences of the biography and the profile's portrait ask for, behind one small
 /// toggle, so the dialog shows no source labels of its own until asked. Each credit links the
 /// page it was read from and its licence when the source gives them. Nothing shows when neither
 /// carries a licence.
 fn credits(
-    dossier: &ArtistDossier,
+    portrait: Option<&Attributed>,
     biography: Option<&Attributed>,
     open: bool,
     toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -1681,9 +1686,7 @@ fn credits(
     let biography = biography
         .filter(|biography| biography.license.is_some())
         .map(|biography| ("bio", biography_credit(biography), biography));
-    let portrait = dossier
-        .portrait
-        .as_ref()
+    let portrait = portrait
         .filter(|portrait| portrait.license.is_some())
         .map(|portrait| {
             let credit = t!(

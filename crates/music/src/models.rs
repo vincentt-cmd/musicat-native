@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::features::Attributed;
 use crate::{ItemId, ReleaseDate, TrackId};
 
 /// A size of the same cover that a provider can name without fetching anything.
@@ -921,6 +922,9 @@ pub struct Artist {
     /// the portrait in `cover_large`.
     pub banner: Option<String>,
     pub biography: Option<String>,
+    /// Who the biography is credited to and under what licence, when the provider gives that
+    /// apart from the text. Its `value` is empty.
+    pub biography_credit: Option<Attributed>,
     pub monthly_listeners: Option<u64>,
     /// How many accounts follow the artist, when the provider counts followers apart from
     /// listeners. Left empty rather than zero when the provider does not say.

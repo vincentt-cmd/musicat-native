@@ -15,7 +15,7 @@ use storage::{ArtistPageLimits, Cache};
 
 /// The format entries are kept in. An entry of another format reads as absent and is dropped on
 /// the next write.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// How many artists are kept, how long one nobody opens stays, and how much text all of them
 /// may hold.
 const LIMITS: ArtistPageLimits = ArtistPageLimits {

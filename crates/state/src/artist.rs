@@ -981,8 +981,17 @@ impl ArtistDetail {
                                     ..Attributed::default()
                                 })
                         };
+                        // The text keeps the credit its provider gives apart from it, such as
+                        // the Wikipedia article and licence YouTube Music names.
+                        let credit = artist.biography_credit;
                         let page = Arc::new(OutsidePage {
-                            biography: told(artist.biography),
+                            biography: told(artist.biography).map(|told| match credit {
+                                Some(credit) => Attributed {
+                                    value: told.value,
+                                    ..credit
+                                },
+                                None => told,
+                            }),
                             portrait: told(artist.cover_large),
                             tracks: artist
                                 .top_tracks

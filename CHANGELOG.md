@@ -18,7 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An artist's page takes its biography, picture and songs from the artist's YouTube Music page once the artist is linked to it, and says so in a line when no YouTube Music page is linked or the profile could not be loaded, with Retry.
 - The library owner can link an artist to their YouTube Music page by pasting its link, and the owner's own corrections still come first.
 - Artist pages you opened before show their profile at once, even after a restart, and refresh it in the background once it is a day old.
-- Artist pages no longer label where their biography and photo come from: the About dialog keeps the credits their licences ask for under Credits, with links to the source and the licence.
+- Artist pages no longer label where their biography and photo come from: the About dialog keeps the credits their licences ask for under Credits, with links to the source and the licence. The Wikipedia line at the end of YouTube Music biographies moves there too.
 - Close a running Musicat from the command line with `quit`, which saves your queue and settings just like Quit in the app.
 - Settings → About shows the commit an installed Musicat build was made from beside its version, so two builds of the same version can be told apart.
 - Choose Musicat's streaming quality from the Streaming quality menu under Settings → Playback: Low, Normal, High or Very high (Opus at 32, 96, 160 or 320 kbps) to use less data, or Original, the file as uploaded, which stays the default. A song without a copy at your level plays the nearest one it has, or the original file.
