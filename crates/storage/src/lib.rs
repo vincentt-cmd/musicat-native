@@ -141,7 +141,7 @@ impl Database {
     pub fn standard() -> Self {
         let data = dirs::data_local_dir()
             .unwrap_or_else(std::env::temp_dir)
-            .join("musicat-prototype");
+            .join(instance::Instance::current().folder());
         Self::at(data.join("state.sqlite"))
     }
 

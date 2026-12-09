@@ -9,10 +9,6 @@ use interprocess::local_socket::{ListenerOptions, Name, Stream};
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::sync::oneshot;
 
-const SOCKET: &str = match cfg!(debug_assertions) {
-    true => "musicat-prototype-dev.sock",
-    false => "musicat-prototype.sock",
-};
 /// How long the running Sonora waits for a connection to say what it wants, so a stalled peer
 /// never holds a thread for good.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -250,7 +246,7 @@ fn name() -> io::Result<Name<'static>> {
 
 #[cfg(unix)]
 fn socket_path() -> io::Result<std::path::PathBuf> {
-    Ok(private_dir()?.join(SOCKET))
+    Ok(private_dir()?.join(instance::Instance::current().pipe()))
 }
 
 /// The instance socket as a named pipe, which `reachable` closes to other accounts.
@@ -258,7 +254,9 @@ fn socket_path() -> io::Result<std::path::PathBuf> {
 fn name() -> io::Result<Name<'static>> {
     use interprocess::local_socket::{GenericNamespaced, ToNsName as _};
 
-    SOCKET.to_ns_name::<GenericNamespaced>()
+    instance::Instance::current()
+        .pipe()
+        .to_ns_name::<GenericNamespaced>()
 }
 
 /// The user's runtime folder, which the session manager creates readable by this user alone. A
@@ -277,7 +275,7 @@ fn private_dir() -> io::Result<std::path::PathBuf> {
         (Some(runtime), None) => return Ok(runtime),
         (None, _) => dirs::cache_dir()
             .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "no runtime or cache folder"))?
-            .join("musicat-prototype"),
+            .join(instance::Instance::current().folder()),
     };
     std::fs::DirBuilder::new()
         .recursive(true)
