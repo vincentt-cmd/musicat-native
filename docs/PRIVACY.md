@@ -22,8 +22,8 @@ upload's details go.
 
 Opening a Musicat artist asks the Musicat server for that artist's profile. The server, not the app,
 may then look the artist up on MusicBrainz, Wikidata, Wikipedia and Wikimedia Commons to fill the
-profile in. Those services receive the artist's name and their own ids for the artist. To tell
-apart artists who share a name, MusicBrainz also receives the titles and ISRCs of that artist's
+profile in. MusicBrainz receives the artist's name; Wikidata, Wikipedia and Commons are asked
+only for the pages MusicBrainz and Wikidata link to the artist. To tell apart artists who share a name, MusicBrainz also receives the titles and ISRCs of that artist's
 songs that are shared, or private with outside lookups allowed. Album titles, other private songs
 and who is listening are never sent. A library artist is looked up only when one of its songs is
 shared, or when the owner allowed outside lookups for its private songs. When those songs clearly
