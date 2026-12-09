@@ -369,6 +369,15 @@ impl ProfileDialog {
                         },
                         column.index
                     )))
+                    .role(Role::Group)
+                    .aria_label(t!(
+                        "profile-drop-end",
+                        section = match column.hidden {
+                            true => "hidden",
+                            false => "shown",
+                        },
+                        column = column.index + 1
+                    ))
                     .flex_1()
                     .min_h(foot)
                     .on_drag_move(cx.listener(
@@ -506,6 +515,8 @@ impl ProfileDialog {
         let tall = title.is_some();
         div()
             .id(id)
+            .role(Role::Group)
+            .aria_label(text.clone())
             .flex()
             .flex_col()
             .items_center()
@@ -596,37 +607,51 @@ impl ProfileDialog {
         }
     }
 
-    /// Follows the pointer to `position`, taking where the places were drawn at this move.
+    /// Follows the pointer to `position`. The cards hear the same move only after the profile
+    /// does, so the place under the pointer is found once they all noted where they are drawn,
+    /// and the very first move of a drag already has a target.
     fn hover(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(dragging) = self.dragging.as_mut() else {
             return;
         };
         dragging.pointer = Some(position);
-        // the places note themselves again at the next move, each as it is drawn then
-        dragging.places = std::mem::take(&mut dragging.zones);
-        self.aim(cx);
+        let me = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            me.update(cx, |this, cx| {
+                if let Some(dragging) = this.dragging.as_mut() {
+                    dragging.places = std::mem::take(&mut dragging.zones);
+                }
+                this.aim(cx);
+            })
+            .ok();
+        });
     }
 
     /// Finds the place under the pointer and waits for it to rest there before making room.
     fn aim(&mut self, cx: &mut Context<Self>) {
         let theme = *cx.theme();
+        let view = self.scroll(cx).bounds();
         let Some(dragging) = self.dragging.as_mut() else {
             return;
         };
         let Some(position) = dragging.pointer else {
             return;
         };
+        // a place scrolled out of the profile is drawn under the dialog's edge or the scrim, and
+        // takes no card there
+        let seen = view.contains(&position);
         // a card or the room under a column is a finer place than the Hidden section around it
         let found = dragging
             .places
             .iter()
-            .filter(|(_, bounds)| bounds.contains(&position))
+            .filter(|(_, bounds)| seen && bounds.contains(&position))
             .min_by_key(|(over, _)| rank(**over))
             .map(|(over, bounds)| (*over, *bounds));
-        let over_hidden = dragging
-            .places
-            .get(&Over::Hidden)
-            .is_some_and(|bounds| bounds.contains(&position));
+        let over_hidden = seen
+            && dragging
+                .places
+                .get(&Over::Hidden)
+                .is_some_and(|bounds| bounds.contains(&position));
         if over_hidden != dragging.over_hidden {
             dragging.over_hidden = over_hidden;
             cx.notify();
