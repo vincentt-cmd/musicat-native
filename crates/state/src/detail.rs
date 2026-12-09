@@ -107,6 +107,9 @@ pub struct Header {
 /// or that it never existed because the opened file is not in the library.
 pub enum DetailEvent {
     AlbumGone(ItemId),
+    /// A saved playlist on the page turned out to be gone from the library, so the page has
+    /// nothing left to show.
+    PlaylistGone(ItemId),
 }
 
 pub struct Detail {
@@ -293,9 +296,10 @@ impl Detail {
                         .listed(Shelf::of(&id), LibraryPart::Playlists);
                 if gone {
                     if let Some(kept) = this.kept.take() {
-                        drop(this.io.spawn_blocking(move || kept.forget()));
+                        drop(this.io.spawn_blocking(kept.forget()));
                     }
                     this.clear();
+                    cx.emit(DetailEvent::PlaylistGone(id));
                     cx.notify();
                 }
                 return;
@@ -782,7 +786,7 @@ impl Detail {
                     return;
                 }
                 if this.let_go(&id, &page, cx) {
-                    drop(this.io.spawn_blocking(move || kept.forget()));
+                    drop(this.io.spawn_blocking(kept.forget()));
                     return;
                 }
                 this.show_kept(page, cx);
@@ -821,7 +825,7 @@ impl Detail {
                     return;
                 }
                 if this.let_go(&id, &page, cx) {
-                    drop(this.io.spawn_blocking(move || kept.forget()));
+                    drop(this.io.spawn_blocking(kept.forget()));
                     return;
                 }
                 this.show_kept(page, cx);
@@ -876,9 +880,14 @@ impl Detail {
     }
 
     /// Drops the kept copy of playlist `id`.
-    fn forget_kept(&self, id: &ItemId, cx: &App) {
-        if let Some(kept) = Kept::playlist(self.session.read(cx), id) {
-            drop(self.io.spawn_blocking(move || kept.forget()));
+    fn forget_kept(&mut self, id: &ItemId, cx: &App) {
+        let session = self.session.read(cx);
+        if let Some(kept) = Kept::playlist(session, id) {
+            drop(self.io.spawn_blocking(kept.forget()));
+        }
+        // the open page is kept again through a handle made after the drop
+        if self.id.as_ref() == Some(id) && self.kept.is_some() {
+            self.kept = Kept::playlist(session, id);
         }
     }
 

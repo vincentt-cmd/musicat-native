@@ -109,10 +109,20 @@ impl Kept {
         &self.scope
     }
 
-    /// Whether nothing was dropped since the page was asked for, so what was read for it may
-    /// still go on screen.
+    /// Whether nothing was dropped since the page was asked for, neither every page nor this
+    /// one, so what was read for it may still go on screen.
     pub(crate) fn current(&self) -> bool {
-        EPOCH.load(Ordering::SeqCst) == self.epoch
+        self.current_in(&writes())
+    }
+
+    /// [`current`](Self::current) against the drops of single pages, for a caller that already
+    /// holds them.
+    fn current_in(&self, dropped: &Option<HashMap<String, u64>>) -> bool {
+        let gone = dropped
+            .as_ref()
+            .and_then(|dropped| dropped.get(&self.key))
+            .is_some_and(|at| *at > self.made);
+        EPOCH.load(Ordering::SeqCst) == self.epoch && !gone
     }
 
     /// The page as it was kept, with the time it was read, unless it is older than its kind
@@ -148,11 +158,7 @@ impl Kept {
             }
         };
         let writing = writes();
-        let dropped = writing
-            .as_ref()
-            .and_then(|dropped| dropped.get(&self.key))
-            .is_some_and(|at| *at > self.made);
-        if !self.current() || dropped {
+        if !self.current_in(&writing) {
             return;
         }
         if text.len() > ENTRY_BYTES {
@@ -172,17 +178,22 @@ impl Kept {
         }
     }
 
-    /// Drops the page, which an edit, a deletion or a removal from the library calls for. This
-    /// blocks on sqlite.
-    /// A write asked for through any handle made before this drop is turned away, so an older
-    /// copy never comes back after it.
-    pub(crate) fn forget(&self) {
-        let mut writing = writes();
-        let at = SERIAL.fetch_add(1, Ordering::SeqCst);
-        writing
-            .get_or_insert_with(HashMap::new)
-            .insert(self.key.clone(), at);
-        self.drop_entry();
+    /// Drops the page, which an edit, a deletion or a removal from the library calls for. A read
+    /// or write through any handle made before this call is turned away from now on, so an
+    /// older copy never comes back, while a handle made after it works. Answers the removal from
+    /// sqlite, to run off the main thread.
+    pub(crate) fn forget(self) -> impl FnOnce() + Send + 'static {
+        {
+            let mut writing = writes();
+            let at = SERIAL.fetch_add(1, Ordering::SeqCst);
+            writing
+                .get_or_insert_with(HashMap::new)
+                .insert(self.key.clone(), at);
+        }
+        move || {
+            let _writing = writes();
+            self.drop_entry();
+        }
     }
 
     fn drop_entry(&self) {
