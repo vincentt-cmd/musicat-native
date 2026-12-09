@@ -84,10 +84,21 @@ Earlier plans are kept as dated evidence, not as current tasks:
 - [Stable baseline](product/baseline.md): the installer and production backend as of December 7–8.
 - [December 6 roadmap draft](research/product-roadmap.md), listed in the
   [research index](research/README.md).
-- Unmerged December 7 drafts, about 230 commits behind `main`: musicat-native
-  [#10](https://github.com/vincentt-cmd/musicat-native/pull/10) (`docs/product/progress.md`,
-  `backlog.md`), and musicat-native [#8](https://github.com/vincentt-cmd/musicat-native/pull/8)
-  with [#13](https://github.com/vincentt-cmd/musicat-native/pull/13) stacked on it
-  (`docs/ROADMAP.md`, `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `docs/decisions/`). Their native-client rows describe pull requests that
-  have since merged or closed. If any is merged later, its still-relevant items move into this
-  file rather than forming a second roadmap.
+- Unmerged December 7 documentation pull requests, reconciled on December 9 so that none of them
+  forms a second roadmap. Each now dates its status pages and points here; their research and
+  unbuilt backlog stay as a source for later work, and an item that is picked up moves into this
+  file:
+  - musicat-native [#8](https://github.com/vincentt-cmd/musicat-native/pull/8), with
+    [#13](https://github.com/vincentt-cmd/musicat-native/pull/13) stacked on it: architecture
+    overview, decision records 0001–0009 (0004, 0005, 0008 and 0009 still Proposed), the search
+    benchmark, and the December 7 long-term research with its reconciliation. Their roadmap and
+    progress log move to `docs/research/architecture-review-roadmap.md` and
+    `architecture-review-progress.md`.
+  - musicat-native [#10](https://github.com/vincentt-cmd/musicat-native/pull/10), with
+    [#14](https://github.com/vincentt-cmd/musicat-native/pull/14) stacked on it: the product
+    assessment and ranked backlog in `docs/product/`, and the proposed Musicat audio cache and
+    offline downloads (not built).
+  - musicat-native [#7](https://github.com/vincentt-cmd/musicat-native/pull/7): the December 7
+    local verification of saved TTML lyrics. musicat-native
+    [#19](https://github.com/vincentt-cmd/musicat-native/pull/19): the Studio upload reference the
+    uploader in #20 and #29 was built from.
