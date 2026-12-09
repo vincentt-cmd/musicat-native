@@ -64,6 +64,8 @@ toast-soloist-refused = Soloist가 더 이상 로그인할 수 없습니다.
 toast-soloist-ready = 이제 Spotify가 Soloist를 통해 재생됩니다.
 toast-soloist-remove-failed = Soloist를 제거하지 못했습니다.
 toast-sign-in-to-play = { $name }은(는) 로그인한 사용자에게만 스트리밍됩니다.
+toast-plan-refused = { $name }은(는) 유료 플랜에서만 음악을 재생합니다.
+toast-plan-upgrade = 플랜 보기
 toast-restore-failed = { $name }에 다시 로그인하지 못해 해당 서비스를 제외하고 계속합니다.
 toast-session-invalidated = { $name } 세션이 만료되었습니다.
 toast-sign-in = 로그인
@@ -175,6 +177,7 @@ toast-downloads-cancelled = { $count ->
 }
 toast-settings-broken = 변경 사항을 저장하려면 settings.json의 { $name }번째 줄을 수정하세요.
 toast-tray-unavailable = 아이콘을 표시할 시스템 트레이가 없습니다.
+toast-autostart-failed = 로그인 시 Sonora 실행 설정을 변경하지 못했습니다.
 toast-link-copied = 링크가 복사되었습니다.
 toast-share-failed = 서버에서 공유 링크를 생성하지 못했습니다.
 toast-lyrics-copied = 가사가 복사되었습니다.

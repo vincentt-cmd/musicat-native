@@ -35,6 +35,8 @@ pub enum Target {
     ProviderSettings,
     /// The music folders page of settings, where local folders are added and rescanned.
     MusicFolders,
+    /// The search page, asking for this query.
+    Search(SharedString),
 }
 
 /// A button on a toast. Pressing it runs the handler, opens the target or the link if there is

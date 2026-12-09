@@ -77,8 +77,8 @@ fn stores(data: &Path) -> Vec<PathBuf> {
 /// Maps quality to the Soloist preference values.
 fn level(quality: Quality) -> u8 {
     match quality.within(super::QUALITIES) {
-        Quality::HiRes | Quality::Lossless => 5,
-        Quality::High => 4,
+        Quality::HiRes | Quality::Original | Quality::Lossless => 5,
+        Quality::High | Quality::VeryHigh => 4,
         Quality::Normal => 3,
         Quality::Low => 2,
     }

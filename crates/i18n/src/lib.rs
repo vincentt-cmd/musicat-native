@@ -249,6 +249,24 @@ mod tests {
         }
     }
 
+    /// A key defined twice, even in two files of one locale, makes the loader log an error on
+    /// every launch and keep only the first definition.
+    #[test]
+    fn every_locale_loads_without_errors() {
+        for language in Language::ALL {
+            let mut bundle = FluentBundle::new_concurrent(vec![language.tag()]);
+            for (name, source) in language.sources() {
+                let resource =
+                    FluentResource::try_new((*source).to_owned()).unwrap_or_else(|(_, errors)| {
+                        panic!("{}/{name}.ftl: {errors:?}", language.id())
+                    });
+                if let Err(errors) = bundle.add_resource(resource) {
+                    panic!("{}/{name}.ftl: {errors:?}", language.id());
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_message_resolves() {
         for language in Language::ALL {

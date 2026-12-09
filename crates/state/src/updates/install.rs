@@ -8,13 +8,14 @@ use anyhow::{Context as _, Result};
 
 #[cfg(target_os = "windows")]
 const UNINSTALLER: &str = "unins000.exe";
-/// The uninstall entry Inno Setup writes for Sonora's `AppId`, under the user or the machine.
+/// The uninstall entry Inno Setup writes for Musicat's `AppId` (packaging/windows/sonora.iss), under
+/// the user or the machine. Never Sonora's, so an installed Sonora is never taken for this install.
 #[cfg(target_os = "windows")]
-const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{8D65C17E-79E8-46D7-9A37-42E85E73F738}_is1";
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{09F98ABF-8F26-4FE0-8FF1-5CA4AEA65702}_is1";
 #[cfg(target_os = "windows")]
 const INSTALLER: &str = match cfg!(target_arch = "aarch64") {
-    true => "Sonora-Setup-arm64.exe",
-    false => "Sonora-Setup.exe",
+    true => "Musicat-Setup-arm64.exe",
+    false => "Musicat-Setup.exe",
 };
 /// Where Homebrew keeps the stable and the nightly cask, on Apple silicon and on Intel. Any of
 /// them existing means Homebrew owns /Applications/Sonora.app, though not a copy installed

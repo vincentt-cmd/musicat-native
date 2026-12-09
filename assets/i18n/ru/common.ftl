@@ -47,7 +47,6 @@ unit-bpm = { $value } BPM
 unit-kbps = { $value } кбит/с
 unit-gb = { $value } ГБ
 unit-mb = { $value } МБ
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds } с
 runtime-minutes = { $minutes } мин { $seconds } с
@@ -60,7 +59,6 @@ nav-search = Поиск
 nav-library = Моя медиатека
 sidebar-library = Медиатека
 nav-settings = Настройки
-account-manage = Мои аккаунты
 account-label-numbered = { $label } ({ $number })
 nav-songs = Треки
 nav-albums = Альбомы
@@ -189,6 +187,7 @@ kind-song = Трек
 kind-artist = Исполнитель
 kind-album = Альбом
 kind-playlist = Плейлист
+kind-folder = Папка
 
 # song languages
 language-ar = Арабский
@@ -219,6 +218,18 @@ count-tracks =
         [one] { $count } трек
         [few] { $count } трека
        *[other] { $count } треков
+    }
+count-playlists =
+    { $count ->
+        [one] { $count } плейлист
+        [few] { $count } плейлиста
+       *[other] { $count } плейлистов
+    }
+count-folders =
+    { $count ->
+        [one] { $count } папка
+        [few] { $count } папки
+       *[other] { $count } папок
     }
 
 # dates

@@ -10,27 +10,27 @@ use gpui::{
 use i18n::t;
 use input::{SEARCH_CONTEXT, SearchQueue};
 use music::{Album, Playlist, SavedArtist, Track};
-use router::{Destination, navigate};
-use ui::Input;
-
-use crate::chrome::{Chrome, Sides};
-use crate::shared::menus::{ItemMenu, album_menu, artist_menu, playlist_menu};
 use state::{
-    AlbumHit, ArtistHit, Genres, Hit, Kind, Listed, Network, Playback, PlaylistHit, Search, Sonora,
+    AlbumHit, Answer, ArtistHit, Genres, Hit, Kind, Listed, Network, Outside, Playback,
+    PlaylistHit, Search, Section, Sonora,
 };
 use ui::ActiveTheme as _;
+use ui::Input;
 use ui::{
-    Activate, Button, Card, Cascade, Deck, Deselect, Dismiss, Dropdown, InlineLink, InlineLinks,
+    Activate, Button, Card, Cascade, Deck, Deselect, Dismiss, Dropdown, InlineLinks, Label,
     Pinnable, Popup, Room, Scrollbar, Scroller, SelectLeft, SelectNext, SelectPrevious,
-    SelectRight, Separator, Submit, Text, Theme, Unfold, VAST, clock, eyebrow, scrolled, snapped,
-    tabular, vacant,
+    SelectRight, Separator, Submit, Text, Unfold, VAST, clock, scrolled, snapped, tabular,
 };
 
+use crate::chrome::{Chrome, Sides};
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cards;
-use crate::shared::cells;
+use crate::shared::hits::{HitActions as _, HitCard as _, KindName as _, subtitle, version_names};
+use crate::shared::menus::{Item, ItemMenu};
+use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
 use crate::shared::shelves;
-use crate::shared::station_menu::{station_menu, tune_all};
+use crate::shared::station_menu::station_menu;
 use crate::shared::trouble;
 
 const RAIL: Pixels = gpui::px(12.);
@@ -43,7 +43,6 @@ const SUGGESTED: usize = 6;
 /// How many placeholder rows stand in while the first suggestions load.
 const SUGGESTED_WAITING: usize = 3;
 const ROW_GAP: f32 = 0.25;
-const BULLET: SharedString = SharedString::new_static("·");
 const SONGS: &[Kind] = &[Kind::Song, Kind::Station];
 const ARTISTS: &[Kind] = &[Kind::Artist];
 const RELEASES: &[Kind] = &[Kind::Album, Kind::Playlist];
@@ -138,6 +137,25 @@ pub(crate) struct SearchView {
     lead: Rc<Cell<Pixels>>,
 }
 
+/// Where a result row stands in its list, which screen readers announce, and whether the
+/// keyboard cursor is on it.
+#[derive(Clone, Copy)]
+struct ListSeat {
+    index: usize,
+    total: usize,
+    chosen: bool,
+}
+
+impl ListSeat {
+    fn new(index: usize, total: usize, chosen: bool) -> Self {
+        Self {
+            index,
+            total,
+            chosen,
+        }
+    }
+}
+
 impl SearchView {
     pub(crate) fn new(
         search: Entity<Search>,
@@ -207,9 +225,7 @@ impl SearchView {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         let current_playback = playback_status(&playback, cx);
         cx.observe(&playback, |this, playback, cx| {
-            let current = playback_status(&playback, cx);
-            if this.playback_status != current {
-                this.playback_status = current;
+            if this.playback_status.changed(&playback, cx) {
                 cx.notify();
             }
         })
@@ -366,6 +382,14 @@ impl SearchView {
     }
 
     fn search_text(&mut self, query: &str, cx: &mut Context<Self>) {
+        // a new query's results start at the top, Musicat's matches first and the outside
+        // sections under them, rather than wherever the last query's list was scrolled to
+        if self.search.read(cx).query() != query.trim() {
+            for bar in [&self.mixed, &self.songs, &self.artists, &self.albums] {
+                let scroll = bar.read(cx).scroll().clone();
+                scroll.set_offset(gpui::point(scroll.offset().x, Pixels::ZERO));
+            }
+        }
         self.search.update(cx, |search, cx| search.ask(query, cx));
         self.close_panel(cx);
     }
@@ -442,7 +466,7 @@ impl SearchView {
         let hit = match offer {
             Offer::Hit(hit) => {
                 return self
-                    .row(hit, at, at, total, true, chosen, me, cx)
+                    .row(hit, at, ListSeat::new(at, total, chosen), true, me, cx)
                     .into_any_element();
             }
             Offer::Link(_) => {
@@ -469,7 +493,7 @@ impl SearchView {
         let forgotten = (**hit).clone();
         let forget = me.clone();
 
-        self.row(hit, at, at, total, true, chosen, me, cx)
+        self.row(hit, at, ListSeat::new(at, total, chosen), true, me, cx)
             .collapsed_action(
                 Button::new(("search-forget", at))
                     .ghost()
@@ -500,11 +524,9 @@ impl SearchView {
             false => t!("search-results"),
         };
         let title = (recalling && !offers.is_empty()).then(|| {
-            eyebrow(heading.clone(), cx)
-                .id("search-recent-heading")
-                .role(Role::Heading)
-                .aria_level(2)
-                .aria_label(heading.clone())
+            Label::new(heading.clone())
+                .eyebrow()
+                .heading("search-recent-heading", 2)
                 .px(cx.theme().metrics.pad)
                 .pt_1()
                 .pb_2()
@@ -595,7 +617,7 @@ impl SearchView {
                 .when(open, |this| this.child(self.panel_rows(window, cx)))
         };
 
-        let width = cells::content_width(window, cx.theme().metrics.inset * 2., cx);
+        let width = Page::content_width(window, cx.theme().metrics.inset * 2., cx);
         let field = match shelves::lanes(width) == 1 {
             true => row().child(dropdown(
                 row().child(input).child(button).into_any_element(),
@@ -755,34 +777,15 @@ impl SearchView {
         self.close_panel(cx);
     }
 
-    /// What choosing a hit does: a song plays its radio and a station tunes in, or either pauses
-    /// and resumes when it is the one playing, and anything else opens its page. Either way the hit moves to the top of the
-    /// search history.
+    /// What choosing a hit does: a song or station pauses and resumes when it is the one
+    /// loaded and starts otherwise, and anything else opens its page. Either way the hit moves
+    /// to the top of the search history.
     fn open_hit(&mut self, hit: Hit, cx: &mut Context<Self>) {
-        hit.remember(cx);
         match hit {
-            Hit::Song(track) => {
-                let current = track.id.is_some() && track.id == self.playback_status.0;
-                self.playback.update(cx, |playback, cx| match current {
-                    true => playback.toggle_play(cx),
-                    false => playback.play_radio(&track, cx),
-                });
-            }
-            Hit::Artist(artist) => {
-                if let Some(id) = artist.id {
-                    navigate(Destination::Artist(id.into()), cx);
-                }
-            }
-            Hit::Album(album) => navigate(Destination::Album(album.id.into()), cx),
-            Hit::Playlist(list) => navigate(Destination::Playlist(list.id.into()), cx),
-            Hit::Station(station) => {
-                let track = station.track();
-                match track.id == self.playback_status.0 {
-                    true => self
-                        .playback
-                        .update(cx, |playback, cx| playback.toggle_play(cx)),
-                    false => tune_all(&track, cx),
-                }
+            Hit::Song(_) | Hit::Station(_) => hit.toggle(&self.playback, cx),
+            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => {
+                hit.remember(cx);
+                hit.open_page(cx);
             }
         }
     }
@@ -872,24 +875,28 @@ impl SearchView {
         }
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the row reports its seat in the list, so position and total ride along"
-    )]
     fn row(
         &self,
         hit: &Hit,
         place: usize,
-        index: usize,
-        total: usize,
+        seat: ListSeat,
         compact: bool,
-        chosen: bool,
         me: &WeakEntity<Self>,
         cx: &App,
     ) -> Card {
+        let ListSeat {
+            index,
+            total,
+            chosen,
+        } = seat;
         let current = self.current(hit);
+        // songs that share a name are different recordings, so each names its album
+        let twin = !compact && self.has_twin(hit, cx);
 
-        hit_card(hit, place, compact, current, cx)
+        hit.card(place, compact, current, cx)
+            .when(twin, |card| {
+                card.meta(subtitle(hit, place, false, true, cx.theme()))
+            })
             .when(opens(hit), |card| card.press(pressed(hit, me)))
             .when_some(self.transport(hit, me, cx), |card, (playing, play)| {
                 card.play(playing, play)
@@ -907,71 +914,174 @@ impl SearchView {
             })
     }
 
+    /// Whether another song among the results has the same name as `hit`.
+    fn has_twin(&self, hit: &Hit, cx: &App) -> bool {
+        let Hit::Song(track) = hit else {
+            return false;
+        };
+        let named = self
+            .search
+            .read(cx)
+            .hits()
+            .iter()
+            .filter(|other| matches!(other, Hit::Song(other) if other.name.eq_ignore_ascii_case(&track.name)))
+            .count();
+        named > 1
+    }
+
+    /// The sections of the services outside the signed-in account, under its own results.
+    /// Each loads on its own, so one still waiting or failed leaves the others and the
+    /// account's results as they are.
+    fn outside(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let sections = self.search.read(cx).sections();
+        if sections.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_6()
+                .pt_6()
+                .children(sections.iter().map(|section| self.section(section, cx)))
+                .into_any_element(),
+        )
+    }
+
+    /// One outside service's section: its name, then its results or why there are none.
+    fn section(&self, section: &Section, cx: &Context<Self>) -> AnyElement {
+        let outside = section.outside;
+        let label = t!("search-outside", source = outside.name);
+        let heading = Label::new(label.clone())
+            .eyebrow()
+            .heading(
+                SharedString::from(format!("search-outside-{}", outside.kind)),
+                2,
+            )
+            .pb_1();
+        let status = |words: SharedString| {
+            Label::new(words)
+                .vacant()
+                .status(SharedString::from(format!(
+                    "search-outside-{}-status",
+                    outside.kind
+                )))
+                .into_any_element()
+        };
+        let body = match &section.answer {
+            Answer::Waiting => status(t!("search-outside-waiting")),
+            Answer::Failed => status(t!("search-outside-failed", source = outside.name)),
+            Answer::Found(tracks) if tracks.is_empty() => status(t!("search-no-matches")),
+            Answer::Found(tracks) => div()
+                .id(SharedString::from(format!(
+                    "search-outside-{}-list",
+                    outside.kind
+                )))
+                .role(Role::ListBox)
+                .aria_label(label)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(tracks.iter().enumerate().map(|(place, track)| {
+                    self.outside_card(outside, track, place, tracks.len(), cx)
+                }))
+                .into_any_element(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(heading)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// A song of an outside service. It plays in the player and the queue through the
+    /// service's guest engine, by the service's own id, and its menu only queues it, since
+    /// nothing else about it can be asked of the signed-in account.
+    fn outside_card(
+        &self,
+        outside: Outside,
+        track: &Track,
+        place: usize,
+        total: usize,
+        cx: &Context<Self>,
+    ) -> Card {
+        let theme = cx.theme();
+        let me = cx.entity().downgrade();
+        let current = track.id.is_some() && track.id == self.playback_status.0;
+        let playing = current && self.playback_status.1 == Some(true);
+        let artists = SharedString::from(track.artists.clone());
+        let meta = match version_names(track) {
+            Some(versions) => SharedString::from(format!("{versions} · {artists}")),
+            None => artists,
+        };
+        let start = {
+            let me = me.clone();
+            let track = track.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                me.update(cx, |this, cx| {
+                    this.playback.update(cx, |playback, cx| match current {
+                        true => playback.toggle_play(cx),
+                        false => playback.play_radio(&track, cx),
+                    });
+                    this.leave_field(window, cx);
+                })
+                .ok();
+            }
+        };
+        let start = Rc::new(start);
+        let press = start.clone();
+        let play: Play = Box::new(move |event, window, cx| start(event, window, cx));
+        Card::new((outside.kind, place), track.name.clone())
+            .cover(track.cover.as_deref().map(str::to_owned))
+            .fallback("icons/music.svg")
+            .when(track.explicit, |card| card.explicit())
+            .trailing(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground)
+                    .font_features(tabular())
+                    .child(clock(track.duration)),
+            )
+            .meta(ui::ClippedText::new("meta", meta))
+            .when(track.playable, |card| {
+                card.play(playing, play)
+                    .press(move |event, window, cx| press(event, window, cx))
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                menu(HitMenu::Song(Box::new(track.clone())), &me),
+            )
+            .aria_position_in_set(place + 1)
+            .aria_size_of_set(total)
+            .aria_description(t!("search-outside-plays", source = outside.name))
+    }
+
     /// Whether `hit` is the song or station loaded in the player now, playing or paused.
     fn current(&self, hit: &Hit) -> bool {
-        let id = match hit {
-            Hit::Song(track) => track.id.clone(),
-            Hit::Station(station) => station.track().id,
-            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => None,
-        };
-        id.is_some() && id == self.playback_status.0
+        hit.plays()
+            .is_some_and(|id| Some(id) == self.playback_status.0)
     }
 
     /// The play button of a hit. Playing from it files the hit in the search history, as opening
     /// it would, and hands the keyboard to the page.
     fn transport(&self, hit: &Hit, me: &WeakEntity<Self>, cx: &App) -> Option<(bool, Play)> {
-        let me = me.clone();
-        let chosen = hit.clone();
-        let origin = match hit {
-            Hit::Station(station) => {
-                let track = station.track();
-                let current = self.current(hit);
-                let playing = current && self.playback_status.1 == Some(true);
-                let play: Play = Box::new(move |_, window, cx| {
-                    me.update(cx, |this, cx| {
-                        match current {
-                            true => this
-                                .playback
-                                .update(cx, |playback, cx| playback.toggle_play(cx)),
-                            false => tune_all(&track, cx),
-                        }
-                        this.leave_field(window, cx);
-                    })
-                    .ok();
-                });
-                return Some((playing, play));
+        let playing = match hit {
+            Hit::Song(_) | Hit::Station(_) => {
+                self.current(hit) && self.playback_status.1 == Some(true)
             }
-            Hit::Song(track) => {
-                let current = track.id.is_some() && track.id == self.playback_status.0;
-                let playing = current && self.playback_status.1 == Some(true);
-                let track = track.clone();
-                let play: Play = Box::new(move |_, window, cx| {
-                    chosen.remember(cx);
-                    me.update(cx, |this, cx| {
-                        this.playback.update(cx, |playback, cx| match current {
-                            true => playback.toggle_play(cx),
-                            false => playback.play_radio(&track, cx),
-                        });
-                        this.leave_field(window, cx);
-                    })
-                    .ok();
-                });
-                return Some((playing, play));
-            }
-            Hit::Artist(artist) => {
-                state::Origin::artist(artist.id.clone()?).named(artist.name.clone())
-            }
-            Hit::Album(album) => state::Origin::album(album.id.clone()).named(album.name.clone()),
-            Hit::Playlist(list) => {
-                state::Origin::playlist(list.id.clone()).named(list.name.clone())
+            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => {
+                self.playback.read(cx).engaged(&hit.origin()?, cx)
             }
         };
-        let playing = self.playback.read(cx).engaged(&origin, cx);
+        let me = me.clone();
+        let hit = hit.clone();
         let play: Play = Box::new(move |_, window, cx| {
-            chosen.remember(cx);
             me.update(cx, |this, cx| {
-                this.playback
-                    .update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
+                hit.toggle(&this.playback, cx);
                 this.leave_field(window, cx);
             })
             .ok();
@@ -984,29 +1094,29 @@ impl SearchView {
         let theme = *cx.theme();
         let hit = self.search.read(cx).best()?;
         let (kind, title, artists) = match hit {
-            Hit::Song(track) => (Kind::Song, track.name.clone(), track.artist_refs.clone()),
-            Hit::Artist(artist) => (Kind::Artist, artist.name.clone(), Vec::new()),
-            Hit::Album(album) => (Kind::Album, album.name.clone(), album.artist_refs.clone()),
-            Hit::Playlist(list) => (Kind::Playlist, list.name.clone(), Vec::new()),
-            Hit::Station(station) => (Kind::Station, station.name.clone(), Vec::new()),
+            Hit::Song(track) => (Kind::Song, track.name.clone(), &*track.artist_refs),
+            Hit::Artist(artist) => (Kind::Artist, artist.name.clone(), &[][..]),
+            Hit::Album(album) => (Kind::Album, album.name.clone(), &album.artist_refs[..]),
+            Hit::Playlist(list) => (Kind::Playlist, list.name.clone(), &[][..]),
+            Hit::Station(station) => (Kind::Station, station.name.clone(), &[][..]),
         };
 
         let me = cx.entity().downgrade();
-        let card = cards::marked_local(Card::new("best", title), marks_local(hit, cx))
+        let card = cards::marked_local(Card::new("best", title), hit.marks_local(cx))
             .art(theme.metrics.cover * 0.45)
             .cover(cover(hit))
             .when(matches!(kind, Kind::Artist), Card::circle)
             .when(matches!(kind, Kind::Station), |card| {
                 card.fallback("icons/radio.svg").stops()
             })
-            .eyebrow(noun(kind))
+            .eyebrow(kind.noun())
             .size(Text::Title)
             .weight(FontWeight::BOLD)
             .bare_meta(
-                cells::artist_links(
+                InlineLinks::artists(
                     "best-artist-link",
                     artists,
-                    meta(hit, false),
+                    hit.meta(false),
                     theme.muted_foreground,
                 )
                 .text_size(theme.text(Text::Small))
@@ -1030,7 +1140,7 @@ impl SearchView {
             .when_some(HitMenu::of(hit, cx), |card, target| {
                 card.on_mouse_down(MouseButton::Right, menu(target, &me))
             })
-            .aria_description(noun(kind))
+            .aria_description(kind.noun())
             .into_any_element();
 
         Some(
@@ -1041,11 +1151,9 @@ impl SearchView {
                 .gap_2()
                 .child({
                     let label = t!("search-best-match");
-                    eyebrow(label.clone(), cx)
-                        .id("search-best-heading")
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(label)
+                    Label::new(label)
+                        .eyebrow()
+                        .heading("search-best-heading", 2)
                         .pb_1()
                 })
                 .child(card)
@@ -1109,7 +1217,6 @@ impl SearchView {
         title: SharedString,
         body: AnyElement,
         gutter: Pixels,
-        cx: &Context<Self>,
     ) -> AnyElement {
         div()
             .flex()
@@ -1118,15 +1225,7 @@ impl SearchView {
             .min_w_0()
             .min_h_0()
             .gap_1()
-            .child(
-                div()
-                    .id(id)
-                    .role(Role::Heading)
-                    .aria_level(2)
-                    .aria_label(title.clone())
-                    .pl(gutter)
-                    .child(eyebrow(title, cx).pb_1()),
-            )
+            .child(Label::new(title).eyebrow().heading(id, 2).pl(gutter).pb_1())
             .child(body)
             .into_any_element()
     }
@@ -1157,14 +1256,31 @@ impl SearchView {
         };
         let body = self.deck(only, rail, None, title.clone(), window, cx);
 
-        self.shell(id, title, body, RAIL, cx)
+        self.shell(id, title, body, RAIL)
     }
 
     fn browse(&self, gutter: Sides, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let found = self.genres.read(cx).genres();
         let theme = *cx.theme();
         let pad = theme.metrics.inset;
-        let width = cells::content_width(window, pad * 2., cx);
+        let width = Page::content_width(window, pad * 2., cx);
+        // a provider without genres has nothing to browse, so no heading over an empty page:
+        // with words typed and the panel put away, the page says how to see every match
+        if found.is_empty() {
+            let hint = (!self.typed.trim().is_empty()).then(|| {
+                Label::new(t!("search-press-enter"))
+                    .vacant()
+                    .status("search-press-enter")
+            });
+            return div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .map(|this| gutter.pad(this))
+                .children(hint)
+                .into_any_element();
+        }
         let plates = shelves::grid("genre", found, width, window, cx);
 
         div()
@@ -1173,13 +1289,9 @@ impl SearchView {
             .flex_1()
             .min_h_0()
             .child(div().map(|this| gutter.pad(this)).child({
-                let label = t!("search-browse");
-                div()
-                    .id("search-browse-heading")
-                    .role(Role::Heading)
-                    .aria_level(2)
-                    .aria_label(label.clone())
-                    .child(eyebrow(label, cx))
+                Label::new(t!("search-browse"))
+                    .eyebrow()
+                    .heading("search-browse-heading", 2)
             }))
             .child(
                 Scroller::new("search-browse", &self.browsing)
@@ -1202,11 +1314,9 @@ impl SearchView {
             .children(self.best(cx))
             .child({
                 let label = t!("search-results");
-                eyebrow(label.clone(), cx)
-                    .id("search-results-heading")
-                    .role(Role::Heading)
-                    .aria_level(2)
-                    .aria_label(label)
+                Label::new(label)
+                    .eyebrow()
+                    .heading("search-results-heading", 2)
                     .pb_1()
             })
             .into_any_element();
@@ -1264,24 +1374,36 @@ impl SearchView {
         };
         let seats = self.seats(only, cx);
         let combined = only == Kind::ALL;
+        // the outside services' songs follow the account's, in the list that holds songs
+        let tail = match combined || only == SONGS {
+            true => self.outside(cx),
+            false => None,
+        };
         if seats.is_empty() {
-            let title = t!("search-no-matches");
-            let empty = div()
-                .id(SharedString::from(format!("{id}-empty")))
-                .role(Role::Status)
-                .aria_label(title.clone())
+            // no seats yet while the search is still out is not a search that found nothing
+            let title = match self.search.read(cx).is_loading() {
+                true => t!("search-outside-waiting"),
+                false => t!("search-no-matches"),
+            };
+            let empty = Label::new(title)
+                .vacant()
                 .flex_none()
-                .child(vacant(title, cx));
-            return match lead {
-                Some(lead) => div()
+                .status(SharedString::from(format!("{id}-empty")));
+            return match (lead, tail) {
+                (None, None) => empty.into_any_element(),
+                (lead, tail) => div()
+                    .id(SharedString::from(format!("{id}-only")))
                     .flex()
                     .flex_col()
+                    .flex_1()
+                    .min_h_0()
                     .gap_1()
+                    .overflow_y_scroll()
                     .map(|this| gutter.pad(this))
-                    .child(lead)
+                    .children(lead)
                     .child(empty)
+                    .children(tail)
                     .into_any_element(),
-                None => empty.into_any_element(),
             };
         }
 
@@ -1318,10 +1440,8 @@ impl SearchView {
                 this.row(
                     hit,
                     place,
-                    index,
-                    seats.len(),
+                    ListSeat::new(index, seats.len(), this.cursor == Some((column, index))),
                     compact,
-                    this.cursor == Some((column, index)),
                     &view.downgrade(),
                     cx,
                 )
@@ -1343,7 +1463,15 @@ impl SearchView {
                     .fade_top(FADE)
                     .map(|this| gutter.pad(this))
                     .pb(theme.metrics.inset)
-                    .child(div().flex().flex_col().gap_1().children(lead).child(deck)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .children(lead)
+                            .child(deck)
+                            .children(tail),
+                    ),
             )
             .into_any_element()
     }
@@ -1404,22 +1532,9 @@ fn pressed(
     let hit = hit.clone();
 
     move |_, window, cx| {
-        hit.remember(cx);
-        me.update(cx, |this, cx| match &hit {
-            Hit::Song(track) => {
-                this.playback
-                    .update(cx, |playback, cx| playback.play_radio(track, cx));
-                this.leave_field(window, cx);
-            }
-            Hit::Artist(artist) => {
-                if let Some(id) = &artist.id {
-                    navigate(Destination::Artist(id.clone().into()), cx);
-                }
-            }
-            Hit::Album(album) => navigate(Destination::Album(album.id.clone().into()), cx),
-            Hit::Playlist(list) => navigate(Destination::Playlist(list.id.clone().into()), cx),
-            Hit::Station(station) => {
-                tune_all(&station.track(), cx);
+        me.update(cx, |this, cx| {
+            hit.enter(&this.playback, cx);
+            if matches!(hit, Hit::Song(_) | Hit::Station(_)) {
                 this.leave_field(window, cx);
             }
         })
@@ -1493,184 +1608,11 @@ fn artist_of(hit: &ArtistHit, cx: &App) -> SavedArtist {
 
 fn cover(hit: &Hit) -> Option<String> {
     match hit {
-        Hit::Song(track) => track.cover.clone(),
+        Hit::Song(track) => track.cover.as_deref().map(str::to_owned),
         Hit::Artist(artist) => artist.cover.clone(),
         Hit::Album(album) => album.cover.clone(),
         Hit::Playlist(list) => list.cover.clone(),
         Hit::Station(station) => station.cover.clone(),
-    }
-}
-
-fn meta(hit: &Hit, compact: bool) -> SharedString {
-    match hit {
-        Hit::Song(track) => SharedString::from(track.artists.clone()),
-        Hit::Album(album) => SharedString::from(album.artists.clone()),
-        Hit::Artist(artist) => match compact {
-            true => noun(Kind::Artist),
-            false => held(artist.saved),
-        },
-        Hit::Playlist(list) => match list.owner.is_empty() {
-            true => noun(Kind::Playlist),
-            false => SharedString::from(list.owner.clone()),
-        },
-        Hit::Station(station) => match (station.caption(), compact) {
-            (None, _) => noun(Kind::Station),
-            (Some(caption), true) => format!("{} {caption}", tag(Kind::Station)).into(),
-            (Some(caption), false) => SharedString::from(caption.to_owned()),
-        },
-    }
-}
-
-/// The card for one hit, shared by the search page and the quick search so a hit looks and
-/// links the same in both. `compact` is the mixed list, where the subtitle leads with the kind
-/// and a song names its album. A local hit carries the library's local file badge unless every
-/// hit is local. The caller decides what a press and the play button do.
-pub(crate) fn hit_card(hit: &Hit, place: usize, compact: bool, current: bool, cx: &App) -> Card {
-    let theme = cx.theme();
-    let local = marks_local(hit, cx);
-    let meta = subtitle(hit, place, compact, theme);
-    let card = match hit {
-        Hit::Song(track) => Card::new(("song", place), track.name.clone())
-            .cover(track.cover.clone())
-            .fallback("icons/music.svg")
-            .when(current, |card| card.tint(theme.primary))
-            .when(track.explicit, |card| card.explicit())
-            .trailing(
-                div()
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .text_size(theme.text(Text::Small))
-                    .text_color(theme.muted_foreground)
-                    .font_features(tabular())
-                    .child(clock(track.duration)),
-            ),
-        Hit::Artist(artist) => Card::new(("artist", place), artist.name.clone())
-            .cover(artist.cover.clone())
-            .fallback("icons/user.svg")
-            .circle()
-            .underline(),
-        Hit::Album(album) => Card::new(("album", place), album.name.clone())
-            .cover(album.cover.clone())
-            .fallback("icons/disc-3.svg")
-            .underline(),
-        Hit::Playlist(list) => Card::new(("playlist", place), list.name.clone())
-            .cover(list.cover.clone())
-            .fallback("icons/list.svg")
-            .underline(),
-        Hit::Station(station) => Card::new(("station", place), station.name.clone())
-            .cover(station.cover.clone())
-            .fallback("icons/radio.svg")
-            .stops()
-            .when(current, |card| card.tint(theme.primary)),
-    };
-
-    cards::marked_local(card, local)
-        .meta(meta)
-        .when_some(hit.pin(), Pinnable::pin)
-        .when(compact, Card::tucked)
-        // The mixed list tags each row with its kind, which the card's name leaves out.
-        .when(compact, |card| card.aria_description(noun(hit.kind())))
-}
-
-/// Whether `hit` carries the local file badge. A local hit does unless the session plays local
-/// files alone, when every hit is local and the badge would tell nothing apart.
-fn marks_local(hit: &Hit, cx: &App) -> bool {
-    !Sonora::global(cx).session.read(cx).local_only()
-        && hit.id().is_some_and(|id| music::is_local_id(&id))
-}
-
-/// The line under a hit's name, where every artist, owner and album links to its page.
-fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement {
-    if let (Hit::Album(album), false) = (hit, compact) {
-        return cards::released(
-            format!("album-artist-{place}"),
-            album.year,
-            None,
-            &album.artist_refs,
-            album.artists.clone(),
-            theme,
-        )
-        .into_any_element();
-    }
-
-    let muted = theme.muted_foreground;
-    let (kind, id, artists, fallback) = match hit {
-        Hit::Song(track) => (
-            Kind::Song,
-            format!("song-artist-{place}"),
-            track.artist_refs.clone(),
-            track.artists.clone(),
-        ),
-        Hit::Album(album) => (
-            Kind::Album,
-            format!("album-artist-{place}"),
-            album.artist_refs.clone(),
-            album.artists.clone(),
-        ),
-        Hit::Playlist(list) if !list.owner.is_empty() => (
-            Kind::Playlist,
-            format!("playlist-owner-{place}"),
-            Vec::new(),
-            list.owner.clone(),
-        ),
-        Hit::Artist(_) | Hit::Playlist(_) | Hit::Station(_) => {
-            return meta(hit, compact).into_any_element();
-        }
-    };
-
-    let links = cells::artist_links(id, artists, fallback, muted).truncate();
-    if !compact {
-        return links.into_any_element();
-    }
-
-    let album = match hit {
-        Hit::Song(track) if !track.album.is_empty() => Some(
-            InlineLinks::new(
-                format!("song-album-{place}"),
-                [InlineLink::new(
-                    track.album.clone(),
-                    track.album_id.clone().map(Into::into),
-                )],
-                track.album.clone(),
-                muted,
-            )
-            .truncate()
-            .on_click(|id, cx| navigate(Destination::Album(id), cx)),
-        ),
-        _ => None,
-    };
-
-    div()
-        .flex()
-        .min_w_0()
-        .gap_1()
-        .child(div().flex_none().child(tag(kind)))
-        .child(links)
-        .when_some(album, |this, album| {
-            this.child(div().flex_none().child(BULLET)).child(album)
-        })
-        .into_any_element()
-}
-
-pub(crate) fn tag(kind: Kind) -> SharedString {
-    let noun = noun(kind);
-    t!("search-tag", kind = &noun)
-}
-
-fn held(saved: usize) -> SharedString {
-    match saved {
-        0 => noun(Kind::Artist),
-        count => t!("search-saved", count = count),
-    }
-}
-
-pub(crate) fn noun(kind: Kind) -> SharedString {
-    match kind {
-        Kind::Song => t!("kind-song"),
-        Kind::Artist => t!("kind-artist"),
-        Kind::Album => t!("kind-album"),
-        Kind::Playlist => t!("kind-playlist"),
-        Kind::Station => t!("kind-station"),
     }
 }
 
@@ -1684,7 +1626,7 @@ impl Render for SearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         let pad = theme.metrics.inset;
-        let width = cells::content_width(window, pad * 2., cx);
+        let width = Page::content_width(window, pad * 2., cx);
         let stacked = !Chrome::room(window, cx).fits(Room::Wide);
         let inset = match width > VAST {
             true => (width - VAST) / 2.,
@@ -1694,18 +1636,24 @@ impl Render for SearchView {
         let context_menu = self.context_menu.clone().map(|(target, position)| {
             let menu = match target {
                 HitMenu::Song(track) => self.track_menu.for_track(&track, cx),
-                HitMenu::Album(hit) => album_menu(
-                    album_of(&hit, cx),
-                    self.playback.clone(),
+                HitMenu::Album(hit) => Item::Album(album_of(&hit, cx)).menu(
                     &self.track_menu,
+                    self.playback.clone(),
+                    false,
                     cx,
                 ),
-                HitMenu::Playlist(hit) => {
-                    playlist_menu(playlist_of(&hit, cx), self.playback.clone(), cx)
-                }
-                HitMenu::Artist(hit) => {
-                    artist_menu(artist_of(&hit, cx), self.playback.clone(), false, cx)
-                }
+                HitMenu::Playlist(hit) => Item::Playlist(playlist_of(&hit, cx)).menu(
+                    &self.track_menu,
+                    self.playback.clone(),
+                    false,
+                    cx,
+                ),
+                HitMenu::Artist(hit) => Item::Artist(artist_of(&hit, cx)).menu(
+                    &self.track_menu,
+                    self.playback.clone(),
+                    false,
+                    cx,
+                ),
                 HitMenu::Station(listed) => station_menu(&listed, cx),
             };
 

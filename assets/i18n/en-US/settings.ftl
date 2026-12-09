@@ -73,6 +73,7 @@ keybind-reset-font-size = Default text size
 settings-group-library = Library
 settings-group-updates = Updates
 settings-group-project = Project
+settings-group-account = Your account
 settings-group-background = Background
 settings-group-display = Display
 settings-group-sources = Sources
@@ -131,7 +132,7 @@ settings-visualizer-screens = Show in
 settings-visualizer-screens-detail = The Now playing views the spectrum is drawn in
 settings-visualizer-screens-pick = Choose views
 settings-visualizer-absolute = Ignore volume
-settings-visualizer-absolute-detail = Draw the spectrum at the track's own level, however loud Sonora plays it
+settings-visualizer-absolute-detail = Draw the spectrum at the track's own level, however loud Musicat plays it
 settings-preview-title = Song title
 settings-preview-artist = Artist
 settings-preview-album = Album
@@ -145,10 +146,6 @@ settings-motion = Reduce motion
 settings-motion-detail = Skip interface animations and transitions
 settings-pace = Animation speed
 settings-pace-detail = How fast interface animations play
-settings-saver = Throttle inactive window
-settings-saver-detail = Changes apply after restarting Sonora.
-settings-saver-lower = Lower the frame cap
-settings-saver-higher = Raise the frame cap
 settings-corners = Corners
 settings-corners-detail = How rounded surfaces and controls are
 settings-page-width = Page width
@@ -168,23 +165,23 @@ settings-font-detail = Base text size, everything else scales with it
 settings-font-smaller = Smaller text
 settings-font-larger = Larger text
 settings-startup = Start on
-settings-startup-detail = The screen Sonora opens on launch
+settings-startup-detail = The screen Musicat opens on launch
+settings-launch-at-login = Open at login
+settings-launch-at-login-detail = Start Musicat when you log in to your computer
 settings-provider = Provider
-settings-provider-detail = The provider Sonora opens on launch
+settings-provider-detail = The provider Musicat opens on launch
 settings-provider-last-used = Last used
 settings-provider-account = { $provider } · { $account }
-settings-entries = Sidebar entries
-settings-entries-detail = The sections listed in the sidebar
-settings-entries-pick = Choose entries
 settings-row-size = Row height
 settings-row-size-detail = How tall the rows of song lists stand
+settings-panels-detail = Arrange the title bar, the sidebar and the player bar
 settings-language = Language
-settings-language-detail = The language Sonora uses across the interface
+settings-language-detail = The language Musicat uses across the interface
 settings-language-system = System
 settings-language-search = Search a language
 settings-language-none = No languages found
 settings-typeface = Font
-settings-typeface-detail = The typeface Sonora uses across the interface
+settings-typeface-detail = The typeface Musicat uses across the interface
 settings-typeface-system = Default
 settings-typeface-search = Search a font
 settings-typeface-none = No fonts found
@@ -196,13 +193,13 @@ settings-window-controls-detail = Draw minimise, maximise and close in the title
 settings-controls-side = Controls side
 settings-controls-side-detail = Which end of the title bar the controls sit on
 settings-close-to-tray = Keep running in the background
-settings-close-to-tray-detail = Keep Sonora running and playing after its window closes
+settings-close-to-tray-detail = Keep Musicat running and playing after its window closes
 settings-tray-icon = Show in the system tray
 settings-tray-icon-detail = Put an icon with playback controls in the system tray
 settings-now-playing-on-file-open = Show Now playing when a file is opened
 settings-now-playing-on-file-open-detail = Switch to the Now playing view when a file is opened from a file manager
 settings-taskbar-progress = Show progress on the taskbar
-settings-taskbar-progress-detail = Fill the Sonora taskbar button with how far the track has played. Turn off to show only the app icon.
+settings-taskbar-progress-detail = Fill the Musicat taskbar button with how far the track has played. Turn off to show only the app icon.
 settings-spotify-connect = Show as a Spotify device
 settings-spotify-connect-name = Device name
 settings-spotify-connect-name-detail = How Sonora is named in the device list of Spotify's apps
@@ -228,14 +225,19 @@ settings-discord-name-album-artist = Album artist
 settings-discord-name-artist-title = Artist - Title
 settings-discord-show-paused = Show when paused
 settings-discord-show-paused-detail = Keep the status on your Discord profile while the track is paused
-settings-discord-badge = Show the provider badge
-settings-discord-badge-detail = Mark the status with a small icon of the service the track came from
+settings-discord-badge = Badge
+settings-discord-badge-detail = The small picture on the cover: the service the track came from, the artist or Sonora
+settings-discord-badge-provider = Provider
+settings-discord-badge-artist = Artist picture
+settings-discord-badge-off = None
 settings-discord-anonymous = Hide details
 settings-discord-anonymous-detail = Say only that music is playing, without the title, artist or artwork
+settings-discord-show-album = Show album
+settings-discord-show-album-detail = Name the album on the line under the artist
 settings-discord-hide-on-connect = Hide during Spotify Connect
-settings-discord-hide-on-connect-detail = Leave the status to Spotify's own while Sonora plays as a Spotify device or another device plays
+settings-discord-hide-on-connect-detail = Leave the status to Spotify's own while Musicat plays as a Spotify device or another device plays
 settings-discord-buttons = Buttons
-settings-discord-buttons-detail = Links under the status for your friends to open, one to the track on its service and one to Sonora
+settings-discord-buttons-detail = A link under the status for your friends to open the track on its service
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Discord status preview
@@ -256,9 +258,11 @@ settings-normalisation-detail = Keeps tracks at a consistent volume
 settings-gapless = Gapless playback
 settings-sponsorblock = SponsorBlock
 settings-sponsorblock-detail = Uses SponsorBlock to skip community-marked sponsors, self-promotion and non-music sections on YouTube Music
+settings-skip-ai-music = Block AI music
+settings-skip-ai-music-detail = Takes songs your streaming service or a community list marks as made by AI out of the queue and radio. A song you start yourself still plays
 settings-gapless-detail = Runs one track into the next without a pause, the way an album was sequenced
 settings-keep-tracks = Keep played tracks
-settings-keep-tracks-detail = Saves what you play, locked to this computer, so playing it again downloads nothing. Turning this off deletes it and leaves your downloads alone. Spotify follows a change the next time Sonora starts
+settings-keep-tracks-detail = Saves what you play, locked to this computer, so playing it again downloads nothing. Turning this off deletes it and leaves your downloads alone. Spotify follows a change the next time Musicat starts
 settings-cache-size = Cache size
 settings-cache-size-detail = How much space the tracks you played may take. The ones played longest ago make room first, and downloads do not count toward it
 settings-cache-used-detail = What the tracks kept after playing take on this computer. Clearing them leaves your downloads alone
@@ -271,9 +275,12 @@ settings-downloads-open-detail = Show the folder your downloads are saved in as 
 settings-downloads-remove = Remove all
 settings-size-measuring = Measuring…
 settings-stream-quality = Streaming quality
-settings-stream-quality-detail = Higher levels sound better and use more data. When your plan or a track has less, the next level down plays
+settings-stream-quality-detail = Higher levels sound better and use more data. When your plan or a track has nothing at your level, the nearest level it has plays instead, which can be the original file
 settings-stream-quality-hi-res = Hi-res
+settings-stream-quality-original = Original
+settings-stream-quality-as-uploaded = As uploaded
 settings-stream-quality-lossless = Lossless
+settings-stream-quality-very-high = Very high
 settings-stream-quality-high = High
 settings-stream-quality-normal = Normal
 settings-stream-quality-low = Low
@@ -301,17 +308,17 @@ settings-subsonic-library-several = { $count ->
 settings-subsonic-library-unnamed = Library { $id }
 settings-subsonic-library-unavailable = Not on this server anymore
 settings-output-device = Output device
-settings-output-device-detail = Audio device where Sonora plays
+settings-output-device-detail = Audio device where Musicat plays
 settings-output-device-system = System default
 settings-output-device-missing = Saved device (not connected)
 settings-output-device-direct = Direct to hardware
 settings-sample-rate = Sample rate
-settings-sample-rate-detail = What the device runs at. Sonora converts every track to it
+settings-sample-rate-detail = What the device runs at. Musicat converts every track to it
 settings-sample-rate-lower = Lower sample rate
 settings-sample-rate-higher = Higher sample rate
 settings-sample-rate-change = Change
 settings-buffer = Buffer size
-settings-buffer-detail = How much audio Sonora hands the device at a time
+settings-buffer-detail = How much audio Musicat hands the device at a time
 settings-buffer-smaller = Smaller buffer
 settings-buffer-larger = Larger buffer
 settings-match-rate = Match sample rate
@@ -336,8 +343,8 @@ settings-sleep-off = Off
 settings-sleep-end-of-track = End of track
 settings-sleep-minutes = { $count } mins
 settings-widevine = Widevine module
-settings-widevine-detail = Apple Music tracks are encrypted and need Google's Widevine module. Sonora uses one it downloaded from Google with your consent, or else the copy a browser here already has.
-settings-widevine-none = Apple Music tracks are encrypted and need Google's Widevine module. No browser here has one, so Sonora can download it from Google with your consent.
+settings-widevine-detail = Apple Music tracks are encrypted and need Google's Widevine module. Musicat uses one it downloaded from Google with your consent, or else the copy a browser here already has.
+settings-widevine-none = Apple Music tracks are encrypted and need Google's Widevine module. No browser here has one, so Musicat can download it from Google with your consent.
 settings-widevine-asking = Waiting for your answer
 settings-widevine-installed = Found in a browser
 settings-widevine-fetched = Downloaded from Google
@@ -347,7 +354,7 @@ settings-widevine-fetch = Download
 settings-widevine-uninstall = Uninstall
 settings-soloist = Use Soloist
 settings-soloist-detail = Soloist is the player Spotify publishes itself. It plays on accounts the built-in player is refused on, and in lossless. It needs Spotify Premium and an API key of your own.
-settings-soloist-on-detail = Spotify plays through Soloist, which sends sound straight to the system output. The equalizer, the visualizer and the output settings only reach local files, and Sonora leaves the Spotify Connect device list to Soloist.
+settings-soloist-on-detail = Spotify plays through Soloist, which sends sound straight to the output device. The equalizer, the visualizer and the other output settings only reach local files, and Musicat leaves the Spotify Connect device list to Soloist.
 settings-soloist-off = Not set up
 settings-soloist-setting-up = Setting up…
 settings-soloist-ready = Version { $version }
@@ -359,7 +366,7 @@ soloist-setup-title = Set up Soloist
 soloist-offered = Spotify refuses to play on this account through the built-in player. Soloist plays on it.
 soloist-step-download = Download
 soloist-step-pair = Pair
-soloist-terms = Sonora downloads Soloist from Spotify. Using it means accepting Spotify's terms of use.
+soloist-terms = Musicat downloads Soloist from Spotify. Using it means accepting Spotify's terms of use.
 soloist-terms-open = Read the terms
 soloist-download = Download
 soloist-downloading = Downloading from Spotify…
@@ -378,12 +385,12 @@ soloist-problem-download = Soloist could not be downloaded
 soloist-problem-key = Spotify did not take this key
 soloist-problem-key-detail = Check that it was copied whole and has not been revoked, then try again.
 soloist-problem-account = Paired with another account
-soloist-problem-account-detail = That Spotify app is signed in as { $name }, not as the account Sonora uses. Pick the device from an app on your own account.
+soloist-problem-account-detail = That Spotify app is signed in as { $name }, not as the account Musicat uses. Pick the device from an app on your own account.
 soloist-problem-waited = Nobody picked the device
 soloist-problem-waited-detail = Pairing waits ten minutes. Try again with a Spotify app at hand.
 soloist-problem-pairing = Pairing failed
-widevine-prompt-wanted = Apple Music tracks are encrypted and need Google's Widevine module. No browser on this computer has one. Sonora can download it from Google's servers, the same file Chrome installs, and keep it in its own folder.
-widevine-prompt-replace = Apple Music tracks are encrypted and need Google's Widevine module. A browser on this computer has one, and Sonora can download Google's own copy to use instead, the same file Chrome installs, kept in its own folder.
+widevine-prompt-wanted = Apple Music tracks are encrypted and need Google's Widevine module. No browser on this computer has one. Musicat can download it from Google's servers, the same file Chrome installs, and keep it in its own folder.
+widevine-prompt-replace = Apple Music tracks are encrypted and need Google's Widevine module. A browser on this computer has one, and Musicat can download Google's own copy to use instead, the same file Chrome installs, kept in its own folder.
 widevine-prompt-terms = Version { $version } is downloaded. Installing it means accepting Google's terms for the module:
 widevine-prompt-download = Download
 widevine-prompt-accept = Accept and install
@@ -412,8 +419,8 @@ settings-fullscreen-lyrics-size = Text size in Now playing
 settings-fullscreen-lyrics-size-detail = Size of the lyrics text in Now playing, on top of the base font size
 settings-lyrics-for-local-files = Look up lyrics for local files
 settings-lyrics-for-local-files-detail = Use metadata from local files to fetch lyrics from the internet
-settings-artwork-for-local-files = Artwork for local files
-settings-artwork-for-local-files-detail = Use metadata from local files to find a cover on Deezer for your Discord status
+settings-artwork-for-local-files = Find covers online
+settings-artwork-for-local-files-detail = When your music's own cover can't be shared, send its title, artist and album to Deezer, iTunes and MusicBrainz to find one for your Discord status
 settings-discord-upload-covers = Upload covers
 settings-discord-upload-covers-detail = Upload the cover from your server or your local files to a cover server so your status shows that exact picture, rather than one found online
 settings-discord-cover-official = Use the official cover server
@@ -434,7 +441,7 @@ settings-romanized-lyrics = Romanized lyrics
 settings-romanized-lyrics-detail = Show locally generated pronunciation for selected writing systems
 settings-romanization-writing-systems = Writing systems
 settings-lyrics-priority = Provider priority
-settings-lyrics-priority-detail = Sonora shows synced lyrics from the highest source that has them
+settings-lyrics-priority-detail = Musicat shows synced lyrics from the highest source that has them
 settings-lyrics-word-synced-first = Prioritize word-synced lyrics
 settings-lyrics-word-synced-first-detail = Show lyrics timed word by word first, even from a source lower in the list
 settings-lyrics-providers-detail =Choose which services to search for lyrics
@@ -468,7 +475,14 @@ settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Adaptive context menu
 settings-adaptive-menu-detail = Leaves out entries the row already shows, such as the album or the artist
 settings-accounts = Streaming services
-settings-accounts-detail = The services this device can play from
+settings-accounts-detail = The services this device can play from. Musicat and YouTube Music are always on; YouTube Music is searched as a guest, without a Google account, so what you type is sent to it and your library is not
+settings-source-youtube = Always on · Searched as a guest
+settings-source-disclosure = Searches are sent to YouTube Music as a guest, without a Google account. Your library is not sent.
+settings-source-forget-account = Sign out of { $account }
+settings-source-soundcloud = SoundCloud
+settings-source-musicat = Default · Always on
+settings-source-soon = Coming soon
+settings-source-picked-soon = Picked · Connection unavailable
 settings-provider-current = In use
 settings-provider-signed-in = Signed in
 settings-provider-plan-refused = In use · Needs a paid plan
@@ -485,7 +499,7 @@ settings-librefm = Libre.fm
 settings-listenbrainz = ListenBrainz
 settings-listenbrainz-detail = Paste a user token from your ListenBrainz settings page. Leave the server address empty unless you run your own ListenBrainz or a tool such as multi-scrobbler.
 settings-maloja = Maloja
-settings-maloja-detail = Point Sonora at your Maloja server and paste one of its API keys.
+settings-maloja-detail = Point Musicat at your Maloja server and paste one of its API keys.
 settings-tealfm = teal.fm
 settings-tealfm-detail = Sign in with your Bluesky handle, or one from any other ATProto server, and an app password rather than your account password. Each listen is saved publicly to your account, where teal.fm picks it up.
 settings-scrobble-provider = Scrobble { $provider } plays
@@ -520,7 +534,7 @@ settings-scan-done = Done in { $seconds }s
 settings-version = Version
 settings-version-detail = The build of sonora you are running
 
-# A nightly's version followed by the shortened hash of the commit it was built from.
+# The version followed by the shortened hash of the commit the build was made from.
 settings-version-commit = { $version } ({ $commit })
 settings-license = License
 settings-license-detail = GNU General Public License version 3 or later
@@ -565,7 +579,6 @@ motion-never = Never
 pace-slow = Slow
 pace-base = Standard
 pace-quick = Quick
-saver-off = Off
 
 update-available = Sonora { $version } is out
 update-detail = You are on { $running }. Read what changed, or update now.
@@ -584,13 +597,13 @@ update-managed = Your package manager keeps this build up to date
 update-downloading = Downloading Sonora { $name }…
 update-fetching-detail = Sonora will restart once the download finishes.
 notice-never = Don't show again
-requirement-audio-bridge-title = Sonora cannot reach your sound server
+requirement-audio-bridge-title = Musicat cannot reach your sound server
 requirement-audio-bridge = { $server ->
-    [pulseaudio] PulseAudio is running, but ALSA has no route to it, so nothing you play is heard. Install pulseaudio-alsa and restart Sonora.
-   *[pipewire] PipeWire is running, but ALSA has no route to it, so nothing you play is heard. Install pipewire-alsa and restart Sonora.
+    [pulseaudio] PulseAudio is running, but ALSA has no route to it, so nothing you play is heard. Install pulseaudio-alsa and restart Musicat.
+   *[pipewire] PipeWire is running, but ALSA has no route to it, so nothing you play is heard. Install pipewire-alsa and restart Musicat.
 }
 requirement-audio-output-title = No sound output
-requirement-audio-output = Sonora could not open your audio device, so nothing you play is heard. Check that a device is connected and not held by another app.
+requirement-audio-output = Musicat could not open your audio device, so nothing you play is heard. Check that a device is connected and not held by another app.
 requirement-web-engine-title = Browser sign-in is unavailable
 requirement-web-engine = Install webkit2gtk-4.1 to sign in to YouTube Music, Deezer or Apple Music in a browser window. Until then, paste your cookies instead.
 requirement-help = What to install
@@ -602,6 +615,7 @@ settings-update-status-checking = Checking for updates…
 settings-update-status-found = Sonora { $version } is out
 settings-update-status-ready = Sonora { $version } installs the next time Sonora starts
 settings-update-status-managed = Your package manager keeps this build up to date
+settings-update-status-off = Updates are off until Musicat has its own update service
 settings-update-status-failed = Could not reach GitHub the last time Sonora checked
 settings-update-status-latest = Up to date · { $when }
 settings-update-status-never = Not checked yet
@@ -612,7 +626,7 @@ settings-update-channel-detail = Stable follows releases. Nightly follows the bu
 update-channel-stable = Stable
 update-channel-nightly = Nightly
 settings-log = Log file
-settings-log-detail = What Sonora wrote while running. Attach it to a bug report
+settings-log-detail = What Musicat wrote while running. Attach it to a bug report
 settings-log-open = Open log
 
 settings-music-folders = Music folders
@@ -624,3 +638,166 @@ settings-downloading = Downloading…
 settings-installing = Installing…
 
 settings-space-used = Space used
+
+# Your account, for a service that manages its own sign-in here, such as Musicat
+settings-account-email = Email
+settings-account-password = Password
+settings-account-password-detail = Change the password you sign in with
+settings-password-title = Change password
+settings-password-current = Current password
+settings-password-new = New password
+settings-password-again = New password again
+settings-password-change = Change password
+settings-password-changing = Changing…
+settings-password-wrong = That is not your current password
+settings-password-mismatch = The two new passwords are not the same
+settings-password-failed = The password could not be changed. Check your connection and try again
+## Studio: the library owner's tools
+
+settings-tab-studio = Studio
+settings-page-manage-library = Manage library
+settings-uploads = Uploads
+settings-uploads-detail = Add FLAC files to the Musicat library. New songs start private
+settings-uploads-none = Nothing queued
+settings-share-library = Private songs
+settings-share-library-detail = Sharing a song lets every other account signed in to your Musicat library see and play it. Nobody signed out can play it. Shared songs are also looked up for lyrics on outside lyrics services, and their covers can be fetched without signing in by anyone who has a song's link, as Discord does for status pictures
+settings-share-library-counting = Counting your private songs…
+settings-share-library-count-failed = Couldn't count your private songs
+settings-share-library-none = Every song is shared with your listeners
+settings-share-library-private =
+    { $count ->
+        [one] { $count } song only you can see. Sharing it lets other signed-in Musicat users see and play it
+       *[other] { $count } songs only you can see. Sharing them lets other signed-in Musicat users see and play them
+    }
+settings-share-library-button =
+    { $count ->
+        [one] Share { $count } private song with listeners
+       *[other] Share all { $count } private songs with listeners
+    }
+settings-share-library-sharing = Sharing…
+settings-share-library-recount = Count again
+settings-share-library-shared =
+    { $count ->
+        [one] Shared { $count } song with your listeners
+       *[other] Shared { $count } songs with your listeners
+    }
+settings-share-library-unchanged = No songs were shared: Musicat didn't let this account change them
+settings-share-library-failed = Couldn't confirm the share. The count shows what is still private
+uploads-add-files = Add files
+uploads-add-folder = Add folder
+uploads-start =
+    { $count ->
+        [one] Upload { $count } song
+       *[other] Upload { $count } songs
+    }
+uploads-pause = Pause
+uploads-resume = Resume
+uploads-stopping = Stopping the uploads in progress…
+uploads-skip-possible = Skip all possible duplicates
+uploads-keep-possible = Keep all possible duplicates
+uploads-clear-finished = Clear finished
+uploads-empty = Pick FLAC files or a folder of them. You can check their tags, covers and duplicates before anything uploads.
+uploads-reading =
+    { $count ->
+        [one] Reading { $count } file…
+       *[other] Reading { $count } files…
+    }
+uploads-picked =
+    { $count ->
+        [0] No new files were added.
+        [one] Added { $count } file.
+       *[other] Added { $count } files.
+    }
+uploads-picked-queued =
+    { $count ->
+        [one] { $count } was already in the queue.
+       *[other] { $count } were already in the queue.
+    }
+uploads-picked-unsupported =
+    { $count ->
+        [one] { $count } audio file was left out: only FLAC uploads here.
+       *[other] { $count } audio files were left out: only FLAC uploads here.
+    }
+uploads-restored = Uploads from last time are waiting
+uploads-restored-detail =
+    { $count ->
+        [one] { $count } upload stopped before it finished. Resume carries on where it stopped, without sending what Musicat already has again.
+       *[other] { $count } uploads stopped before they finished. Resume carries on where they stopped, without sending what Musicat already has again.
+    }
+uploads-halt-offline = Musicat can't be reached
+uploads-halt-offline-detail = Uploads are paused. Resume once you're back online.
+uploads-halt-sign-in = Sign in again to keep uploading
+uploads-halt-sign-in-detail = Your Musicat sign-in ran out. Uploads are paused until you sign in again.
+uploads-halt-library = The library couldn't be checked for duplicates
+uploads-halt-library-detail = Nothing was added. Try adding the files again.
+uploads-halt-owner = This account can't upload
+uploads-halt-owner-detail = Musicat says only the library's owner can add songs.
+uploads-halt-resume = Musicat can't resume uploads yet
+uploads-halt-resume-detail = This Musicat server would start a stopped upload over instead of carrying it on. Uploads are paused, keeping what was already sent, until the server is updated.
+uploads-disc = Disc { $number }
+uploads-exact = Exact copy of
+uploads-possible = Possible duplicate of
+uploads-in-library = in your library
+uploads-in-queue = in this queue
+uploads-skip = Skip
+uploads-keep-both = Keep both
+uploads-ready = Ready
+uploads-will-skip = Will be skipped
+uploads-unreadable = Not a readable FLAC
+uploads-waiting = Waiting
+uploads-sending = Uploading { $percent }%
+uploads-saving = Adding to library…
+uploads-done = Uploaded
+uploads-skipped = Skipped
+uploads-skipped-copy = Skipped: already in the library
+uploads-retry = Retry
+uploads-remove = Remove from the queue
+uploads-failed-changed = The file changed after it was added
+uploads-failed-missing = The file can't be found
+uploads-failed-storage = Storage didn't take the file
+uploads-failed-library = The song couldn't be added to the library
+uploads-note-title = no title tag, the file name is used
+uploads-note-artist = no artist tag
+uploads-note-album = no album tag
+uploads-note-track = no track number
+uploads-note-cover = no cover art
+count-uploads-ready =
+    { $count ->
+        [one] { $count } ready
+       *[other] { $count } ready
+    }
+count-uploads-possible =
+    { $count ->
+        [one] { $count } possible duplicate
+       *[other] { $count } possible duplicates
+    }
+count-uploads-exact =
+    { $count ->
+        [one] { $count } exact copy
+       *[other] { $count } exact copies
+    }
+count-uploads-unreadable =
+    { $count ->
+        [one] { $count } unreadable
+       *[other] { $count } unreadable
+    }
+count-uploads-waiting =
+    { $count ->
+        [one] { $count } waiting
+       *[other] { $count } waiting
+    }
+count-uploads-finished =
+    { $count ->
+        [one] { $count } finished
+       *[other] { $count } finished
+    }
+count-uploads-files =
+    { $count ->
+        [one] { $count } file
+       *[other] { $count } files
+    }
+count-uploads-discs =
+    { $count ->
+        [one] { $count } disc
+       *[other] { $count } discs
+    }

@@ -108,6 +108,8 @@ enum Sub {
     },
     /// Print the lyrics of the current track, without looking any up.
     Lyrics,
+    /// Quit the running app, saving the queue and settings as its own Quit does.
+    Quit,
     /// Print the volume, or set it: `50`, `+5`, `-5`.
     Volume {
         /// A level from 0 to 100, or a step from the current one.
@@ -376,6 +378,7 @@ fn into_command(args: Args, line: &mut Command) -> Result<CommandType, clap::Err
             Some(QueueEdit::Clear) => Request::Queue(QueueCommand::ClearUpcoming),
         },
         Sub::Lyrics => Request::Lyrics,
+        Sub::Quit => Request::Quit,
         Sub::Watch { position } => Request::Watch(Watch { position }),
         Sub::Volume { level } => play(PlaybackCommand::Volume(level)),
         Sub::Mute { switch } => play(PlaybackCommand::Mute(switch.map(Switch::from))),
@@ -560,7 +563,7 @@ fn position(text: &str) -> Result<usize, String> {
         .ok_or_else(|| "position must be at least 1".to_owned())
 }
 
-/// An item to queue as typed: an address goes as it is, a path has to name a file here.
+/// An item to queue as typed: an address goes as it is, a path has to name a file or a folder here.
 fn queued(text: &str) -> Result<Item, String> {
     if item::is_address(text) {
         return Ok(Item::Link(text.to_owned()));
@@ -650,6 +653,15 @@ mod tests {
             assert_eq!(format, expected);
             assert!(!request.streams());
         }
+    }
+
+    #[test]
+    fn quit_asks_the_running_app_to_close() {
+        let CommandType::Remote(request, _) = parsed(&["quit"]) else {
+            panic!("`sonora quit` should ask the running Sonora");
+        };
+        assert_eq!(request, Request::Quit);
+        assert!(!request.streams());
     }
 
     #[test]
