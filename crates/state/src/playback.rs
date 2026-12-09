@@ -3427,6 +3427,16 @@ impl Playback {
                         this.queue.update(cx, |queue, cx| {
                             queue.refresh(|id| read.get(&id.to_string()), cx)
                         });
+                        // the paused song shows as the account has it now too, its audio kept
+                        let current = this
+                            .track
+                            .as_ref()
+                            .and_then(|track| track.id.as_ref()?.provider())
+                            .and_then(|song| read.get(song))
+                            .cloned();
+                        if let Some(fresh) = current {
+                            this.refresh_track(&fresh, cx);
+                        }
                         if !gone.is_empty() {
                             this.remove_from_queue(&gone, cx);
                         }
