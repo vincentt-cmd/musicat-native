@@ -28,12 +28,15 @@ const STATUS: f32 = 0.75;
 const STATUS_INSET: f32 = 0.4;
 /// How far a small button's label sits from its edge, which text set beside one lines up with.
 pub const SMALL_INSET: Pixels = px(8.);
-/// A regular button's side padding and the space between its icon and its label.
+/// A regular button's side padding.
 const INSET: Pixels = px(12.);
-const GAP: Pixels = px(6.);
-/// A large button's side padding and the space between its icon and its label.
+/// A large button's side padding.
 const LARGE_INSET: Pixels = px(16.);
-const LARGE_GAP: Pixels = px(8.);
+/// The space between a small, a regular and a large button's icon and its label, as parts of
+/// the theme's pad, so the icon never crowds the text.
+const SMALL_GAP: f32 = 1.;
+const GAP: f32 = 1.;
+const LARGE_GAP: f32 = 1.25;
 const ICON: Pixels = px(16.);
 const BORDER: Pixels = px(1.);
 /// How small a swapped icon starts as it pops in.
@@ -208,6 +211,7 @@ impl Button {
     pub fn width(
         labels: impl IntoIterator<Item = impl Into<SharedString>>,
         window: &Window,
+        cx: &App,
     ) -> Pixels {
         let widest = labels
             .into_iter()
@@ -215,7 +219,7 @@ impl Button {
             .max()
             .unwrap_or_default();
         let label = match widest > Pixels::ZERO {
-            true => GAP + widest.ceil(),
+            true => cx.theme().metrics.pad * GAP + widest.ceil(),
             false => Pixels::ZERO,
         };
         INSET * 2. + BORDER * 2. + ICON + label
@@ -655,9 +659,17 @@ impl RenderOnce for Button {
             })
         });
         let (height, padding, gap) = match (small, large) {
-            (true, _) => (theme.metrics.control_small, SMALL_INSET, px(4.)),
-            (false, true) => (theme.metrics.field, LARGE_INSET, LARGE_GAP),
-            (false, false) => (theme.metrics.control, INSET, GAP),
+            (true, _) => (
+                theme.metrics.control_small,
+                SMALL_INSET,
+                theme.metrics.pad * SMALL_GAP,
+            ),
+            (false, true) => (
+                theme.metrics.field,
+                LARGE_INSET,
+                theme.metrics.pad * LARGE_GAP,
+            ),
+            (false, false) => (theme.metrics.control, INSET, theme.metrics.pad * GAP),
         };
         let weight = large.then_some(FontWeight::MEDIUM);
         let (hover, active) = match interactive {
