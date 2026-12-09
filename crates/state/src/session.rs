@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::Error;
 use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
-use music::features::{AccountSecurity, Downloads, Qualities};
+use music::features::{AccountSecurity, Downloads, Qualities, WholeAnswers};
 use music::link::Linked;
 use music::{
     Catalog, Declined, Features, Invite, ItemId, Libraries, Library, MediaKind, MusicApi,
@@ -468,13 +468,6 @@ impl Session {
                 .is_some_and(|index| self.providers[index].saves(kind)),
             Shelf::Local => self.local_provider.saves(kind),
         }
-    }
-
-    /// Whether the streaming provider downloads a `kind` on its own. It reads the provider
-    /// rather than the session's features, so it answers the same offline.
-    pub fn downloads_alone(&self, kind: MediaKind) -> bool {
-        self.active
-            .is_none_or(|index| self.providers[index].downloads_alone(kind))
     }
 
     /// What a shelf's library is made of. The local shelf is always a fixed catalog.
@@ -939,6 +932,12 @@ impl Session {
                     .map(|qualities| qualities.0)
             })
             .unwrap_or(&[])
+    }
+
+    /// Whether an empty playlist listing or lookup by id from the signed-in provider is an
+    /// answer rather than a failure, see [`WholeAnswers`].
+    pub fn answers_whole(&self) -> bool {
+        self.features.has::<WholeAnswers>()
     }
 
     /// Whether the signed-in provider downloads tracks with the engine now in use.

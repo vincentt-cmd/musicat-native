@@ -1528,12 +1528,6 @@ pub trait MusicProvider: Send + Sync {
     fn saves(&self, _kind: MediaKind) -> bool {
         true
     }
-    /// Whether a `kind` downloads on its own, for a provider that downloads at all. A provider
-    /// that downloads songs only within the albums and playlists they are in says no for
-    /// tracks, so a song is kept by putting it in a playlist and downloading that.
-    fn downloads_alone(&self, _kind: MediaKind) -> bool {
-        true
-    }
     /// A playback factory built from the stored sign-in alone, with no network, for a provider
     /// whose downloads play offline. The session starts it when the account cannot be reached,
     /// inside the app's tokio runtime.

@@ -3351,8 +3351,9 @@ impl Playback {
                 if !same || this.track.is_some() || !this.queue.read(cx).is_empty() {
                     return;
                 }
+                let whole = session.answers_whole();
                 match read {
-                    Ok(read) if !read.is_empty() => {
+                    Ok(read) if whole || !read.is_empty() => {
                         let mut resume = resume;
                         resume.keep(|id| id.provider().is_none_or(|song| read.contains_key(song)));
                         this.take_up(resume, read, cx);
@@ -3399,11 +3400,14 @@ impl Playback {
             async move { client.tracks_by_id(&asked).await },
             move |this: &mut Self, read, cx| {
                 this.vetting = None;
-                if this.session.read(cx).account_id() != account {
+                let session = this.session.read(cx);
+                if session.account_id() != account {
                     return;
                 }
+                // an empty answer is a failure unless the provider's answers are whole
+                let whole = session.answers_whole();
                 match read {
-                    Ok(read) if !read.is_empty() => {
+                    Ok(read) if whole || !read.is_empty() => {
                         let gone: Vec<TrackId> = this
                             .queue
                             .read(cx)

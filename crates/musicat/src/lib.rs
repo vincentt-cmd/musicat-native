@@ -20,7 +20,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use music::features::{
     AccountSecurity, Downloads, Invites, LibrarySharing, LibraryUploads, OutsideInPlaylists,
-    PlaylistOrder,
+    PlaylistOrder, WholeAnswers,
 };
 use music::{
     Catalog, Features, MediaKind, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
@@ -77,11 +77,6 @@ impl MusicProvider for MusicatProvider {
     /// shared is in every listener's library already, with nothing to keep or let go.
     fn saves(&self, kind: MediaKind) -> bool {
         kind == MediaKind::Track
-    }
-
-    /// A song is downloaded within an album or playlist, never on its own.
-    fn downloads_alone(&self, kind: MediaKind) -> bool {
-        kind != MediaKind::Track
     }
 
     /// A new listener joins with an invite code an owner sent them.
@@ -187,7 +182,8 @@ fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSessio
             .with_if::<dyn LibraryUploads>(client.owner(), || Arc::new(uploads))
             .with_if::<dyn LibrarySharing>(client.owner(), || Arc::new(sharing))
             .fact(music::features::Qualities(playback::QUALITIES))
-            .fact(Downloads),
+            .fact(Downloads)
+            .fact(WholeAnswers),
         api: Arc::new(client.clone()),
         playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),

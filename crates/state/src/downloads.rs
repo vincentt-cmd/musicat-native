@@ -384,6 +384,12 @@ impl Downloads {
         self.running.get(id)?.progress.get()
     }
 
+    /// Whether the listener downloaded track `id` on its own, rather than only as part of an
+    /// album or playlist.
+    pub fn single(&self, id: &str) -> bool {
+        self.tracks.get(id).is_some_and(|entry| entry.single)
+    }
+
     /// Whether a track is downloaded and plays with no network.
     pub fn has(&self, id: &str) -> bool {
         self.tracks.get(id).is_some_and(|entry| entry.done)
@@ -784,6 +790,29 @@ impl Downloads {
         self.fetching.insert(playlist.id.clone(), task);
     }
 
+    /// Takes back the listener's own downloads of tracks. A track a downloaded album or
+    /// playlist also holds stays downloaded for it, and the rest lose their download.
+    pub fn unpin_tracks(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        let Some(provider) = self.provider.clone() else {
+            return;
+        };
+        let held = self.held_by_sets();
+        let (kept, gone): (Vec<String>, Vec<String>) =
+            ids.iter().cloned().partition(|id| held.contains(id));
+        for id in &kept {
+            if let Some(entry) = self.tracks.get_mut(id) {
+                entry.single = false;
+            }
+        }
+        if !kept.is_empty() {
+            let provider = provider.clone();
+            self.write(move |store| store.unpin(&provider, &kept));
+        }
+        self.drop_tracks(provider, &gone, cx);
+        cx.emit(DownloadsChanged);
+        cx.notify();
+    }
+
     /// Removes the downloads of tracks, and takes them out of any downloaded album or playlist
     /// that held them. A set left with no tracks stops being downloaded.
     pub fn remove_tracks(&mut self, ids: &[String], cx: &mut Context<Self>) {
@@ -985,8 +1014,9 @@ impl Downloads {
 
     /// Brings a downloaded playlist in line with a fresh listing of it. Tracks added since join
     /// the download with no toast, and tracks taken out lose their download unless a song pick
-    /// or another set keeps them. A listing with no tracks changes nothing, since a provider
-    /// that answers so has more likely failed than seen the playlist emptied.
+    /// or another set keeps them. A listing with no tracks empties the download only from a
+    /// provider whose listings are whole ([`music::features::WholeAnswers`]); from any other it
+    /// changes nothing, since that provider has more likely failed than seen the playlist emptied.
     fn catch_up(&mut self, detail: PlaylistDetail, cx: &mut Context<Self>) {
         let Some(provider) = self.provider.clone() else {
             return;
@@ -999,7 +1029,8 @@ impl Downloads {
         let Some(set) = self.sets.get(&key) else {
             return;
         };
-        if fresh.tracks.is_empty() || same(set, &fresh) {
+        let whole = self.session.read(cx).answers_whole();
+        if (fresh.tracks.is_empty() && !whole) || same(set, &fresh) {
             return;
         }
         let Some(kept) = self.sets.insert(key, fresh.clone()) else {
@@ -1666,6 +1697,17 @@ impl Store {
             "UPDATE downloads SET done = 1 WHERE provider = ? AND track_id = ?",
             params![provider, id],
         )?;
+        Ok(())
+    }
+
+    fn unpin(&self, provider: &str, ids: &[String]) -> Result<()> {
+        let connection = self.open()?;
+        for id in ids {
+            connection.execute(
+                "UPDATE downloads SET single = 0 WHERE provider = ? AND track_id = ?",
+                params![provider, id],
+            )?;
+        }
         Ok(())
     }
 
