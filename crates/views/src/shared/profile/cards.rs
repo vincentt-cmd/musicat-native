@@ -29,12 +29,6 @@ const LISTED: usize = 5;
 const PINNED: usize = 4;
 
 impl ProfileDialog {
-    /// The listener's own cards in their columns.
-    pub(super) fn own_cards(&self, frame: Frame, cx: &mut Context<Self>) -> AnyElement {
-        let layout = self.kept(cx).layout;
-        self.columns(&layout, frame, cx, |this, kind, cx| this.own_card(kind, cx))
-    }
-
     /// The demo listener's cards in their columns, a card kept for friends standing closed
     /// until the demo's request is accepted.
     pub(super) fn demo_cards(
@@ -80,7 +74,7 @@ impl ProfileDialog {
 
     /// One of the listener's own cards, with its menu and, for a card kept for friends, a note
     /// saying so.
-    fn own_card(&self, kind: CardKind, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn own_card(&self, kind: CardKind, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let kept = self.kept(cx);
         let range = kept.ranges.get(&kind).copied().unwrap_or_default();
@@ -104,6 +98,8 @@ impl ProfileDialog {
         };
         InfoCard::new(title)
             .spoken(card_key(kind))
+            .p(theme.metrics.pad * 1.5)
+            .gap(theme.metrics.pad * 1.5)
             .action(
                 div()
                     .flex()
@@ -124,7 +120,7 @@ impl ProfileDialog {
     }
 
     /// The owner's menu of a card: its range, its playlists, the moves that stand in for a drag,
-    /// who it is for, and Hide.
+    /// who it is for, and Hide, or Show for a hidden card.
     fn card_menu(
         &self,
         kind: CardKind,
@@ -133,6 +129,7 @@ impl ProfileDialog {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let layout = self.kept(cx).layout;
+        let hidden = layout.is_hidden(kind);
         let me = cx.entity().downgrade();
         let act = move |change: Change| {
             let me = me.clone();
@@ -177,19 +174,23 @@ impl ProfileDialog {
                 "{key}-chosen"
             ))));
         }
-        for (step, label, icon) in [
-            (Move::Up, "profile-menu-move-up", "icons/chevron-up.svg"),
-            (
-                Move::Down,
-                "profile-menu-move-down",
-                "icons/chevron-down.svg",
-            ),
-            (
-                Move::Across,
-                "profile-menu-move-across",
-                "icons/arrow-right-left.svg",
-            ),
-        ] {
+        let steps = match hidden {
+            true => Vec::new(),
+            false => vec![
+                (Move::Up, "profile-menu-move-up", "icons/chevron-up.svg"),
+                (
+                    Move::Down,
+                    "profile-menu-move-down",
+                    "icons/chevron-down.svg",
+                ),
+                (
+                    Move::Across,
+                    "profile-menu-move-across",
+                    "icons/arrow-right-left.svg",
+                ),
+            ],
+        };
+        for (step, label, icon) in steps {
             let item = MenuItem::new(
                 SharedString::from(format!("{key}-{label}")),
                 i18n::lookup(label, None),
@@ -203,9 +204,11 @@ impl ProfileDialog {
                 false => item.disabled(),
             });
         }
-        items.push(MenuItem::separator(SharedString::from(format!(
-            "{key}-moves"
-        ))));
+        if !hidden {
+            items.push(MenuItem::separator(SharedString::from(format!(
+                "{key}-moves"
+            ))));
+        }
         for (audience, label) in [
             (Visibility::Everyone, "profile-visibility-everyone"),
             (Visibility::Friends, "profile-visibility-friends"),
@@ -227,8 +230,16 @@ impl ProfileDialog {
         items.push(MenuItem::separator(SharedString::from(format!(
             "{key}-audience"
         ))));
-        items.push(
-            MenuItem::new(
+        items.push(match hidden {
+            true => MenuItem::new(
+                SharedString::from(format!("{key}-show")),
+                t!("profile-menu-show"),
+            )
+            .icon("icons/plus.svg")
+            .on_click(act(Box::new(move |this, cx| {
+                this.keep(cx, |kept| kept.layout = kept.layout.show(kind))
+            }))),
+            false => MenuItem::new(
                 SharedString::from(format!("{key}-hide")),
                 t!("profile-menu-hide"),
             )
@@ -236,7 +247,7 @@ impl ProfileDialog {
             .on_click(act(Box::new(move |this, cx| {
                 this.keep(cx, |kept| kept.layout = kept.layout.hide(kind))
             }))),
-        );
+        });
 
         Picker::icon(key, &self.popovers, "icons/ellipsis.svg")
             .ghost()
@@ -248,51 +259,6 @@ impl ProfileDialog {
             .width(Picker::WIDE)
             .items(items)
             .into_any_element()
-    }
-
-    /// The owner's shelf of hidden cards, each with Show, or a line saying how cards get there.
-    pub(super) fn hidden_shelf(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let theme = *cx.theme();
-        let hidden = self.kept(cx).layout.hidden;
-        let count = hidden.len();
-        let card = InfoCard::new(t!("profile-hidden"))
-            .spoken("profile-hidden")
-            .borderless()
-            .bg(theme.background);
-        Some(
-            match hidden.is_empty() {
-                true => card.child(
-                    Label::new(t!("profile-hidden-empty"))
-                        .spoken("profile-hidden-empty")
-                        .text_color(theme.muted_foreground)
-                        .text_size(theme.text(Text::Small)),
-                ),
-                false => card.children(hidden.into_iter().enumerate().map(|(index, kind)| {
-                    div()
-                        .id(SharedString::from(format!("{}-hidden", card_key(kind))))
-                        .role(gpui::accesskit::Role::ListItem)
-                        .aria_label(i18n::lookup(title_key(kind), None))
-                        .aria_position_in_set(index + 1)
-                        .aria_size_of_set(count)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(Label::new(i18n::lookup(title_key(kind), None)))
-                        .child(
-                            Button::new(SharedString::from(format!("{}-show", card_key(kind))))
-                                .outline()
-                                .small()
-                                .icon("icons/plus.svg")
-                                .label(t!("profile-menu-show"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.keep(cx, |kept| kept.layout = kept.layout.show(kind))
-                                })),
-                        )
-                })),
-            }
-            .into_any_element(),
-        )
     }
 
     fn now_playing(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -567,7 +533,7 @@ fn title_key(kind: CardKind) -> &'static str {
 }
 
 /// The element id and menu key of a card, stable from frame to frame.
-fn card_key(kind: CardKind) -> &'static str {
+pub(super) fn card_key(kind: CardKind) -> &'static str {
     match kind {
         CardKind::NowPlaying => "profile-card-now",
         CardKind::TopTracks => "profile-card-top-tracks",
@@ -693,6 +659,8 @@ fn demo_card(kind: CardKind, friendship: Friendship, cx: &App) -> AnyElement {
     };
     let card = InfoCard::new(title)
         .spoken(SharedString::from(format!("{key}-demo")))
+        .p(theme.metrics.pad * 1.5)
+        .gap(theme.metrics.pad * 1.5)
         .when(friends_only, |card| {
             card.action(
                 Label::new(t!("profile-visibility-friends-short"))

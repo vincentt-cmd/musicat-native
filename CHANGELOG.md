@@ -9,7 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Profile, from the account button, shows who you are and cards for the song playing, your top songs and artists, what you played last, pinned playlists and saved albums. Edit your name, handle, bio and picture beside a live preview, and arrange the cards: move, hide, pick a time range or mark one friends only. Edits and the arrangement stay on this computer until Musicat quits and are not saved to your account. A demo shows how friends and requests could look, with made-up data, and sends nothing.
+- Profile, from the account button, shows who you are and cards for the song playing, your top songs and artists, what you played last, pinned playlists and saved albums. Edit your name, handle, bio and picture beside a live preview, and arrange the cards by dragging them between the two columns and a Hidden section only you see, or from each card's menu, which also picks a time range or marks a card friends only. Edits and the arrangement stay on this computer until Musicat quits and are not saved to your account. A demo shows how friends and requests could look, with made-up data, and sends nothing.
 - Choose Musicat's streaming quality under Settings → Playback: Low, Normal, High or Very high (Opus at 32, 96, 160 or 320 kbps) to use less data, or Original, the file as uploaded, which stays the default. A song without a copy at your level plays the nearest one it has, or the original file.
 - Studio → Manage library shows how many of your Musicat songs are private, and one button shares them all with everyone signed in to your library. Songs you upload afterwards stay private.
 - Musicat opens on a welcome screen: sign in with your email and password, or join with an invite code. It is the only way in: other services and local music no longer open the app in place of your Musicat account, and signing out of Musicat comes back to it.
@@ -71,6 +71,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - On Windows, the top of Settings no longer shows faint lines across it.
+- The window can be dragged by its top edge again while Settings, Profile or another dialog is open, and the window buttons keep working.
 - Musicat albums, artists and playlists you don't own no longer show a heart or a Save button that did nothing, until Musicat can save them.
 - The message for a song that could not be played stays up while it offers Find another version, until you close it or another song fails.
 - Search says Searching… while results are on their way instead of No matches, and no longer shows an empty Browse heading when there are no genres to browse.

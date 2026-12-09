@@ -82,12 +82,37 @@ pub enum Move {
     Across,
 }
 
-/// Where the cards sit: two columns shown top to bottom, and the hidden shelf only the owner
-/// sees. Every kind is in exactly one place.
+/// One of the four columns a card can stand in: the two shown, or the two of the hidden section
+/// only the owner sees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Column {
+    pub hidden: bool,
+    /// The left column is 0 and the right one 1.
+    pub index: usize,
+}
+
+impl Column {
+    pub const fn shown(index: usize) -> Self {
+        Self {
+            hidden: false,
+            index,
+        }
+    }
+
+    pub const fn hidden(index: usize) -> Self {
+        Self {
+            hidden: true,
+            index,
+        }
+    }
+}
+
+/// Where the cards sit: two columns shown top to bottom, and the two columns of the hidden
+/// section only the owner sees. Every kind is in exactly one place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub columns: [Vec<CardKind>; 2],
-    pub hidden: Vec<CardKind>,
+    pub hidden: [Vec<CardKind>; 2],
 }
 
 impl Default for Layout {
@@ -107,24 +132,57 @@ impl Default for Layout {
                     CardKind::SavedAlbums,
                 ],
             ],
-            hidden: Vec::new(),
+            hidden: [Vec::new(), Vec::new()],
         }
     }
 }
 
 impl Layout {
-    /// The column and row of a shown card, or `None` for a hidden one.
-    pub fn place(&self, kind: CardKind) -> Option<(usize, usize)> {
-        self.columns.iter().enumerate().find_map(|(column, cards)| {
-            cards
+    pub fn column(&self, column: Column) -> &[CardKind] {
+        match column.hidden {
+            true => &self.hidden[column.index],
+            false => &self.columns[column.index],
+        }
+    }
+
+    fn column_mut(&mut self, column: Column) -> &mut Vec<CardKind> {
+        match column.hidden {
+            true => &mut self.hidden[column.index],
+            false => &mut self.columns[column.index],
+        }
+    }
+
+    /// The column and row of a card, shown or hidden.
+    pub fn locate(&self, kind: CardKind) -> Option<(Column, usize)> {
+        [
+            Column::shown(0),
+            Column::shown(1),
+            Column::hidden(0),
+            Column::hidden(1),
+        ]
+        .into_iter()
+        .find_map(|column| {
+            self.column(column)
                 .iter()
                 .position(|card| *card == kind)
                 .map(|row| (column, row))
         })
     }
 
+    /// The column and row of a shown card, or `None` for a hidden one.
+    pub fn place(&self, kind: CardKind) -> Option<(usize, usize)> {
+        self.locate(kind)
+            .filter(|(column, _)| !column.hidden)
+            .map(|(column, row)| (column.index, row))
+    }
+
     pub fn is_hidden(&self, kind: CardKind) -> bool {
-        self.hidden.contains(&kind)
+        self.locate(kind).is_some_and(|(column, _)| column.hidden)
+    }
+
+    /// Whether no card is shown, which leaves the owner a place to drag one back to.
+    pub fn nothing_shown(&self) -> bool {
+        self.columns.iter().all(Vec::is_empty)
     }
 
     /// Whether `step` would move `kind` anywhere, so a menu can leave out a step that would not.
@@ -159,42 +217,135 @@ impl Layout {
         next
     }
 
-    /// Puts a shown card on the hidden shelf.
+    /// Puts a shown card at the end of the shorter hidden column.
     pub fn hide(&self, kind: CardKind) -> Self {
+        match self.is_hidden(kind) {
+            true => self.clone(),
+            false => self.at_column_end(kind, Column::hidden(shorter(&self.hidden))),
+        }
+    }
+
+    /// Brings a hidden card back, at the end of the shorter shown column.
+    pub fn show(&self, kind: CardKind) -> Self {
+        match self.is_hidden(kind) {
+            true => self.at_column_end(kind, Column::shown(shorter(&self.columns))),
+            false => self.clone(),
+        }
+    }
+
+    /// Trades the places of two cards.
+    pub fn swapped(&self, a: CardKind, b: CardKind) -> Self {
         let mut next = self.clone();
-        let Some((column, row)) = self.place(kind) else {
+        let (Some((from, row)), Some((to, other))) = (self.locate(a), self.locate(b)) else {
             return next;
         };
-        next.columns[column].remove(row);
-        next.hidden.push(kind);
+        next.column_mut(from)[row] = b;
+        next.column_mut(to)[other] = a;
         next
     }
 
-    /// Brings a hidden card back, at the end of the shorter column.
-    pub fn show(&self, kind: CardKind) -> Self {
+    /// Takes `kind` out and puts it just before `target`.
+    pub fn inserted_before(&self, kind: CardKind, target: CardKind) -> Self {
+        if kind == target || self.locate(kind).is_none() {
+            return self.clone();
+        }
+        let mut next = self.without(kind);
+        let Some((column, row)) = next.locate(target) else {
+            return self.clone();
+        };
+        next.column_mut(column).insert(row, kind);
+        next
+    }
+
+    /// Takes `kind` out and puts it last in `column`.
+    pub fn at_column_end(&self, kind: CardKind, column: Column) -> Self {
+        if self.locate(kind).is_none() {
+            return self.clone();
+        }
+        let mut next = self.without(kind);
+        next.column_mut(column).push(kind);
+        next
+    }
+
+    fn without(&self, kind: CardKind) -> Self {
         let mut next = self.clone();
-        let Some(at) = self.hidden.iter().position(|card| *card == kind) else {
-            return next;
-        };
-        next.hidden.remove(at);
-        let shorter = match next.columns[0].len() <= next.columns[1].len() {
-            true => 0,
-            false => 1,
-        };
-        next.columns[shorter].push(kind);
+        for cards in next.columns.iter_mut().chain(next.hidden.iter_mut()) {
+            cards.retain(|card| *card != kind);
+        }
         next
     }
 
     /// The shown cards in one column for a narrow profile, read across the rows of the two.
     pub fn single(&self) -> Vec<CardKind> {
-        let rows = self.columns[0].len().max(self.columns[1].len());
-        (0..rows)
-            .flat_map(|row| {
-                self.columns
-                    .iter()
-                    .filter_map(move |column| column.get(row).copied())
-            })
-            .collect()
+        interleaved(&self.columns)
+    }
+
+    /// The hidden cards in one column for a narrow profile, read across the rows of the two.
+    pub fn single_hidden(&self) -> Vec<CardKind> {
+        interleaved(&self.hidden)
+    }
+}
+
+/// What the pointer is over while a card is dragged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Over {
+    /// The dragged card's own place, or nothing a card can land on.
+    Nothing,
+    /// Another card.
+    Card(CardKind),
+    /// The room under the last card of a column.
+    ColumnEnd(Column),
+}
+
+/// A card the owner drags to a new place. Every place it is shown at is worked out from the
+/// layout the drag started with, so passing over cards on the way never shuffles the others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Drag {
+    pub card: CardKind,
+    pub start: Layout,
+    /// The card it last traded places with, which takes its place back when passed over again.
+    pub swapped: Option<CardKind>,
+}
+
+impl Drag {
+    pub fn new(card: CardKind, start: Layout) -> Self {
+        Self {
+            card,
+            start,
+            swapped: None,
+        }
+    }
+
+    /// The layout to show while the pointer is `over`, or `None` to leave it as it is. Over a card
+    /// on the same side of the hidden line the two trade places, and the same card again puts
+    /// them back. Over a card across the line the dragged one goes just before it, and under a
+    /// column it goes last in that column.
+    pub fn target(&self, over: Over) -> Option<Layout> {
+        match over {
+            Over::Nothing => None,
+            Over::Card(card) if card == self.card => None,
+            Over::Card(card) if self.start.is_hidden(card) != self.start.is_hidden(self.card) => {
+                Some(self.start.inserted_before(self.card, card))
+            }
+            Over::Card(card) if self.swapped == Some(card) => Some(self.start.clone()),
+            Over::Card(card) => Some(self.start.swapped(self.card, card)),
+            Over::ColumnEnd(column) => Some(self.start.at_column_end(self.card, column)),
+        }
+    }
+
+    /// Moves the drag `over`, returning the layout it now shows, or `None` when it stays.
+    pub fn enter(&mut self, over: Over) -> Option<Layout> {
+        let layout = self.target(over)?;
+        self.swapped = match over {
+            Over::Card(card)
+                if self.start.is_hidden(card) == self.start.is_hidden(self.card)
+                    && self.swapped != Some(card) =>
+            {
+                Some(card)
+            }
+            _ => None,
+        };
+        Some(layout)
     }
 }
 
@@ -322,4 +473,74 @@ fn counted_plays(plays: &[Track], since: Option<i64>) -> impl Iterator<Item = &T
         Some(since) => track.added_at.is_some_and(|played| played >= since),
         None => true,
     })
+}
+
+/// The shorter of two columns, the left one when they are as long.
+fn shorter(columns: &[Vec<CardKind>; 2]) -> usize {
+    match columns[0].len() <= columns[1].len() {
+        true => 0,
+        false => 1,
+    }
+}
+
+/// Two columns as one, read across their rows.
+fn interleaved(columns: &[Vec<CardKind>; 2]) -> Vec<CardKind> {
+    let rows = columns[0].len().max(columns[1].len());
+    (0..rows)
+        .flat_map(|row| {
+            columns
+                .iter()
+                .filter_map(move |column| column.get(row).copied())
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use CardKind::*;
+
+    /// A drag works from the layout it started with: trading with a card and coming back over it
+    /// puts both back, crossing the hidden line inserts rather than trades, and the room under a
+    /// column takes the card last.
+    #[test]
+    fn a_drag_follows_the_places_it_started_from() {
+        let start = Layout::default().hide(SavedAlbums);
+        let mut drag = Drag::new(NowPlaying, start.clone());
+
+        let traded = drag.enter(Over::Card(TopArtists)).unwrap();
+        assert_eq!(traded.columns[1], vec![Recent, NowPlaying]);
+        assert_eq!(
+            traded.columns[0],
+            vec![TopArtists, TopTracks, PinnedPlaylists]
+        );
+
+        // passing over another card trades with it from the start, not from the last trade
+        let other = drag.enter(Over::Card(Recent)).unwrap();
+        assert_eq!(other.columns[0][0], Recent);
+        assert_eq!(other.columns[1], vec![NowPlaying, TopArtists]);
+
+        // the same card twice puts the start back
+        assert_eq!(drag.enter(Over::Card(Recent)), Some(start.clone()));
+        assert_eq!(drag.swapped, None);
+
+        let hidden = drag.enter(Over::Card(SavedAlbums)).unwrap();
+        assert_eq!(hidden.hidden[0], vec![NowPlaying, SavedAlbums]);
+        assert!(hidden.is_hidden(NowPlaying));
+
+        let tail = drag.enter(Over::ColumnEnd(Column::hidden(1))).unwrap();
+        assert_eq!(tail.hidden[1], vec![NowPlaying]);
+        assert_eq!(drag.enter(Over::Nothing), None);
+        assert_eq!(drag.enter(Over::Card(NowPlaying)), None);
+
+        // a hidden card dragged onto a shown one goes before it and is shown
+        let mut back = Drag::new(SavedAlbums, start);
+        let shown = back.enter(Over::Card(TopTracks)).unwrap();
+        assert_eq!(
+            shown.columns[0],
+            vec![NowPlaying, SavedAlbums, TopTracks, PinnedPlaylists]
+        );
+        assert!(shown.hidden.iter().all(Vec::is_empty));
+    }
 }

@@ -8,6 +8,7 @@
 //! and audience. Friends, requests, presence of others and sharing have no backend at all, so
 //! they show on a made-up profile under a demo banner, and nothing done there leaves the dialog.
 
+mod arrange;
 mod cards;
 mod demo;
 
@@ -23,11 +24,11 @@ use gpui::{
 use i18n::t;
 use logic::profile::{BIO_MAX, CardKind, Draft, DraftError, Layout, NAME_MAX, Range, Visibility};
 use music::{ItemId, UserProfile};
-use router::{Destination, SettingsPage, navigate};
+use router::{Destination, navigate};
 use state::{Session, SessionState, Sonora};
 use ui::{
     ActiveTheme as _, Avatar, Badge, Button, Field, Form, Initials, Input, Label, MenuItem, Modal,
-    ModalFocus, Picker, Popovers, Room, Text,
+    ModalFocus, Perch, Picker, Popovers, Room, Text, Tipped as _,
 };
 
 use crate::chrome::Chrome;
@@ -66,6 +67,8 @@ pub(crate) struct ProfileDialog {
     handle: Entity<Input>,
     bio: Entity<Input>,
     picking: Option<Task<()>>,
+    /// The card the owner is dragging to a new place, while they do.
+    dragging: Option<arrange::Dragging>,
 }
 
 /// Whose profile the dialog shows.
@@ -108,6 +111,8 @@ struct Frame {
     width: Pixels,
     height: Pixels,
     editor: Pixels,
+    /// How wide the profile beside the editor stands.
+    profile: Pixels,
     /// Whether the editor fits beside the profile, rather than in its place.
     beside: bool,
     /// Whether the cards stand in two columns.
@@ -164,6 +169,7 @@ impl ProfileDialog {
                     handle,
                     bio,
                     picking: None,
+                    dragging: None,
                 }
             });
             cx.set_global(Installed(dialog));
@@ -190,6 +196,7 @@ impl ProfileDialog {
         self.editing = None;
         self.choosing = false;
         self.picking = None;
+        self.dragging = None;
         self.popovers.close();
         self.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
         self.editor_scroll
@@ -203,9 +210,13 @@ impl ProfileDialog {
         cx.notify();
     }
 
-    /// Steps out of the topmost thing open in the dialog, a menu, the playlist chooser or the
-    /// editor, and closes the dialog once nothing is.
+    /// Steps out of the topmost thing open in the dialog, a card in the owner's hand, a menu, the
+    /// playlist chooser or the editor, and closes the dialog once nothing is.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dragging() {
+            self.cancel_drag(window, cx);
+            return;
+        }
         if self.popovers.any() {
             self.popovers.close();
         } else if self.choosing {
@@ -392,6 +403,7 @@ impl ProfileDialog {
         Frame {
             width,
             height,
+            profile: shown,
             editor: match beside {
                 true => editor,
                 false => width,
@@ -401,42 +413,28 @@ impl ProfileDialog {
         }
     }
 
-    /// The row on top of the profile: its name, the demo's badge, and the close button.
-    fn title_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = *cx.theme();
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .px(theme.metrics.inset)
-            .pt(theme.metrics.pad * 2.)
-            .pb(theme.metrics.pad)
-            .child(
-                Label::new(t!("account-profile"))
-                    .heading("profile-title", 2)
-                    .text_size(theme.text(Text::Heading))
-                    .font_weight(FontWeight::SEMIBOLD),
-            )
-            .when(matches!(self.view, View::Demo(_)), |row| {
-                row.child(Badge::text(t!("profile-demo-badge")))
-            })
-            .child(div().flex_1())
-            .child(
-                Button::new("profile-close")
-                    .icon("icons/x.svg")
-                    .small()
-                    .ghost()
-                    .tooltip("profile-close")
-                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
-            )
-            .into_any_element()
+    /// The cross that closes the dialog, at the end of the header's first row.
+    fn close_button(cx: &mut Context<Self>) -> Button {
+        Button::new("profile-close")
+            .icon("icons/x.svg")
+            .small()
+            .ghost()
+            .tooltip("profile-close")
+            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
     }
 
-    /// The picture, with the presence dot when the listener is online.
-    fn picture(identity: &Identity, online: bool, size: Pixels, cx: &App) -> AnyElement {
+    /// The picture, with the presence dot on its edge when `presence` names it. The dot is cut
+    /// out of the dialog's own surface, so it reads as set into the picture rather than ringed.
+    fn picture(
+        identity: &Identity,
+        presence: Option<SharedString>,
+        size: Pixels,
+        cx: &App,
+    ) -> AnyElement {
         let theme = cx.theme();
         let dot = size * DOT;
+        // the dot's centre sits on the circle's edge at the bottom right
+        let offset = size * (0.5 * (1. - std::f32::consts::FRAC_1_SQRT_2)) - dot / 2.;
         div()
             .relative()
             .flex_none()
@@ -447,190 +445,158 @@ impl ProfileDialog {
                     .into_any_element(),
                 None => Initials::new(identity.name.clone(), size).into_any_element(),
             })
-            .when(online, |this| {
+            .when_some(presence, |this, presence| {
                 this.child(
                     div()
+                        .id("profile-presence")
+                        .role(Role::Image)
+                        .aria_label(presence.clone())
+                        .tip_label(presence, Perch::Below)
                         .absolute()
-                        .right(Pixels::ZERO)
-                        .bottom(Pixels::ZERO)
+                        .right(offset)
+                        .bottom(offset)
                         .size(dot)
                         .rounded_full()
                         .bg(theme.status_success)
                         .border_2()
-                        .border_color(theme.background),
+                        .border_color(theme.popover),
                 )
             })
             .into_any_element()
     }
 
-    /// The name, the handle, the presence line and the bio beside the picture.
+    /// The picture beside the name and the handle, with the bio under them, as the left side of
+    /// the header.
     fn identity_block(
         &self,
         identity: &Identity,
-        presence: SharedString,
-        online: bool,
+        presence: Option<SharedString>,
         cx: &App,
     ) -> AnyElement {
         let theme = cx.theme();
         let picture = theme.metrics.cover * PICTURE;
         div()
             .flex()
-            .gap(theme.metrics.pad * 2.)
+            .flex_col()
+            .flex_1()
             .min_w_0()
-            .child(Self::picture(identity, online, picture, cx))
+            .gap(theme.metrics.pad * 1.5)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.metrics.pad * 2.)
+                    .min_w_0()
+                    .child(Self::picture(identity, presence, picture, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(
+                                Label::new(identity.name.clone())
+                                    .spoken("profile-name")
+                                    .text_size(theme.text(Text::Title))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate(),
+                            )
+                            .children(identity.handle.clone().map(|handle| {
+                                Label::new(t!("profile-handle", handle = handle.to_string()))
+                                    .spoken("profile-handle")
+                                    .text_color(theme.muted_foreground)
+                                    .truncate()
+                            })),
+                    ),
+            )
+            .children(identity.bio.clone().map(|bio| {
+                div().w_full().line_clamp(2).child(
+                    Label::new(bio)
+                        .spoken("profile-bio")
+                        .text_color(theme.muted_foreground)
+                        .text_size(theme.text(Text::Small)),
+                )
+            }))
+            .into_any_element()
+    }
+
+    /// What the presence dot says: online, and listening while something plays.
+    fn presence(cx: &App) -> SharedString {
+        match Sonora::global(cx).playback.read(cx).state() {
+            state::PlaybackState::Playing => t!("profile-presence-listening"),
+            _ => t!("profile-presence-online"),
+        }
+    }
+
+    /// The header as Liner lays it out: who the listener is on the left, their actions stacked
+    /// on the right, the buttons folding to their icons on a narrow profile.
+    fn header(
+        &self,
+        identity: AnyElement,
+        first: Vec<AnyElement>,
+        second: Vec<AnyElement>,
+        cx: &App,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        div()
+            .flex()
+            .items_start()
+            .gap(theme.metrics.inset)
+            .child(identity)
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .child(
-                        Label::new(identity.name.clone())
-                            .spoken("profile-name")
-                            .text_size(theme.text(Text::Title))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate(),
-                    )
-                    .children(identity.handle.clone().map(|handle| {
-                        Label::new(t!("profile-handle", handle = handle.to_string()))
-                            .spoken("profile-handle")
-                            .text_color(theme.muted_foreground)
-                            .truncate()
-                    }))
-                    .child(
-                        Label::new(presence)
-                            .spoken("profile-presence")
-                            .text_color(theme.muted_foreground)
-                            .text_size(theme.text(Text::Small)),
-                    )
-                    .children(identity.bio.clone().map(|bio| {
-                        div().pt_1().line_clamp(3).child(
-                            Label::new(bio)
-                                .spoken("profile-bio")
-                                .text_size(theme.text(Text::Small)),
-                        )
-                    })),
+                    .flex_none()
+                    .items_end()
+                    .gap_2()
+                    .child(div().flex().items_center().gap_2().children(first))
+                    .when(!second.is_empty(), |this| {
+                        this.child(div().flex().items_center().gap_2().children(second))
+                    }),
             )
             .into_any_element()
     }
 
-    /// The listener's own header: who they are, then their actions, side by side on a wide
-    /// profile and one under the other on a narrow one.
+    /// The listener's own header: their picture, name, handle and bio, then Edit profile and
+    /// the way into the friends demo.
     fn own_header(&self, frame: Frame, cx: &mut Context<Self>) -> AnyElement {
-        let theme = *cx.theme();
         let Some(identity) = self.identity(cx) else {
             return div().into_any_element();
         };
-        let playing = matches!(
-            Sonora::global(cx).playback.read(cx).state(),
-            state::PlaybackState::Playing
-        );
-        let presence = match playing {
-            true => t!("profile-presence-listening"),
-            false => t!("profile-presence-online"),
-        };
-        let provider = self
-            .session
-            .read(cx)
-            .providers()
-            .find(|info| info.active)
-            .map(|info| info.name.to_string());
-        let kept_locally = self.editing.is_none() && self.kept(cx).saved.is_some();
-
-        let actions = div()
-            .flex()
-            .flex_wrap()
-            .flex_none()
-            .gap_2()
-            .child(
-                Button::new("profile-share")
+        let identity = self.identity_block(&identity, Some(Self::presence(cx)), cx);
+        let wide = frame.columns;
+        let mut first = Vec::new();
+        if self.editing.is_none() {
+            first.push(
+                Button::new("profile-edit")
                     .outline()
                     .small()
-                    .icon("icons/link.svg")
-                    .label(t!("profile-share"))
-                    .tooltip("profile-share-unavailable")
-                    .disabled(true),
-            )
-            .when(self.editing.is_none(), |row| {
-                row.child(
-                    Button::new("profile-edit")
-                        .outline()
-                        .small()
-                        .icon("icons/pencil.svg")
-                        .label(t!("profile-edit"))
-                        .on_click(cx.listener(|this, _, window, cx| this.start_edit(window, cx))),
-                )
-            })
-            .child(
-                Button::new("profile-account-settings")
-                    .ghost()
-                    .small()
-                    .icon("icons/settings.svg")
-                    .label(t!("profile-account-settings"))
-                    .on_click(|_, window, cx| {
-                        let account = Destination::Settings(SettingsPage::Account);
-                        Self::leave_for(account, window, cx)
-                    }),
+                    .icon("icons/pencil.svg")
+                    .when(wide, |button| button.label(t!("profile-edit")))
+                    .when(!wide, |button| button.tooltip("profile-edit"))
+                    .on_click(cx.listener(|this, _, window, cx| this.start_edit(window, cx)))
+                    .into_any_element(),
             );
-        let friends = div()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap_2()
-            .child(
-                Label::new(t!("profile-friends-unavailable"))
-                    .spoken("profile-friends-unavailable")
-                    .text_color(theme.muted_foreground)
-                    .text_size(theme.text(Text::Small)),
-            )
-            .child(
-                Button::new("profile-demo-open")
-                    .ghost()
-                    .small()
-                    .icon("icons/users-round-collaboration.svg")
-                    .label(t!("profile-demo-open"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.view = View::Demo(Friendship::None);
-                        this.popovers.close();
-                        this.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
-                        cx.notify();
-                    })),
-            );
-
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .gap(theme.metrics.inset)
-                    .when(!frame.columns, |this| this.flex_col())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(self.identity_block(&identity, presence, true, cx)),
-                    )
-                    .child(actions),
-            )
-            .child(friends)
-            .children(provider.map(|provider| {
-                Label::new(t!("profile-account", provider = provider))
-                    .spoken("profile-account")
-                    .text_color(theme.muted_foreground)
-                    .text_size(theme.text(Text::Small))
+        }
+        first.push(Self::close_button(cx).into_any_element());
+        let demo = Button::new("profile-demo-open")
+            .ghost()
+            .small()
+            .icon("icons/users-round-collaboration.svg")
+            .when(wide, |button| button.label(t!("profile-demo-open")))
+            .when(!wide, |button| button.tooltip("profile-demo-open"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.view = View::Demo(Friendship::None);
+                this.popovers.close();
+                this.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
+                cx.notify();
             }))
-            .when(kept_locally, |this| {
-                this.child(
-                    Label::new(t!("profile-kept-locally"))
-                        .spoken("profile-kept-locally")
-                        .text_color(theme.muted_foreground)
-                        .text_size(theme.text(Text::Small)),
-                )
-            })
-            .into_any_element()
+            .into_any_element();
+        let second = match self.editing.is_none() {
+            true => vec![demo],
+            false => Vec::new(),
+        };
+        self.header(identity, first, second, cx)
     }
 
     /// The demo's banner and the made-up listener's header, with the friend request controls
@@ -654,45 +620,45 @@ impl ProfileDialog {
                 cx.notify();
             }
         };
-        let request = match friendship {
-            Friendship::None => div().child(
+        let mut first: Vec<AnyElement> = match friendship {
+            Friendship::None => vec![
                 Button::new("profile-demo-add")
                     .primary()
                     .small()
+                    .icon("icons/plus.svg")
                     .label(t!("profile-friend-add"))
-                    .on_click(cx.listener(set(Friendship::Sent))),
-            ),
-            Friendship::Sent => div().child(
+                    .on_click(cx.listener(set(Friendship::Sent)))
+                    .into_any_element(),
+            ],
+            Friendship::Sent => vec![
                 Button::new("profile-demo-sent")
                     .outline()
                     .small()
                     .icon("icons/clock.svg")
                     .label(t!("profile-friend-sent"))
                     .tooltip("profile-friend-cancel")
-                    .on_click(cx.listener(set(Friendship::None))),
-            ),
-            Friendship::Received => div()
-                .flex()
-                .gap_2()
-                .child(
-                    Button::new("profile-demo-accept")
-                        .primary()
-                        .small()
-                        .icon("icons/check.svg")
-                        .label(t!("profile-friend-accept"))
-                        .on_click(cx.listener(set(Friendship::Friends))),
-                )
-                .child(
-                    Button::new("profile-demo-decline")
-                        .outline()
-                        .small()
-                        .icon("icons/x.svg")
-                        .tooltip("profile-friend-decline")
-                        .on_click(cx.listener(set(Friendship::None))),
-                ),
+                    .on_click(cx.listener(set(Friendship::None)))
+                    .into_any_element(),
+            ],
+            Friendship::Received => vec![
+                Button::new("profile-demo-accept")
+                    .primary()
+                    .small()
+                    .icon("icons/check.svg")
+                    .label(t!("profile-friend-accept"))
+                    .on_click(cx.listener(set(Friendship::Friends)))
+                    .into_any_element(),
+                Button::new("profile-demo-decline")
+                    .outline()
+                    .small()
+                    .icon("icons/x.svg")
+                    .tooltip("profile-friend-decline")
+                    .on_click(cx.listener(set(Friendship::None)))
+                    .into_any_element(),
+            ],
             Friendship::Friends => {
                 let me = cx.entity().downgrade();
-                div().child(
+                vec![
                     Picker::new(
                         "profile-demo-friend",
                         &self.popovers,
@@ -709,10 +675,12 @@ impl ProfileDialog {
                                 })
                                 .ok();
                             }),
-                    ),
-                )
+                    )
+                    .into_any_element(),
+                ]
             }
         };
+        first.push(Self::close_button(cx).into_any_element());
         let me = cx.entity().downgrade();
         let states = Friendship::ALL.into_iter().map(move |state| {
             let me = me.clone();
@@ -729,6 +697,7 @@ impl ProfileDialog {
                 .ok();
             })
         });
+        // the made-up friends line, where Liner shows a listener's friends above their actions
         let friends =
             div()
                 .flex()
@@ -746,10 +715,20 @@ impl ProfileDialog {
                             .when(index > 0, |this| this.ml(-theme.metrics.pad))
                             .rounded_full()
                             .border_2()
-                            .border_color(theme.background)
+                            .border_color(theme.popover)
                             .child(Initials::new(*name, theme.metrics.control_small))
                     },
-                )));
+                )))
+                .into_any_element();
+        let header = self.header(
+            self.identity_block(&identity, Some(t!("profile-presence-listening")), cx),
+            first,
+            match frame.columns {
+                true => vec![friends],
+                false => Vec::new(),
+            },
+            cx,
+        );
 
         div()
             .flex()
@@ -758,89 +737,52 @@ impl ProfileDialog {
             .child(
                 div()
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .flex_wrap()
                     .gap_2()
-                    .p(theme.metrics.pad * 2.)
+                    .p(theme.metrics.pad * 1.5)
                     .rounded(theme.radius)
                     .border_1()
+                    .border_dashed()
                     .border_color(theme.border)
-                    .bg(theme.secondary.opacity(0.45))
-                    .child(
-                        Label::new(t!("profile-demo-title"))
-                            .spoken("profile-demo-title")
-                            .font_weight(FontWeight::SEMIBOLD),
-                    )
-                    .child(
-                        Label::new(t!("profile-demo-detail"))
-                            .spoken("profile-demo-detail")
-                            .text_color(theme.muted_foreground)
-                            .text_size(theme.text(Text::Small)),
-                    )
+                    .child(Badge::text(t!("profile-demo-badge")))
                     .child(
                         div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_2()
+                            .id("profile-demo-about")
+                            .flex_1()
+                            .min_w_0()
+                            .tip("profile-demo-detail", Perch::Below)
                             .child(
-                                Button::new("profile-demo-back")
-                                    .outline()
-                                    .small()
-                                    .icon("icons/chevron-left.svg")
-                                    .label(t!("profile-demo-back"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.view = View::Own;
-                                        this.popovers.close();
-                                        this.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Picker::new(
-                                    "profile-demo-state",
-                                    &self.popovers,
-                                    i18n::lookup(friendship.key(), None),
-                                )
-                                .name(t!("profile-demo-state"))
-                                .width(Picker::WIDE)
-                                .items(states),
+                                Label::new(t!("profile-demo-title"))
+                                    .spoken("profile-demo-title")
+                                    .text_size(theme.text(Text::Small)),
                             ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(theme.metrics.inset)
-                    .when(!frame.columns, |this| this.flex_col())
-                    .child(div().flex_1().min_w_0().child(self.identity_block(
-                        &identity,
-                        t!("profile-presence-listening"),
-                        true,
-                        cx,
-                    )))
+                    )
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .when(frame.columns, |this| this.items_end())
-                            .child(friends)
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .child(
-                                        Button::new("profile-demo-share")
-                                            .outline()
-                                            .small()
-                                            .icon("icons/link.svg")
-                                            .label(t!("profile-share"))
-                                            .tooltip("profile-share-unavailable")
-                                            .disabled(true),
-                                    )
-                                    .child(request),
-                            ),
+                        Picker::new(
+                            "profile-demo-state",
+                            &self.popovers,
+                            i18n::lookup(friendship.key(), None),
+                        )
+                        .name(t!("profile-demo-state"))
+                        .width(Picker::WIDE)
+                        .items(states),
+                    )
+                    .child(
+                        Button::new("profile-demo-back")
+                            .ghost()
+                            .small()
+                            .icon("icons/chevron-left.svg")
+                            .label(t!("profile-demo-back"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.view = View::Own;
+                                this.popovers.close();
+                                this.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
+                                cx.notify();
+                            })),
                     ),
             )
+            .child(header)
             .into_any_element()
     }
 
@@ -875,7 +817,7 @@ impl ProfileDialog {
         let preview = (!frame.beside)
             .then(|| self.identity(cx))
             .flatten()
-            .map(|identity| self.identity_block(&identity, t!("profile-edit-preview"), false, cx));
+            .map(|identity| self.identity_block(&identity, None, cx));
 
         let body = div()
             .flex()
@@ -895,7 +837,7 @@ impl ProfileDialog {
                             bio: None,
                             picture: draft.picture.clone(),
                         },
-                        false,
+                        None,
                         picture,
                         cx,
                     ))
@@ -1060,8 +1002,7 @@ impl Render for ProfileDialog {
                 .flex_col()
                 .gap(theme.metrics.inset)
                 .child(self.own_header(frame, cx))
-                .child(self.own_cards(frame, cx))
-                .children(self.hidden_shelf(cx)),
+                .child(self.arrangement(frame, cx)),
             View::Demo(friendship) => div()
                 .flex()
                 .flex_col()
@@ -1070,27 +1011,15 @@ impl Render for ProfileDialog {
                 .child(self.demo_cards(friendship, frame, cx)),
         };
         let profile = profile_shown.then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .child(self.title_row(cx))
-                .child(
-                    div()
-                        .id("profile-scroll")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .child(
-                            div()
-                                .px(theme.metrics.inset)
-                                .pb(theme.metrics.inset)
-                                .child(content),
-                        ),
-                )
+            div().flex().flex_col().flex_1().min_w_0().h_full().child(
+                div()
+                    .id("profile-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(div().p(theme.metrics.inset).child(content)),
+            )
         });
         let editor = self.editing.is_some().then(|| self.editor(frame, cx));
 

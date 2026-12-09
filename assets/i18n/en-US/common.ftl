@@ -67,8 +67,6 @@ account-profile = Profile
 account-log-out = Log Out
 
 # the profile dialog the account button opens
-profile-account = { $provider } account
-profile-account-settings = Account settings
 profile-close = Close profile
 profile-handle = @{ $handle }
 profile-presence-online = Online
@@ -76,8 +74,6 @@ profile-presence-listening = Online · Listening now
 profile-share = Share
 profile-share-unavailable = Profiles have no public link yet, so there is nothing to share
 profile-edit = Edit profile
-profile-kept-locally = Your edits are kept on this computer only, not on your Musicat account
-profile-friends-unavailable = Friends are not available on Musicat yet
 profile-friends = { $count ->
     [one] { $count } friend
    *[other] { $count } friends
@@ -93,7 +89,7 @@ profile-nothing-playing = Nothing is playing
 profile-top-tracks = Top tracks
 profile-top-artists = Top artists
 profile-top-none = No plays in this range yet
-profile-top-source = Counted from the plays kept on this computer
+profile-top-source = From plays on this computer
 profile-plays = { $count ->
     [one] { $count } play
    *[other] { $count } plays
@@ -130,10 +126,11 @@ profile-visibility-everyone = Visible to everyone
 profile-visibility-friends = Visible to friends only
 profile-visibility-friends-short = Friends
 profile-visibility-note = A preview kept on this computer: profiles are not shared with anyone yet
-profile-hidden = Hidden cards
-profile-hidden-empty = Hide a card from its menu to keep it here, off your profile
+profile-hidden = Hidden
+profile-hidden-caption = Only you see these
+profile-hidden-empty = Drag a card here to hide it from your profile
+profile-shown-empty = Drag a card here to show it on your profile
 profile-edit-title = Edit profile
-profile-edit-preview = Preview
 profile-edit-picture = Choose picture
 profile-edit-picture-remove = Remove picture
 profile-edit-name = Display name
@@ -150,7 +147,7 @@ profile-edit-counts = Name { $name }/{ $name_max } · Bio { $bio }/{ $bio_max }
 profile-edit-local-note = Musicat cannot save a profile to your account yet. Save keeps these changes on this computer until Musicat quits, and no one else sees them.
 profile-edit-save = Save
 profile-demo-badge = Demo
-profile-demo-open = Preview friends with a demo
+profile-demo-open = Friends demo
 profile-demo-title = Demo profile with made-up data
 profile-demo-detail = Musicat has no friends, requests or shared profiles yet. This shows how they could look on someone else's profile. Nothing here is sent, saved or seen by anyone.
 profile-demo-back = Back to your profile
