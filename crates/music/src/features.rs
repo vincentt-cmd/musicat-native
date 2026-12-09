@@ -539,9 +539,10 @@ pub enum Enrichment {
 }
 
 impl Enrichment {
-    /// Whether asking again soon may bring more.
+    /// Whether asking again soon may bring more: the profile is waiting for its turn, or for
+    /// another try at a source that could not be reached.
     pub fn is_pending(self) -> bool {
-        matches!(self, Self::Pending)
+        matches!(self, Self::Pending | Self::Retrying)
     }
 }
 
