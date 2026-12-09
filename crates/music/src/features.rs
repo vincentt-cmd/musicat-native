@@ -467,6 +467,11 @@ pub trait ArtistProfiles: Send + Sync {
     /// `None` when the provider keeps none for it. Asking also tells the provider someone is
     /// looking, so it may hurry the rest: ask again while [`Enrichment::is_pending`].
     async fn artist_dossier(&self, artist_id: &str) -> Result<Option<ArtistDossier>>;
+
+    /// The provider's id for an artist of another service, kind `service`, credited as `name`
+    /// and known to that service by `id` when it gave one, so its credit links to a profile the
+    /// provider keeps. `None` for a service the provider keeps no profiles for.
+    fn outside_artist(&self, service: &str, id: Option<&str>, name: &str) -> Option<ItemId>;
 }
 
 /// What a provider knows about one artist beyond its songs. Every piece names where it came

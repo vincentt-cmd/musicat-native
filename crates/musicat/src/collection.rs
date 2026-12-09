@@ -19,7 +19,7 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::client::{COLUMNS, MusicatClient, Refused, Row};
+use crate::client::{MusicatClient, Refused, Row};
 
 /// How many rows one listing request asks for, the page Musicat Desktop reads by.
 const PAGE: usize = 1000;
@@ -28,8 +28,8 @@ const PLAYLIST: &str = "id,name,owner_id,shared,collaborative";
 /// The longest name Musicat's apps give a playlist.
 const NAME_LENGTH: usize = 100;
 /// The columns of a song of another service, as the account that added it saw it.
-const EXTERNAL: &str = "external_track_id,position,added_at,title,artists,album,duration_ms,\
-                        cover_url,explicit,external_tracks(provider,provider_id)";
+const EXTERNAL: &str = "external_track_id,position,added_at,title,artists,artist_list,album,\
+                        duration_ms,cover_url,explicit,external_tracks(provider,provider_id)";
 /// The outside service whose songs a playlist can hold and play, by the name both Musicat's
 /// `external_tracks.provider` and the app's YouTube Music provider give it.
 const YOUTUBE: &str = "youtube";
@@ -90,6 +90,9 @@ struct External {
     title: String,
     #[serde(default)]
     artists: String,
+    /// Each credited artist apart, by name, as the account that added the song saw them.
+    #[serde(default)]
+    artist_list: Option<Vec<Listed>>,
     #[serde(default)]
     album: Option<String>,
     #[serde(default)]
@@ -98,6 +101,14 @@ struct External {
     cover_url: Option<String>,
     #[serde(default)]
     explicit: bool,
+}
+
+/// One artist of an outside song as a playlist keeps it. Musicat keeps no service's artist id
+/// with it, so a reloaded credit links to the profile of the name within that service.
+#[derive(Deserialize)]
+struct Listed {
+    #[serde(default)]
+    name: String,
 }
 
 /// Which service an outside song belongs to, and that service's own id for it.
@@ -181,7 +192,10 @@ impl MusicatClient {
             .every(
                 "likes",
                 &[
-                    ("select", format!("track_id,created_at,tracks({COLUMNS})")),
+                    (
+                        "select",
+                        format!("track_id,created_at,tracks({})", self.columns().await),
+                    ),
                     ("user_id", format!("eq.{}", self.user_id())),
                     ("order", "created_at.desc,track_id.asc".to_owned()),
                 ],
@@ -290,7 +304,10 @@ impl MusicatClient {
             &[
                 (
                     "select",
-                    format!("track_id,position,added_at,tracks({COLUMNS})"),
+                    format!(
+                        "track_id,position,added_at,tracks({})",
+                        self.columns().await
+                    ),
                 ),
                 ("playlist_id", format!("eq.{playlist_id}")),
                 ("order", "position.asc,track_id.asc".to_owned()),
@@ -759,10 +776,23 @@ fn outside_item(external: External) -> Item {
         .external_tracks
         .as_ref()
         .and_then(Identity::track_id);
+    let service = external
+        .external_tracks
+        .as_ref()
+        .map(|identity| identity.provider.clone());
+    let artist_refs: Vec<music::ArtistRef> = match (&service, &external.artist_list) {
+        (Some(service), Some(listed)) => listed
+            .iter()
+            .filter(|artist| !artist.name.trim().is_empty())
+            .map(|artist| crate::artists::outside_ref(service, None, &artist.name))
+            .collect(),
+        _ => Vec::new(),
+    };
     let track = Track {
         playable: id.is_some(),
         id,
         name: external.title,
+        artist_refs: artist_refs.into(),
         artists: external.artists.into(),
         album: external.album.unwrap_or_default().into(),
         cover: external.cover_url.map(Into::into),

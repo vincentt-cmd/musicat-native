@@ -23,9 +23,15 @@ upload's details go.
 Opening a Musicat artist asks the Musicat server for that artist's profile. The server, not the app,
 may then look the artist up on MusicBrainz, Wikidata, Wikipedia and Wikimedia Commons to fill the
 profile in. Those services receive only the artist's name and their own ids for the artist, never
-song or album titles or who is listening. An artist is looked up only when one of its songs is
-shared, or when the owner allowed outside lookups for its private songs, and the owner can turn the
-lookups off.
+song or album titles or who is listening. A library artist is looked up only when one of its songs
+is shared, or when the owner allowed outside lookups for its private songs. The owner can turn the
+lookups off, and can also turn on a slow background pass that looks up the library's artists under
+the same rule.
+
+Opening the artist of a YouTube Music song sends the Musicat server the artist's name and YouTube's
+own id for the artist, as the song credited them. The server keeps a profile of that artist, which
+any signed-in account can open, and looks it up the same way. Such a profile never shows which
+library songs credit the artist.
 
 ## Search
 
