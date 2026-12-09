@@ -195,6 +195,27 @@ impl Cache {
             .context("cannot save trimmed cached values")
     }
 
+    /// The key and value saved last under `prefix`, matched as written, as `read` makes of the
+    /// value.
+    pub fn read_latest<T>(
+        &self,
+        prefix: &str,
+        read: impl FnOnce(&str) -> T,
+    ) -> Result<Option<(String, T)>> {
+        let connection = self.open()?;
+        connection
+            .prepare_cached(
+                "SELECT key, value FROM snapshots WHERE substr(key, 1, length(?1)) = ?1
+                 ORDER BY saved_at DESC, key LIMIT 1",
+            )
+            .context("cannot read a cached value")?
+            .query_row(params![prefix], |row| {
+                Ok((row.get(0)?, read(row.get_ref(1)?.as_str()?)))
+            })
+            .optional()
+            .context("cannot read a cached value")
+    }
+
     /// Drops every key that starts with `prefix` as written, unlike [`Self::forget`], which
     /// reads `_` and `%` in it as patterns.
     pub fn forget_exactly(&self, prefix: &str) -> Result<()> {

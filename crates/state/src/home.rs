@@ -11,10 +11,11 @@ use music::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::kept_pages::Kept;
+use crate::kept_pages::{Kept, LatestHome};
 use crate::releases::account;
 use crate::{
-    Io, Library, LibraryPart, LibraryState, Network, Releases, Session, SessionEvent, Shelf, join,
+    Io, Library, LibraryPart, LibraryState, Network, Releases, Session, SessionEvent, SessionState,
+    Shelf, join,
 };
 
 const GROUP_SIZE: usize = 10;
@@ -97,6 +98,10 @@ pub struct Home {
     restored: bool,
     /// The provider's feed so far, held while the page shows the kept one.
     fresh: Option<HomeFeed>,
+    /// The provider and account the kept feed on the page belongs to.
+    primed: Option<String>,
+    /// Reads the feed kept last while the stored account is not known yet.
+    priming: Option<Task<()>>,
 }
 
 /// Home's feed as `cache.sqlite` keeps it between runs.
@@ -125,7 +130,15 @@ impl Home {
         let picks_seed = fastrand::u64(..);
 
         cx.subscribe(&session, |this, _, event, cx| match event {
-            SessionEvent::SignedIn => this.reload(cx),
+            // a feed put up while the account signed back in stays when it is the account's,
+            // and the provider's takes its place once it has all come
+            SessionEvent::SignedIn => {
+                let scope = Kept::home(this.session.read(cx)).map(|kept| kept.scope().to_owned());
+                match this.restored && this.primed.is_some() && this.primed == scope {
+                    true => this.fetch(true, cx),
+                    false => this.reload(cx),
+                }
+            }
             SessionEvent::SignedOut => {
                 // what the account kept goes with it, and nothing still on its way lands after
                 if let Some(kept) = this.kept.take() {
@@ -156,7 +169,18 @@ impl Home {
         })
         .detach();
         // A restore that ends offline sends no event of its own, and Quick picks wait for it.
-        cx.observe(&session, |this, _, cx| {
+        // While the stored account signs back in, or carries on offline, the feed it kept goes
+        // up; one that fails to sign back in takes it down again.
+        cx.observe(&session, |this, session, cx| {
+            if this.primed.is_some()
+                && matches!(
+                    session.read(cx).state(),
+                    SessionState::Failed(_) | SessionState::SignedOut
+                )
+            {
+                this.clear();
+            }
+            this.prime(cx);
             this.mix(cx);
             cx.notify();
         })
@@ -189,8 +213,11 @@ impl Home {
             restoring: None,
             restored: false,
             fresh: None,
+            primed: None,
+            priming: None,
         };
         home.feed(cx);
+        home.prime(cx);
         home
     }
 
@@ -251,6 +278,8 @@ impl Home {
         self.restoring = None;
         self.restored = false;
         self.fresh = None;
+        self.primed = None;
+        self.priming = None;
     }
 
     /// Drops the feed and asks the provider for it again, showing the loading shelves meanwhile.
@@ -282,7 +311,7 @@ impl Home {
     /// Fetches the feed. With `restore`, the feed kept for the account goes up first and the
     /// provider's takes its place once it has all come.
     fn fetch(&mut self, restore: bool, cx: &mut Context<Self>) {
-        if self.feeding || !self.sections.is_empty() {
+        if self.feeding || (!self.sections.is_empty() && !self.restored) {
             return;
         }
         let Some(client) = self.client(cx) else {
@@ -378,26 +407,66 @@ impl Home {
                 if !this.feeding || landed || !kept.current() {
                     return;
                 }
-                this.restored = true;
-                let mut feed = HomeFeed {
-                    listen_again: feed.recent,
-                    quick_picks: feed.picks,
-                    sections: feed.sections,
-                };
-                feed.sections = pruned(&feed.sections);
-                let mut recent = feed.listen_again;
-                recent.truncate(RECENT_LIMIT);
-                this.recent = Rc::new(recent);
-                if let Some(picks) = feed.quick_picks {
-                    this.picks = Rc::new(picks);
-                }
-                this.merge();
-                this.sections = Rc::new(feed.sections);
-                this.compose();
+                this.show_kept(feed, kept.scope().to_owned());
                 cx.notify();
             })
             .ok();
         }));
+    }
+
+    /// Puts up the feed kept last for the provider while its stored account signs back in or
+    /// carries on offline, before the account is known.
+    fn prime(&mut self, cx: &mut Context<Self>) {
+        let landed = !self.sections.is_empty() || !self.recent.is_empty();
+        if landed || self.priming.is_some() || self.feeding {
+            return;
+        }
+        let Some(latest) = LatestHome::of(self.session.read(cx)) else {
+            return;
+        };
+        let io = self.io.clone();
+        self.priming = Some(cx.spawn(async move |this, cx| {
+            let read = io
+                .spawn_blocking({
+                    let latest = latest.clone();
+                    move || latest.read::<KeptFeed>()
+                })
+                .await;
+            let Ok(Some((scope, feed))) = read else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let landed = !this.sections.is_empty() || !this.recent.is_empty();
+                if this.feeding || landed || !latest.current() {
+                    return;
+                }
+                // still the account it was kept for, or one not known yet
+                let session = this.session.read(cx);
+                let known = Kept::home(session).map(|kept| kept.scope().to_owned());
+                if known.is_some_and(|known| known != scope) || LatestHome::of(session).is_none() {
+                    return;
+                }
+                this.show_kept(feed, scope);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Puts a kept feed on the page as it was, marking it kept, so the provider's lands whole
+    /// in its place.
+    fn show_kept(&mut self, feed: KeptFeed, scope: String) {
+        self.restored = true;
+        self.primed = Some(scope);
+        let mut recent = feed.recent;
+        recent.truncate(RECENT_LIMIT);
+        self.recent = Rc::new(recent);
+        if let Some(picks) = feed.picks {
+            self.picks = Rc::new(picks);
+        }
+        self.merge();
+        self.sections = Rc::new(pruned(&feed.sections));
+        self.compose();
     }
 
     /// Puts a lot on the page. With the page in view only what is missing lands: a shelf
@@ -707,13 +776,14 @@ impl Home {
         self.quick_picks.clone()
     }
 
-    /// Whether Quick picks are still on their way: the account is still being restored, the
-    /// feed is in flight and nothing of it has landed yet, or the library the picks would
-    /// otherwise be mixed from is.
+    /// Whether Quick picks are still on their way: the account is still being restored with no
+    /// kept picks to show meanwhile, the feed is in flight and nothing of it has landed yet, or
+    /// the library the picks would otherwise be mixed from is.
     pub fn is_loading(&self, cx: &App) -> bool {
         let shelf = self.shelf(cx);
-        self.session.read(cx).is_pending()
-            || (self.feeding && self.quick_picks.is_empty())
+        let waiting = self.quick_picks.is_empty();
+        (self.session.read(cx).is_pending() && waiting)
+            || (self.feeding && waiting)
             || self.library.read(cx).loading(shelf, LibraryPart::Tracks)
     }
 

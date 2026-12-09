@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use storage::Cache;
 
-use crate::Session;
+use crate::{Session, SessionState};
 
 /// Where Home's feed is kept, ahead of `<provider>/<account>`.
 const HOME: &str = "home-feed-v1/";
@@ -171,6 +171,62 @@ impl Kept {
             true => "a home feed",
             false => "a playlist",
         }
+    }
+}
+
+/// The feed kept last for the provider whose stored account is still signing back in, or could
+/// not be reached, before the account is known. Signing out drops an account's feed, so the one
+/// kept last belongs to an account that never signed out: the stored one. Home checks it against
+/// the account once it is known.
+#[derive(Clone)]
+pub(crate) struct LatestHome {
+    cache: Cache,
+    prefix: String,
+    epoch: u64,
+}
+
+impl LatestHome {
+    /// `None` unless the session is restoring a stored account or carrying on offline with one.
+    pub(crate) fn of(session: &Session) -> Option<Self> {
+        let pending = matches!(
+            session.state(),
+            SessionState::Restoring | SessionState::Offline(_)
+        );
+        if !pending || session.local_only() {
+            return None;
+        }
+        let provider = session.provider_slug()?;
+        Some(Self {
+            cache: Cache::standard(),
+            prefix: format!("{HOME}{provider}/"),
+            epoch: EPOCH.load(Ordering::SeqCst),
+        })
+    }
+
+    /// Whether nothing was dropped since the feed was asked for.
+    pub(crate) fn current(&self) -> bool {
+        EPOCH.load(Ordering::SeqCst) == self.epoch
+    }
+
+    /// The feed kept last with the scope it was kept for, unless it is too old or no longer
+    /// parses. This blocks on sqlite.
+    pub(crate) fn read<T: DeserializeOwned>(&self) -> Option<(String, T)> {
+        let read = self.cache.read_latest(&self.prefix, |text| {
+            serde_json::from_str::<Stamped<T>>(text).ok()
+        });
+        let (key, stamped) = match read {
+            Ok(found) => {
+                let (key, stamped) = found?;
+                (key, stamped?)
+            }
+            Err(error) => {
+                log::warn!("kept pages: cannot read a home feed: {error:#}");
+                return None;
+            }
+        };
+        let fresh = now().saturating_sub(stamped.saved) < HOME_KEEP.as_secs() as i64;
+        let scope = key.strip_prefix(HOME)?.to_owned();
+        fresh.then_some((scope, stamped.value))
     }
 }
 
