@@ -2,7 +2,7 @@
 
 > **Archived December 9, 2026.** This is the architecture review's progress log, first added as
 > `docs/PROGRESS.md` in musicat-native #8 (with the entries musicat-native #13 added) and moved
-> here unchanged below this note. Its last entry
+> here, unchanged apart from relative links, below this note. Its last entry
 > is from December 7, 2026. It is dated evidence, not current status, and it no longer takes new
 > entries: current goals and done criteria are in [docs/ROADMAP.md](../ROADMAP.md), and pull
 > request and deployment state is read from GitHub. The instruction below to append entries
