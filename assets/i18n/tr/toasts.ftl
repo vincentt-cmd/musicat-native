@@ -139,10 +139,6 @@ toast-session-lost = Oturum bağlantısı kesildi
 toast-session-ended = Oturum sona erdi
 toast-session-left = Oturumdan ayrıldın
 toast-session-kicked = Ev sahibi seni oturumdan çıkardı
-toast-sessions-server-saved = Oturumlar sunucusu kaydedildi
-toast-sessions-server-empty = Önce sunucunun adresini gir
-toast-sessions-server-malformed = Geçerli bir sunucu adresi değil
-toast-sessions-server-silent = Bu adreste yanıt veren bir Sonora Sessions sunucusu olmadığı için adres kaydedilmedi
 
 # trouble
 trouble-offline = Bağlantı yok

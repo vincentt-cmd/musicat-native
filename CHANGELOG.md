@@ -57,7 +57,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The account button opens Profile, Settings and Log Out: Log Out signs you out of Musicat and back to the welcome screen. Other services are managed in Settings.
 - Musicat no longer looks for or installs updates, since the updates it followed were Sonora's. It returns once Musicat has its own update service.
 - Musicat no longer offers to count its installation on Sonora's server.
-- Sessions start only once you choose a server in Settings → Sessions: your own, or Sonora's official server if you turn it on.
+- Settings no longer have a Sessions section, so the Sessions button cannot be switched off there and there is no server to pick. Sessions stay unavailable until Musicat has its own server, and a server chosen in an older version is no longer used.
 - Your Discord status no longer carries a Get Sonora button, is named after the service you listen on, and leaves out a link that only Musicat can open.
 - Your Discord status finds a cover online or uploads one only when you turn on Find covers online or Upload covers, and uploads go to Sonora's cover server only if you turn that on.
 - The window, taskbar, tray and system media controls say Musicat, and so do the app's messages.

@@ -64,7 +64,6 @@ impl SettingsView {
         if self.soloist.read(cx).shown(cx) {
             groups.push(Group::new("settings-group-soloist").rows([Slot::Soloist]));
         }
-        groups.extend(self.sessions_groups(cx));
         groups.extend(self.connect_groups(cx));
         groups
     }

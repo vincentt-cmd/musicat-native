@@ -89,10 +89,11 @@ While YouTube Music is the current service, Musicat looks for Google Cast device
 
 ## Sessions
 
-Sessions let people listen together through a Sessions server. No server is set by default, so
-Sessions are unavailable until the listener chooses one in the settings: either their own, or
-Sonora's official server at sessions.sonorahq.org, which is run by the Sonora project rather than
-Musicat. Nothing is sent until the listener starts or joins a session.
+Sessions let people listen together through a Sessions server. Musicat has no Sessions server of
+its own yet and the settings offer no choice of one, so Sessions are unavailable in released
+builds. A server chosen in the settings of an older build, Sonora's official one at
+sessions.sonorahq.org or the listener's own, is no longer used. Nothing is sent until the listener
+starts or joins a session.
 
 While in a session, the app sends the server and every other member:
 
