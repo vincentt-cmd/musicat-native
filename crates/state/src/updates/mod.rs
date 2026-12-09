@@ -105,13 +105,11 @@ pub fn version() -> &'static str {
     &build::Build::current().version
 }
 
-/// The shortened hash of the commit a nightly was built from, or `None` for a stable release
-/// and for a build that does not know its commit.
+/// The shortened hash of the commit this build was made from, or `None` for a build that does
+/// not know its commit. Musicat builds share one version number, so the commit is what tells
+/// two installs apart.
 pub fn commit() -> Option<&'static str> {
     let build = build::Build::current();
-    if build.channel != Channel::Nightly {
-        return None;
-    }
     let commit = build.commit.as_deref()?;
     Some(commit.get(..SHORT_COMMIT).unwrap_or(commit))
 }

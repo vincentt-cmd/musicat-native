@@ -22,6 +22,7 @@ deezer = { path = "crates/deezer" }
 embed = { path = "crates/embed" }
 engine = { path = "crates/engine" }
 i18n = { path = "crates/i18n" }
+instance = { path = "crates/instance" }
 icons = { path = "crates/icons" }
 input = { path = "crates/input" }
 jellyfin = { path = "crates/jellyfin" }

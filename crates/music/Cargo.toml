@@ -10,6 +10,7 @@ license.workspace = true
 widevine = ["widevine/cdm"]
 
 [dependencies]
+instance.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 bytes.workspace = true

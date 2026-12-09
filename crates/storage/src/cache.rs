@@ -48,7 +48,7 @@ const TRIM_LYRICS: &str = "DELETE FROM lyrics WHERE key NOT IN
 static STANDARD: LazyLock<Cache> = LazyLock::new(|| {
     let dir = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("musicat-prototype");
+        .join(instance::Instance::current().folder());
     Cache::at(dir.join("cache.sqlite"))
 });
 
