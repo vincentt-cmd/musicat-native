@@ -710,7 +710,10 @@ impl SettingsView {
                 self.query.clear();
                 self.typed.clear();
                 self.dismissed = false;
-                self.reveal = None;
+                // a route back to a later page of a tab reveals that page's title again, even
+                // onto the page already on show, which `select` leaves as it is
+                self.reveal = (self.page.parent().is_none() && self.page != self.page.tab().lead())
+                    .then_some(Reveal::Section(self.page));
                 self.drilled_from = None;
                 self.close_dialog(cx);
                 self.popovers.close();
