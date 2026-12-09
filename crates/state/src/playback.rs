@@ -3320,7 +3320,7 @@ impl Playback {
         let Some(slug) = session.playback_slug() else {
             return;
         };
-        let account = session.account_id();
+        let account = session.saved_account();
         let reopened = session.reopened();
         let client = session.client();
         let Some(resume) = self.settings.update(cx, |settings, cx| {
@@ -3348,7 +3348,7 @@ impl Playback {
             move |this: &mut Self, read, cx| {
                 this.vetting = None;
                 let session = this.session.read(cx);
-                let same = session.account_id() == account;
+                let same = session.saved_account() == account;
                 if !same || this.track.is_some() || !this.queue.read(cx).is_empty() {
                     return;
                 }
@@ -3384,7 +3384,7 @@ impl Playback {
         let Some(client) = session.client() else {
             return;
         };
-        let account = session.account_id();
+        let account = session.saved_account();
         let asked: Vec<String> = self
             .queue
             .read(cx)
@@ -3403,7 +3403,7 @@ impl Playback {
             move |this: &mut Self, read, cx| {
                 this.vetting = None;
                 let session = this.session.read(cx);
-                if session.account_id() != account {
+                if session.saved_account() != account {
                     return;
                 }
                 // Only a provider whose answers are whole says a song is gone by leaving it
