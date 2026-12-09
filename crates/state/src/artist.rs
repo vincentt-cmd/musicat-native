@@ -46,13 +46,19 @@ pub struct OutsidePage {
     pub tracks: Vec<Track>,
 }
 
-/// Signals that a local artist no longer has a page after the library changes.
 pub enum ArtistDetailEvent {
+    /// A local artist no longer has a page after the library changes.
     Gone(ItemId),
+    /// The artist opened as `from` turned out to have a page of its own at `to`, which the
+    /// page now goes by, keeping everything it has already shown.
+    Moved { from: ItemId, to: ItemId },
 }
 
 pub struct ArtistDetail {
     id: Option<ItemId>,
+    /// The id the page was opened as before it moved to the artist's own page, whose answers
+    /// still belong to it.
+    opened_as: Option<ItemId>,
     artist: Option<Arc<Artist>>,
     appears_on: Vec<Album>,
     loading: bool,
@@ -158,6 +164,7 @@ impl ArtistDetail {
 
         Self {
             id: None,
+            opened_as: None,
             artist: None,
             appears_on: Vec::new(),
             loading: false,
@@ -238,14 +245,13 @@ impl ArtistDetail {
         )
     }
 
-    /// The picture the page heads with: the overview's cover, else the profile's portrait once
-    /// it has arrived, as for an artist of another service the library holds no song of.
+    /// The picture of the artist, however the page was opened: their portrait, chosen as
+    /// `portrait` chooses it, else the cover of one of their songs.
     pub fn cover(&self) -> Option<&str> {
         let artist = self.artist.as_deref()?;
-        artist
-            .cover_large
-            .as_deref()
-            .or_else(|| self.portrait().map(|portrait| portrait.value.as_str()))
+        self.portrait()
+            .map(|portrait| portrait.value.as_str())
+            .or(artist.cover_large.as_deref())
     }
 
     pub fn id(&self) -> Option<&ItemId> {
@@ -370,7 +376,7 @@ impl ArtistDetail {
             let answered = join(request).await;
 
             this.update(cx, |this, cx| {
-                if this.id.as_ref() != Some(&id) {
+                if !this.answers(&id) {
                     return;
                 }
                 this.dossier_request = None;
@@ -390,8 +396,9 @@ impl ArtistDetail {
                         }
                         this.dossiers
                             .insert(id.clone(), (Instant::now(), dossier.clone()));
-                        this.dossier = Some(dossier);
+                        this.dossier = Some(dossier.clone());
                         this.ask_outside(&id, cx);
+                        this.settle(&id, &dossier, cx);
                         this.check = ProfileCheck::Idle;
                         match (pending, round < DOSSIER_ROUNDS, this.shown) {
                             (false, _, _) => {}
@@ -505,7 +512,7 @@ impl ArtistDetail {
             let loaded = join(request).await;
 
             this.update(cx, |this, cx| {
-                if this.id.as_ref() != Some(&id) {
+                if !this.answers(&id) {
                     return;
                 }
                 match loaded {
@@ -562,7 +569,7 @@ impl ArtistDetail {
             let loaded = join(request).await;
 
             this.update(cx, |this, cx| {
-                if this.id.as_ref() != Some(&id) {
+                if !this.answers(&id) {
                     return;
                 }
 
@@ -626,7 +633,7 @@ impl ArtistDetail {
             let filled = join(request).await;
 
             this.update(cx, |this, cx| {
-                if this.id.as_ref() != Some(&id) {
+                if !this.answers(&id) {
                     return;
                 }
 
@@ -712,7 +719,7 @@ impl ArtistDetail {
             let answered = join(request).await;
 
             this.update(cx, |this, cx| {
-                if this.id.as_ref() != Some(&id) {
+                if !this.answers(&id) {
                     return;
                 }
                 this.outside_request = None;
@@ -747,6 +754,31 @@ impl ArtistDetail {
             })
             .ok();
         }));
+    }
+
+    /// Moves a page opened as another service's artist over to the artist's own page once the
+    /// profile names it, keeping what is shown and every ask still out, so the route and what
+    /// the page is pinned or followed as are the same however the artist was opened.
+    fn settle(&mut self, id: &ItemId, dossier: &Arc<ArtistDossier>, cx: &mut Context<Self>) {
+        let Some(page) = dossier.page.clone().filter(|page| page != id) else {
+            return;
+        };
+        if self.id.as_ref() != Some(id) || self.opened_as.is_some() {
+            return;
+        }
+        self.dossiers
+            .insert(page.clone(), (Instant::now(), dossier.clone()));
+        self.opened_as = Some(id.clone());
+        self.id = Some(page.clone());
+        cx.emit(ArtistDetailEvent::Moved {
+            from: id.clone(),
+            to: page,
+        });
+    }
+
+    /// Whether an answer asked for as `id` is still the open page's.
+    fn answers(&self, id: &ItemId) -> bool {
+        self.id.as_ref() == Some(id) || self.opened_as.as_ref() == Some(id)
     }
 
     /// Stops an ask for the artist's own page on their outside service.
@@ -847,6 +879,7 @@ impl ArtistDetail {
             request.abort();
         }
         self.id = None;
+        self.opened_as = None;
         self.artist = None;
         self.appears_on.clear();
         self.loading = false;

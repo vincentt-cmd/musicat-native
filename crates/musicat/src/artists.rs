@@ -367,6 +367,7 @@ impl Answer {
                     id: identity.id.clone(),
                 })
                 .collect(),
+            page: (!self.id.is_empty()).then(|| ItemId::provider(format!("{PROFILE}{}", self.id))),
             id: self.id,
             name: self.name,
         }
@@ -457,12 +458,15 @@ mod tests {
             ]
         }))
         .unwrap();
+        let dossier = answer.dossier();
         assert_eq!(
-            answer.dossier().sources,
+            dossier.sources,
             vec![OutsideArtist {
                 service: "youtube".into(),
                 id: "UCsure".into(),
             }]
         );
+        // the page every way of opening the artist leads to is the profile's own
+        assert_eq!(dossier.page, Some(ItemId::provider(format!("{PROFILE}a"))));
     }
 }

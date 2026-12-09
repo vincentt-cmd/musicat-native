@@ -14,6 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Two different artists with the same name get pages of their own once the library owner tells them apart, and each page lists only that artist's songs.
 - When Musicat could only make a best guess at which artist a page is about, the page says so beside the biography and the details.
 - The page of a YouTube Music song's artist opens with YouTube Music's own description, picture and popular songs, credited to YouTube Music, while Musicat looks up the rest.
+- An artist opened from a YouTube Music song lands on the same Musicat page as from your library once Musicat knows for sure they are the same artist, with the same picture either way.
 - While Musicat is still looking an artist up, the page keeps checking for a minute and fills in on its own, then says it is still looking, or that the check failed, with a button to check again.
 - Close a running Musicat from the command line with `quit`, which saves your queue and settings just like Quit in the app.
 - Settings → About shows the commit an installed Musicat build was made from beside its version, so two builds of the same version can be told apart.

@@ -210,13 +210,21 @@ impl ArtistView {
         });
 
         cx.subscribe(&detail, |_, _, event, cx| {
-            let state::ArtistDetailEvent::Gone(id) = event;
-            if router::trail(cx).read(cx).current() == router::Destination::Artist(id.text().into())
-            {
-                router::replace(
+            let (from, to) = match event {
+                state::ArtistDetailEvent::Gone(id) => (
+                    id,
                     router::Destination::Library(router::LibraryTab::Artists),
-                    cx,
-                );
+                ),
+                state::ArtistDetailEvent::Moved { from, to } => {
+                    (from, router::Destination::Artist(to.text().into()))
+                }
+            };
+            // only while the page is still the one that changed, so a late answer never moves
+            // the listener off wherever they went since
+            if router::trail(cx).read(cx).current()
+                == router::Destination::Artist(from.text().into())
+            {
+                router::replace(to, cx);
             }
         })
         .detach();
@@ -1194,9 +1202,7 @@ impl ArtistView {
             .or_else(|| profiled.map(|biography| biography.value.clone()));
         // The profile's portrait is of the artist, where the songs only lend a cover.
         let portrait = detail.portrait();
-        let cover = portrait
-            .map(|portrait| portrait.value.clone())
-            .or_else(|| artist.cover_large.clone());
+        let cover = detail.cover().map(str::to_owned);
         // Say so when what the card shows from the profile came through a best-guess match.
         let guessed = portrait.is_some_and(|portrait| portrait.tentative)
             || (artist.biography.is_none() && profiled.is_some_and(|bio| bio.tentative));

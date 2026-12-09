@@ -493,6 +493,9 @@ pub struct OutsideArtist {
 pub struct ArtistDossier {
     /// The provider's stable id of the artist, which outlives renames and corrections.
     pub id: String,
+    /// The provider's id of the artist's own page, which every way of opening the same artist
+    /// leads to, such as the credit of a song of another service that the profile is linked to.
+    pub page: Option<ItemId>,
     pub name: String,
     pub enrichment: Enrichment,
     pub biography: Option<Attributed>,
