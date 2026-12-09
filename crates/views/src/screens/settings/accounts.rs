@@ -4,23 +4,30 @@ use std::time::Duration;
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Global, Hsla, Pixels,
-    SharedString, StyledText, WeakEntity, Window, div, px, relative, svg,
+    AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Hsla, Pixels, SharedString,
+    Window, div, px, relative, svg,
 };
 use i18n::t;
 use music::{AccountChoices, ScanDepth, SignIn, SignInPrompt};
 use router::{Destination, SettingsPage, navigate};
-use state::{Failure, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts};
+use state::{
+    Failure, MUSICAT_SOURCE, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts,
+    YOUTUBE_SOURCE,
+};
 use ui::{
-    ActiveTheme as _, Avatar, Button, Checkbox, HoverFade, Initials, LEADING, MenuItem, Modal,
-    Perch, Picker, Radio, Room, Skeleton, Text, Theme, Tipped as _, mix,
+    ActiveTheme as _, Avatar, Button, Checkbox, ClippedText, HoverFade, Initials, LEADING, Label,
+    MenuItem, Modal, Picker, Radio, Room, Skeleton, Text, Theme, mix,
 };
 
-use super::rows::{dashed, drill};
+use super::rows::{DashedOutline, Row};
 use super::{Group, SettingsView, Slot};
 use crate::shared::device_code::device_code;
 use crate::shared::local;
+use crate::shared::marks::ProviderMark;
+use crate::shared::password_editor::PasswordEditor;
 use crate::shared::popups::{AccountPicker, CookiePrompt, CredentialsPrompt};
+use crate::shared::row_button::RowButton as _;
+use crate::shared::sign_in::SignInChoice as _;
 use crate::shared::text;
 
 /// The icon beside a provider's sign-in error.
@@ -72,39 +79,20 @@ pub(super) struct Account {
 
 /// One card of the streaming services page, in the order `Session::sources` lists them.
 pub(super) enum Card {
-    Account(Account),
+    Account(Box<Account>),
+    /// A selectable source with no connector or account yet.
+    SoundCloud,
     /// The offline card, with whether it is in use or the one just picked while it loads.
     Offline {
         active: bool,
     },
 }
 
-/// The settings view, for the account menu to add a server through from outside the page.
-struct Installed(WeakEntity<SettingsView>);
-
-impl Global for Installed {}
-
 /// One kept account of a provider, as the card's switch menu lists it.
 pub(super) struct Kept {
     slug: &'static str,
     label: SharedString,
     active: bool,
-}
-
-/// The sign-in methods a provider's dialog lists, guest mode last so it stands under the ways
-/// to sign in to an account. A provider already in guest mode is not offered it again.
-fn offered(options: &[SignIn], guest: bool) -> Vec<SignIn> {
-    let mut methods: Vec<SignIn> = options
-        .iter()
-        .filter(|method| match method {
-            SignIn::Default | SignIn::Secret | SignIn::Credentials { .. } => true,
-            SignIn::Anonymous => !guest,
-            SignIn::Path(_) => false,
-        })
-        .cloned()
-        .collect();
-    methods.sort_by_key(|method| matches!(method, SignIn::Anonymous));
-    methods
 }
 
 impl SettingsView {
@@ -120,12 +108,45 @@ impl SettingsView {
     /// picker once an account that can be limited to a library is stored, since without one
     /// there is no server to list libraries from.
     pub(super) fn accounts_page_groups(&self, cx: &App) -> Vec<Group> {
-        let scoped = self.session.read(cx).offers_libraries();
-        vec![
+        let session = self.session.read(cx);
+        let scoped = session.offers_libraries();
+        // an account that manages its own sign-in here, as a Musicat account does
+        let own = session.changes_password();
+        let mut groups = vec![
             Group::untitled()
                 .cards(Slot::Accounts)
                 .rows(scoped.then_some(Slot::SubsonicLibrary)),
-        ]
+        ];
+        if own {
+            groups.push(
+                Group::new("settings-group-account")
+                    .rows([Slot::AccountEmail, Slot::AccountPassword]),
+            );
+        }
+        groups
+    }
+
+    /// The email the signed-in account signs in with.
+    pub(super) fn account_email_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let email = self.session.read(cx).account_email().unwrap_or_default();
+        Row::new(
+            t!("settings-account-email"),
+            div().text_color(cx.theme().muted_foreground).child(email),
+        )
+        .into_any_element()
+    }
+
+    /// Opens the dialog that changes the signed-in account's password.
+    pub(super) fn account_password_row(&self) -> AnyElement {
+        Row::new(
+            t!("settings-account-password"),
+            Button::new("change-password")
+                .outline()
+                .small()
+                .label(t!("settings-password-change"))
+                .on_click(|_, window, cx| PasswordEditor::open(window, cx)),
+        )
+        .into_any_element()
     }
 
     /// The row that opens the streaming services page. It ends in the mark of every service:
@@ -147,13 +168,14 @@ impl SettingsView {
         let marks = cards
             .iter()
             .map(|card| match card {
+                Card::SoundCloud => (ProviderMark::Other.logo(), faint),
                 Card::Account(account) => {
                     let color = match (account.active, account.stored) {
-                        (true, _) => crate::shared::provider_brand(account.slug, cx),
+                        (true, _) => ProviderMark::of(account.slug).brand(cx),
                         (false, true) => theme.foreground,
                         (false, false) => faint,
                     };
-                    (crate::shared::provider_logo(account.slug), color)
+                    (ProviderMark::of(account.slug).logo(), color)
                 }
                 Card::Offline { active } => {
                     let color = match active {
@@ -172,7 +194,9 @@ impl SettingsView {
             })
             .collect::<Vec<_>>();
 
-        drill("accounts", t!("settings-accounts"), None, cx)
+        Button::new("accounts")
+            .label(t!("settings-accounts"))
+            .drill(cx)
             .aside(div().flex().items_center().gap_2().children(marks))
             .when_some(current, |row, current| row.aria_description(current))
             .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::Accounts), cx))
@@ -218,12 +242,11 @@ impl SettingsView {
                     .flex_col()
                     .gap_1()
                     .child(match self.session.read(cx).state() {
-                        SessionState::SignedIn(profile) => {
-                            ui::spoken("settings-profile-name", profile.display_name.clone())
-                                .text_size(theme.text(Text::Large))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .into_any_element()
-                        }
+                        SessionState::SignedIn(profile) => Label::new(profile.display_name.clone())
+                            .spoken("settings-profile-name")
+                            .text_size(theme.text(Text::Large))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .into_any_element(),
                         _ => Skeleton::new().w(px(140.)).h(px(14.)).into_any_element(),
                     })
                     .min_w_0()
@@ -241,14 +264,11 @@ impl SettingsView {
                                 ),
                                 None => SharedString::from(profile.id.clone()),
                             };
-                            let text = StyledText::new(account.clone());
-                            let layout = text.layout().clone();
                             div()
                                 .id("settings-profile-account")
                                 .role(Role::Label)
                                 .aria_value(account.clone())
-                                .child(text)
-                                .tip_clipped(account, layout, Perch::Below)
+                                .child(ClippedText::new("account", account))
                                 .min_w_0()
                                 .truncate()
                                 .text_color(muted)
@@ -268,14 +288,12 @@ impl SettingsView {
             count => t!("settings-local-folder-count", count = count),
         };
 
-        drill(
-            "music-folders",
-            t!("settings-music-folders"),
-            Some(value),
-            cx,
-        )
-        .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::MusicFolders), cx))
-        .into_any_element()
+        Button::new("music-folders")
+            .label(t!("settings-music-folders"))
+            .detail(value)
+            .drill(cx)
+            .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::MusicFolders), cx))
+            .into_any_element()
     }
 
     /// The row that opens the Subsonic library picker, saying which library the account reads.
@@ -288,14 +306,12 @@ impl SettingsView {
             several => t!("settings-subsonic-library-several", count = several.len()),
         };
 
-        drill(
-            "subsonic-library",
-            t!("settings-subsonic-library"),
-            Some(value),
-            cx,
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.open_library_picker(cx)))
-        .into_any_element()
+        Button::new("subsonic-library")
+            .label(t!("settings-subsonic-library"))
+            .detail(value)
+            .drill(cx)
+            .on_click(cx.listener(|this, _, _, cx| this.open_library_picker(cx)))
+            .into_any_element()
     }
 
     /// Opens the library picker and has the session read the server's libraries. The cursor
@@ -456,7 +472,7 @@ impl SettingsView {
                             .truncate()
                             .line_height(relative(LEADING))
                             .text_size(theme.text(Text::Body))
-                            .child(name),
+                            .child(ClippedText::new("name", name)),
                     )
                     .children(detail.map(|detail| {
                         div()
@@ -464,7 +480,7 @@ impl SettingsView {
                             .line_height(relative(LEADING))
                             .text_size(theme.text(Text::Small))
                             .text_color(theme.muted_foreground)
-                            .child(detail)
+                            .child(ClippedText::new("detail", detail))
                     })),
             )
             .child(match several {
@@ -551,7 +567,8 @@ impl SettingsView {
                 .w_full()
                 .min_h(theme.metrics.control * 2.)
                 .child(
-                    ui::spoken("library-error", reason)
+                    Label::new(reason)
+                        .spoken("library-error")
                         .w_full()
                         .text_color(theme.muted_foreground)
                         .text_size(theme.text(Text::Small)),
@@ -683,7 +700,8 @@ impl SettingsView {
                 .children(items)
         });
         let empty = list.is_none().then(|| {
-            ui::spoken("local-folders-empty", t!("settings-local-folder-none"))
+            Label::new(t!("settings-local-folder-none"))
+                .spoken("local-folders-empty")
                 .flex()
                 .items_center()
                 .h(theme.metrics.list_row)
@@ -706,7 +724,8 @@ impl SettingsView {
                     .children(rescan.into_iter().flatten())
                     .child(div().flex_1())
                     .children(note.map(|note| {
-                        ui::spoken("local-folders-scan", note)
+                        Label::new(note)
+                            .spoken("local-folders-scan")
                             .flex_none()
                             .text_color(theme.muted_foreground)
                             .text_size(theme.text(Text::Label))
@@ -746,7 +765,7 @@ impl SettingsView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .child(SharedString::from(path.clone())),
+                            .child(ClippedText::new("path", path.clone())),
                     )
                     .child(
                         Button::new(SharedString::from(format!("open-local-folder-{path}")))
@@ -827,6 +846,9 @@ impl SettingsView {
         for source in session.sources() {
             match source {
                 Source::Account(info) => {
+                    if matches!(info.kind, "jellyfin" | "plex") {
+                        continue;
+                    }
                     match groups.iter_mut().find(|group| group[0].kind == info.kind) {
                         Some(group) => group.push(info),
                         None => groups.push(vec![info]),
@@ -842,6 +864,12 @@ impl SettingsView {
                 }
             }
         }
+        // the two sources that work today lead the list, Musicat first
+        groups.sort_by_key(|group| match group[0].kind {
+            MUSICAT_SOURCE => 0,
+            YOUTUBE_SOURCE => 1,
+            _ => 2,
+        });
         groups
             .into_iter()
             .filter_map(|group| {
@@ -864,7 +892,7 @@ impl SettingsView {
                     .or_else(|| group.iter().position(|info| info.stored))
                     .unwrap_or(0);
                 let info = group.into_iter().nth(shown)?;
-                Some(Card::Account(Account {
+                Some(Card::Account(Box::new(Account {
                     slug: info.slug,
                     name: info.name,
                     label: crate::shared::account_label(&info),
@@ -877,8 +905,9 @@ impl SettingsView {
                     guest: info.guest,
                     cancel,
                     error,
-                }))
+                })))
             })
+            .chain([Card::SoundCloud])
             .chain(local)
             .collect()
     }
@@ -891,6 +920,7 @@ impl SettingsView {
             .iter()
             .map(|card| match card {
                 Card::Account(account) => account.name.to_string(),
+                Card::SoundCloud => t!("settings-source-soundcloud").to_string(),
                 Card::Offline { .. } => t!("login-offline-title").to_string(),
             })
             .collect();
@@ -908,7 +938,14 @@ impl SettingsView {
             .into_iter()
             .enumerate()
             .map(|(place, card)| match card {
-                Card::Account(account) => self.account_card(account, pending, (place, count), cx),
+                Card::Account(account) => self.account_card(*account, pending, (place, count), cx),
+                Card::SoundCloud => self.source_card(
+                    "soundcloud",
+                    t!("settings-source-soundcloud"),
+                    Vec::new(),
+                    (place, count),
+                    cx,
+                ),
                 Card::Offline { active } => self.offline_card(active, pending, (place, count), cx),
             })
             .collect();
@@ -918,10 +955,16 @@ impl SettingsView {
         };
 
         div()
-            .grid()
-            .grid_cols(columns)
-            .gap_2()
-            .children(cards)
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .text_size(cx.theme().text(Text::Label))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t!("settings-source-disclosure")),
+            )
+            .child(div().grid().grid_cols(columns).gap_2().children(cards))
             .into_any_element()
     }
 
@@ -952,11 +995,42 @@ impl SettingsView {
             error,
         } = account;
         let kind = music::credentials::kind(slug);
+        // every other service is only picked as a source here: no sign-in, no switch, nothing
+        // fetched, unless the session already plays from it
+        if kind != MUSICAT_SOURCE && !active {
+            let tools = (!kept.is_empty())
+                .then(|| {
+                    let items = kept.into_iter().map(|account| {
+                        let slug = account.slug;
+                        MenuItem::new(
+                            SharedString::from(format!("forget-{slug}")),
+                            t!("settings-source-forget-account", account = &account.label),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.popovers.close();
+                            this.session
+                                .update(cx, |session, cx| session.forget(slug, cx));
+                        }))
+                    });
+                    Picker::icon(kind, &self.popovers, "icons/chevron-down.svg")
+                        .tooltip("settings-provider-accounts")
+                        .name(t!("settings-provider-accounts"))
+                        .disabled(pending)
+                        .items(items)
+                        .into_any_element()
+                })
+                .into_iter()
+                .collect();
+            return self.source_card(slug, name.into(), tools, place, cx);
+        }
         let several = kept.len() > 1;
         // the account in use whose plan streams nothing says so in red
         let unplayable = active && self.playback.read(cx).plan_refused();
+        // Musicat in use is the default source, always on
+        let default = kind == MUSICAT_SOURCE && stored && active && !guest;
         let status = match (active, stored, guest) {
             (_, true, true) => Some(t!("login-guest-title")),
+            (true, ..) if default && !unplayable => Some(t!("settings-source-musicat")),
             (true, ..) if unplayable => Some(t!("settings-provider-plan-refused")),
             (true, ..) => Some(t!("settings-provider-current")),
             (false, true, false) => Some(t!("settings-provider-signed-in")),
@@ -982,7 +1056,7 @@ impl SettingsView {
                     leave: Some(self.sign_out_button(slug, slug, pending, cx)),
                 }
             }
-            (false, false) => Offer::SignIn(crate::screens::login::sign_in_offer(&options)),
+            (false, false) => Offer::SignIn(SignIn::offer(&options)),
         };
         // a guest already in use signs in to an account from its own card
         let press: Option<Press> = match (cancel, stored, active) {
@@ -1001,16 +1075,64 @@ impl SettingsView {
 
         ProviderCard {
             id: SharedString::from(format!("account-{kind}")),
-            logo: Some(crate::shared::provider_logo(slug)),
-            brand: crate::shared::provider_brand(slug, cx),
+            logo: Some(ProviderMark::of(slug).logo()),
+            brand: ProviderMark::of(slug).brand(cx),
             active,
             stored,
             name: name.into(),
-            status,
+            status: status.filter(|_| kind != MUSICAT_SOURCE && kind != YOUTUBE_SOURCE),
             alert: unplayable,
             offer,
             press: press.filter(|_| !pending),
             error,
+            pick: default.then_some(true),
+            place,
+        }
+        .into_any_element()
+    }
+
+    /// The card of a service that is only picked as a source for now. YouTube Music is always
+    /// on and searched as a guest. Any other service toggles its pick and says it cannot connect
+    /// yet, so it never starts a sign-in, switches the account or reaches the network, and the
+    /// sign-in it may have kept stays as it was.
+    fn source_card(
+        &self,
+        slug: &'static str,
+        name: SharedString,
+        tools: Vec<AnyElement>,
+        place: (usize, usize),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let kind = music::credentials::kind(slug);
+        let locked = kind == YOUTUBE_SOURCE;
+        let picked = self.settings.read(cx).source(kind);
+        let status = match (locked, picked) {
+            (true, _) => t!("settings-source-youtube"),
+            (false, true) => t!("settings-source-picked-soon"),
+            (false, false) => t!("settings-source-soon"),
+        };
+        let press = (!locked).then(|| -> Press {
+            Box::new(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_source(kind, !picked, cx));
+            }))
+        });
+
+        ProviderCard {
+            id: SharedString::from(format!("account-{kind}")),
+            logo: Some(ProviderMark::of(slug).logo()),
+            brand: ProviderMark::of(slug).brand(cx),
+            active: picked,
+            // only YouTube Music plays today, as a guest; a picked service is outlined, never
+            // filled like one that works
+            stored: locked,
+            name,
+            status: (!locked).then_some(status),
+            alert: false,
+            offer: Offer::Choice { tools, leave: None },
+            press,
+            error: None,
+            pick: Some(picked),
             place,
         }
         .into_any_element()
@@ -1061,6 +1183,7 @@ impl SettingsView {
             },
             press: press.filter(|_| !pending),
             error: None,
+            pick: None,
             place,
         }
         .into_any_element()
@@ -1180,10 +1303,10 @@ impl SettingsView {
         guest: bool,
         cx: &mut Context<Self>,
     ) {
-        let methods = offered(options, guest);
+        let methods = SignIn::offered(options, guest);
         let buttons: usize = methods
             .iter()
-            .map(|method| method_count(method, web_sign_in))
+            .map(|method| method.buttons(web_sign_in))
             .sum();
         match methods.as_slice() {
             [SignIn::Credentials { .. }] => self.open_credentials(slug, cx),
@@ -1259,7 +1382,7 @@ impl SettingsView {
             .find(|info| info.slug == slug);
         let web_sign_in = info.as_ref().is_some_and(|info| info.web_sign_in);
         let methods = info
-            .map(|info| offered(&info.options, info.guest))
+            .map(|info| SignIn::offered(&info.options, info.guest))
             .unwrap_or_default();
         let buttons = methods.into_iter().flat_map(|method| {
             self.method_buttons(slug, provider, method, web_sign_in, pending, cx)
@@ -1575,8 +1698,8 @@ pub(super) enum Offer {
 /// active card, so nothing moves as it comes and goes. A sign-in error wraps under the name on a
 /// line of its own, and a status that reports trouble (`alert`) is red. Screen readers hear the
 /// card as one node named after the service, a radio button for an account to switch to, a
-/// button for one to sign in to and a group around controls of its own, with the status, hint
-/// and error as its description.
+/// button for one to sign in to, a checkbox for a service picked as a source and a group around
+/// controls of its own, with the status, hint and error as its description.
 #[derive(IntoElement)]
 pub(super) struct ProviderCard {
     pub(super) id: SharedString,
@@ -1590,6 +1713,9 @@ pub(super) struct ProviderCard {
     pub(super) offer: Offer,
     pub(super) press: Option<Press>,
     pub(super) error: Option<Failure>,
+    /// Whether the service is picked as a source, for a card that toggles its pick. Such a card
+    /// is announced as a checkbox rather than by its offer.
+    pub(super) pick: Option<bool>,
     /// The card's index in the list and the list's length.
     pub(super) place: (usize, usize),
 }
@@ -1608,13 +1734,15 @@ impl RenderOnce for ProviderCard {
             offer,
             press,
             error,
+            pick,
             place: (position, count),
         } = self;
         let theme = *cx.theme();
-        let role = match offer {
-            Offer::Choice { .. } => Role::RadioButton,
-            Offer::SignIn(_) => Role::Button,
-            Offer::Cancel(_) | Offer::Control(_) => Role::Group,
+        let role = match (pick, &offer) {
+            (Some(_), _) => Role::CheckBox,
+            (None, Offer::Choice { .. }) => Role::RadioButton,
+            (None, Offer::SignIn(_)) => Role::Button,
+            (None, Offer::Cancel(_) | Offer::Control(_)) => Role::Group,
         };
         let hint = match &offer {
             Offer::SignIn(hint) => Some(hint.clone()),
@@ -1681,6 +1809,9 @@ impl RenderOnce for ProviderCard {
             .when(role == Role::RadioButton, |this| {
                 this.aria_toggled(Toggled::from(active))
             })
+            .when_some(pick, |this, picked| {
+                this.aria_toggled(Toggled::from(picked))
+            })
             .when(!description.is_empty(), |this| {
                 this.aria_description(description)
             })
@@ -1700,7 +1831,9 @@ impl RenderOnce for ProviderCard {
                 true => edge,
                 false => edge.opacity(0.),
             })
-            .when(!stored, |this| this.child(dashed(edge, theme.radius)))
+            .when(!stored, |this| {
+                this.child(DashedOutline::new(edge, theme.radius))
+            })
             .bg(fill)
             .on_hover(move |hovered, window, cx| {
                 fade.update(cx, |fade, _| fade.set(*hovered));
@@ -1708,6 +1841,9 @@ impl RenderOnce for ProviderCard {
             })
             .when_some(press, |this, press| {
                 this.cursor_pointer()
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|style| style.border_color(theme.primary))
                     .on_click(move |event, window, cx| press(event, window, cx))
             })
             .child(
@@ -1741,7 +1877,7 @@ impl RenderOnce for ProviderCard {
                                             hover,
                                         ))
                                     })
-                                    .child(name),
+                                    .child(ClippedText::new("name", name)),
                             )
                             .children(status.map(|status| {
                                 div()
@@ -1753,7 +1889,7 @@ impl RenderOnce for ProviderCard {
                                         (false, true) => theme.primary,
                                         (false, false) => theme.muted_foreground,
                                     })
-                                    .child(status)
+                                    .child(ClippedText::new("status", status))
                             })),
                     )
                     .child(div().flex().flex_none().items_center().child(trailing)),
@@ -1776,13 +1912,6 @@ impl RenderOnce for ProviderCard {
                 )
             })
     }
-}
-
-/// How many buttons one sign-in method draws: the method itself, and the manual paste beside
-/// a cookie one. A provider that draws exactly one never opens the choice dialog.
-pub(super) fn method_count(method: &SignIn, web_sign_in: bool) -> usize {
-    let manual = matches!(method, SignIn::Secret);
-    usize::from(!manual || web_sign_in) + usize::from(manual)
 }
 
 /// A provider's sign-in error in one line, for the fixed-height card. The full notice does
@@ -1810,25 +1939,9 @@ pub(super) fn account_error(error: &Failure, cx: &App) -> impl IntoElement {
                 .line_height(relative(LEADING))
                 .text_size(theme.text(Text::Small))
                 .text_color(theme.muted_foreground)
-                .child(crate::shared::trouble::short(error)),
+                .child(ClippedText::new(
+                    "error",
+                    crate::shared::trouble::short(error),
+                )),
         )
-}
-
-/// Makes the settings view the one `add_server` reaches.
-pub(super) fn install(cx: &mut Context<SettingsView>) {
-    let view = cx.entity().downgrade();
-    cx.set_global(Installed(view));
-}
-
-/// Opens the streaming services page and starts signing another server in to the empty slot
-/// `spare`, for the account menu. Nothing happens before the settings view exists.
-pub(crate) fn add_server(spare: &'static str, cx: &mut App) {
-    let Some(view) = cx
-        .try_global::<Installed>()
-        .and_then(|view| view.0.upgrade())
-    else {
-        return;
-    };
-    navigate(Destination::Settings(SettingsPage::Accounts), cx);
-    view.update(cx, |this, cx| this.add_account(spare, cx));
 }

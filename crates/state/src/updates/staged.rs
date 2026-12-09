@@ -81,7 +81,11 @@ impl Staged {
 
 /// Where downloads and the staged update's manifest live.
 pub(super) fn folder() -> Option<PathBuf> {
-    Some(dirs::cache_dir()?.join("musicat-prototype").join("updates"))
+    Some(
+        dirs::cache_dir()?
+            .join(instance::Instance::current().folder())
+            .join("updates"),
+    )
 }
 
 /// Puts an update an earlier run staged in place and arranges for the new version to start once
@@ -89,7 +93,7 @@ pub(super) fn folder() -> Option<PathBuf> {
 /// opening a window. A launch that carries files or links leaves the update for the next one,
 /// since the new version would start without them.
 pub fn start_staged(carries_items: bool) -> bool {
-    if !Install::current().updates_itself() {
+    if !super::ENABLED || !Install::current().updates_itself() {
         return false;
     }
     let Some(staged) = Staged::read() else {

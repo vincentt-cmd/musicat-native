@@ -373,7 +373,11 @@ fn variant(ceiling: Option<u32>) -> String {
 /// since the bitrate YouTube reports runs a little above the nominal one.
 fn ceiling(quality: Quality) -> Option<u32> {
     match quality.within(QUALITIES) {
-        Quality::HiRes | Quality::Lossless | Quality::High => None,
+        Quality::HiRes
+        | Quality::Original
+        | Quality::Lossless
+        | Quality::VeryHigh
+        | Quality::High => None,
         Quality::Normal => Some(160_000),
         Quality::Low => Some(64_000),
     }

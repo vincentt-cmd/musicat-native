@@ -3,6 +3,7 @@ use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result};
@@ -24,7 +25,7 @@ use self::souvlaki::Controls;
 use mpris::Controls;
 
 const BUS_NAME: &str = "sonora";
-const DISPLAY_NAME: &str = "Sonora";
+const DISPLAY_NAME: &str = crate::APP_NAME;
 /// How far the position may stray from where steady playback would have put it before the
 /// widget is told the track was seeked.
 const SEEK_SLACK: Duration = Duration::from_secs(2);
@@ -98,7 +99,7 @@ pub struct Remote {
     length: Option<Duration>,
     /// The title, artists and album last handed to the widget. A radio station renames its track
     /// with every song it plays, under the same id.
-    named: Option<(String, String, String)>,
+    named: Option<(String, Arc<str>, Arc<str>)>,
     reported: Option<PlaybackState>,
     /// The position last handed to the widget. macOS runs its own clock from it, so it is not
     /// moved by the ticks that are not sent there.
@@ -318,7 +319,7 @@ impl Remote {
     fn artwork_url<'a>(&self, track: &'a Track, cx: &'a App) -> Option<&'a str> {
         track
             .album_id
-            .as_deref()
+            .as_ref()
             .and_then(|album| self.cover.read(cx).large_for(album))
             .or(track.cover.as_deref())
     }
@@ -358,7 +359,7 @@ fn is_remote(cover: &str) -> bool {
 async fn artwork(url: &str) -> Result<PathBuf> {
     let dir = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("musicat-prototype")
+        .join(instance::Instance::current().folder())
         .join(ARTWORK);
     let mut hasher = DefaultHasher::new();
     url.hash(&mut hasher);

@@ -97,10 +97,12 @@ impl SponsorBlock {
 
     /// Whether the provider holding `id` knows sections to skip in its tracks.
     fn skips(&self, id: &TrackId, cx: &App) -> bool {
-        self.session
-            .read(cx)
-            .features_of(Shelf::of_track(id))
-            .has::<dyn SkipSegments>()
+        Shelf::of_track(id).is_some_and(|shelf| {
+            self.session
+                .read(cx)
+                .features_of(shelf)
+                .has::<dyn SkipSegments>()
+        })
     }
 
     /// The current track's length while its sections apply to it, the one gate shared by the
