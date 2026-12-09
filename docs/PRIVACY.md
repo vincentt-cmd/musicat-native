@@ -50,6 +50,11 @@ receives YouTube's channel id for the artist, to find the MusicBrainz artist lin
 Such a profile never shows which library songs credit the artist. An artist credited without YouTube's id gets no profile and opens
 on its name alone, so artists who only share a name are never shown as one.
 
+A profile's photo comes from Wikimedia Commons, and the app downloads it straight from Commons'
+image server (`upload.wikimedia.org`) to show it. Like any web request, that one shows the server
+the device's network address and which photo was asked for. It carries nothing from the account
+or the library.
+
 ## Search
 
 A search looks in the Musicat library, which the app keeps on the device, so the query itself goes
@@ -64,8 +69,9 @@ guest, for that one song's stream, just before it plays or is fetched ahead. Suc
 saved to favorites, reported as played or used to start a radio. Only when the listener puts one in
 a Musicat playlist does Musicat receive it: its YouTube video id with the title, artists, album,
 length, cover address and explicit mark the listener saw, and YouTube's own id for each credited
-artist when the song carried one, kept on that playlist's row and shown to whoever may open the
-playlist. Saving asks YouTube nothing.
+artist when the song carried one and named an artist rather than a plain video channel, as a fan
+upload does. At most 20 credited artists are saved and any after them are left out. All of it is
+kept on that playlist's row and shown to whoever may open the playlist. Saving asks YouTube nothing.
 
 ## Updates and the installation count
 
