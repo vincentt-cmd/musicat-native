@@ -429,6 +429,10 @@ impl Fetch for Musicat {
             if let Some(loaded) = self.recall(id, tier).await {
                 return Ok(loaded);
             }
+            // an engine started offline never reaches the network, even for a copy that broke
+            if !self.online {
+                anyhow::bail!("the kept copy of {id} does not open, and playback is offline");
+            }
             return self.fetch(id, tier, false).await;
         };
         match self.fetch(id, tier, true).await {

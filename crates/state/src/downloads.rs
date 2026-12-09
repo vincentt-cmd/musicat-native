@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
@@ -339,7 +339,10 @@ impl Downloads {
         Self {
             session,
             playback,
-            store: Store { database },
+            store: Store {
+                database,
+                writes: Arc::default(),
+            },
             io,
             provider: None,
             tracks: HashMap::new(),
@@ -980,9 +983,8 @@ impl Downloads {
                     "downloads: {} downloaded songs are no longer served",
                     gone.len()
                 );
-                this.drop_tracks(provider, &gone, cx);
-                cx.emit(DownloadsChanged);
-                cx.notify();
+                // a set keeps the songs still served, and goes once none are
+                this.remove_tracks(&gone, cx);
             })
             .ok();
         }));
@@ -1652,13 +1654,31 @@ impl Downloads {
         }));
     }
 
-    /// Runs one write on a blocking thread and logs what went wrong. The lists in memory are
+    /// Runs one write on a blocking thread and logs what went wrong. Writes land in the order
+    /// they were asked for, since a later one may undo an earlier. The lists in memory are
     /// already right, so nothing waits on it.
     fn write(&self, edit: impl FnOnce(&Store) -> Result<()> + Send + 'static) {
         let store = self.store.clone();
+        let mut writes = store.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        writes.edits.push_back(Box::new(edit));
+        if writes.draining {
+            return;
+        }
+        writes.draining = true;
+        drop(writes);
         self.io.spawn_blocking(move || {
-            if let Err(error) = edit(&store) {
-                log::warn!("downloads: cannot save the list: {error:#}");
+            loop {
+                let edit = {
+                    let mut writes = store.writes.lock().unwrap_or_else(PoisonError::into_inner);
+                    let Some(edit) = writes.edits.pop_front() else {
+                        writes.draining = false;
+                        return;
+                    };
+                    edit
+                };
+                if let Err(error) = edit(&store) {
+                    log::warn!("downloads: cannot save the list: {error:#}");
+                }
             }
         });
     }
@@ -1682,9 +1702,21 @@ struct Restored {
     sets: Vec<(Collection, ItemId, Set)>,
 }
 
+/// One edit of the downloads list, run against the store on a blocking thread.
+type Edit = Box<dyn FnOnce(&Store) -> Result<()> + Send>;
+
 #[derive(Clone)]
 struct Store {
     database: Database,
+    /// The edits not yet written, run one at a time in the order they were asked for.
+    writes: Arc<Mutex<Writes>>,
+}
+
+/// The edits waiting to be written, and whether a thread is already writing them.
+#[derive(Default)]
+struct Writes {
+    edits: VecDeque<Edit>,
+    draining: bool,
 }
 
 impl Store {

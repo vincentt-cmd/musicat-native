@@ -2564,7 +2564,8 @@ impl Playback {
             .flatten()
     }
 
-    /// Removing tracks from queue
+    /// Removes `ids` from the queue. When the current track goes, the next one takes its place,
+    /// playing only if the removed one was meant to be.
     pub fn remove_from_queue(&mut self, ids: &[TrackId], cx: &mut Context<Self>) {
         let current_removed = self
             .queue
@@ -2572,9 +2573,14 @@ impl Playback {
         if !current_removed {
             return;
         }
+        let paused = self.intent == Intent::Pause;
         self.pause(cx);
         self.track = None;
         self.next(cx);
+        // the load waits a turn before asking the engine, and holds the track if still paused
+        if paused {
+            self.intent = Intent::Pause;
+        }
     }
 
     /// Notes a skip and says whether it is part of a burst, which loads only once the skipping
@@ -3322,9 +3328,10 @@ impl Playback {
         };
         let account = session.saved_account();
         let reopened = session.reopened();
+        let signed_in = matches!(session.state(), SessionState::SignedIn(_));
         let client = session.client();
         let Some(resume) = self.settings.update(cx, |settings, cx| {
-            settings.resume_for(slug, account.as_deref(), reopened, cx)
+            settings.resume_for(slug, account.as_deref(), reopened, signed_in, cx)
         }) else {
             return;
         };
