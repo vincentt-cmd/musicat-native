@@ -256,9 +256,10 @@ mod tests {
         for language in Language::ALL {
             let mut bundle = FluentBundle::new_concurrent(vec![language.tag()]);
             for (name, source) in language.sources() {
-                let resource = FluentResource::try_new((*source).to_owned()).unwrap_or_else(
-                    |(_, errors)| panic!("{}/{name}.ftl: {errors:?}", language.id()),
-                );
+                let resource =
+                    FluentResource::try_new((*source).to_owned()).unwrap_or_else(|(_, errors)| {
+                        panic!("{}/{name}.ftl: {errors:?}", language.id())
+                    });
                 if let Err(errors) = bundle.add_resource(resource) {
                     panic!("{}/{name}.ftl: {errors:?}", language.id());
                 }
