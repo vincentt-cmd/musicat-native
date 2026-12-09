@@ -28,7 +28,7 @@ use crate::chrome::{
 use crate::screens::customize::{self, CustomizeView};
 use crate::screens::radio::RadioView;
 use crate::screens::search::SearchView;
-use crate::screens::settings::SettingsHeader;
+use crate::screens::settings::SettingsModal;
 use crate::shared::ambient::{self, Ambient};
 use crate::shared::confirm::Confirm;
 use crate::shared::menus::CardMenu;
@@ -82,14 +82,16 @@ struct Screens {
     genres: Entity<Genres>,
     genre: Option<Entity<GenreView>>,
     genre_detail: Option<Entity<GenreDetails>>,
-    /// The settings pages' view, whose search the settings header draws.
+    /// The settings pages' view, whose search the settings dialog draws.
     settings: Entity<SettingsView>,
-    /// The search field and page tabs floating over every settings page.
-    settings_header: Entity<SettingsHeader>,
+    /// The dialog settings open in over the page, with its categories and the search.
+    settings_modal: Entity<SettingsModal>,
     equalizer: Entity<EqualizerView>,
     /// Whether a settings destination was on show after the last move, so the settings view
     /// hears when settings open and close.
     settings_open: bool,
+    /// The page last laid out in the workspace, which stays beneath settings while they are open.
+    beneath: Option<Destination>,
 }
 
 struct Shells {
@@ -171,6 +173,8 @@ enum Focus {
     Search,
     Workspace,
     Fullscreen,
+    /// The settings dialog, so keys and Tab stay inside it rather than on the page beneath.
+    Settings,
 }
 
 /// What a shell on its way out stands on, since neither shell paints a background of its own.
@@ -337,8 +341,8 @@ impl Root {
         let settings = cx.new(|cx| SettingsView::new(session.clone(), playback.clone(), cx));
         let equalizer = Sonora::global(cx).equalizer.clone();
         let equalizer = cx.new(|cx| EqualizerView::new(equalizer, window, cx));
-        let settings_header =
-            cx.new(|cx| SettingsHeader::new(settings.clone(), equalizer.clone(), cx));
+        let settings_modal =
+            cx.new(|cx| SettingsModal::new(settings.clone(), equalizer.clone(), cx));
 
         let song_detail = cx.new(|cx| SongDetail::new(session.clone(), io.clone(), cx));
         let song = cx.new(|cx| SongView::new(song_detail.clone(), playback.clone(), cx));
@@ -481,9 +485,10 @@ impl Root {
                 folder: None,
                 genre_detail: None,
                 settings,
-                settings_header,
+                settings_modal,
                 equalizer,
                 settings_open: false,
+                beneath: None,
             },
             adaptive,
             ambient,
@@ -979,7 +984,11 @@ impl Root {
             return;
         }
 
-        self.show(destination, cx);
+        // settings open, move between their pages and close over a page that stays as it was,
+        // so only a move to another page plays its entrance
+        if !self.show(destination, cx) {
+            return;
+        }
         let enter = self
             .shells
             .workspace
@@ -1122,7 +1131,10 @@ impl Root {
         }
     }
 
-    fn show(&mut self, destination: Destination, cx: &mut Context<Self>) {
+    /// Shows `destination`, and returns whether the page in the workspace changed. A settings
+    /// destination opens the settings dialog over the page beneath it, and closing settings back
+    /// onto that page leaves the page as it was.
+    fn show(&mut self, destination: Destination, cx: &mut Context<Self>) -> bool {
         clear_listing(cx);
         let opening = matches!(destination, Destination::Fullscreen);
         if opening != matches!(self.view, RootView::Fullscreen) {
@@ -1138,33 +1150,58 @@ impl Root {
         // Leaving settings is what clears the note about the last scan, so every move tells it.
         let settings = destination.in_settings();
         Scan::global(cx).update(cx, |scan, cx| scan.viewing_settings(settings, cx));
-        let home = matches!(destination, Destination::Home);
-        self.screens
-            .home
-            .update(cx, |view, cx| view.set_visible(home, cx));
+        let closing = self.screens.settings_open && !settings;
         self.follow_settings(&destination, cx);
         if let Destination::Fullscreen = destination {
+            self.screens
+                .home
+                .update(cx, |view, cx| view.set_visible(false, cx));
             self.view = RootView::Fullscreen;
             self.announce_fullscreen(true, cx);
             self.pending = Some(Focus::Fullscreen);
             cx.notify();
-            return;
+            return true;
         }
         self.announce_fullscreen(false, cx);
+        let shell = self.view != RootView::Workspace;
         self.view = RootView::Workspace;
+
+        // Settings stand over the page they opened on. A move in history straight into settings
+        // lays out the page that came before them first, so closing lands where the dialog says.
+        let page = match settings {
+            true => router::trail(cx)
+                .read(cx)
+                .under_settings()
+                .unwrap_or(Destination::Home),
+            false => destination.clone(),
+        };
+        let dialog = settings.then(|| AnyView::from(self.screens.settings_modal.clone()));
+        self.shells
+            .workspace
+            .update(cx, |workspace, cx| workspace.set_dialog(dialog, cx));
+        let home = matches!(page, Destination::Home);
+        self.screens
+            .home
+            .update(cx, |view, cx| view.set_visible(home, cx));
+        let kept = (settings || closing) && self.screens.beneath.as_ref() == Some(&page);
         // Only `open_search` hands the search field the keyboard, so coming back to the page from
         // fullscreen or through history leaves the field alone.
         self.pending = Some(match (&destination, self.pending.take()) {
+            (_, _) if settings => Focus::Settings,
             (Destination::Search, Some(Focus::Search)) => Focus::Search,
             _ => Focus::Workspace,
         });
+        if kept {
+            cx.notify();
+            return shell;
+        }
+        self.screens.beneath = Some(page.clone());
 
         let mut toolbar = None;
-        let mut header = None;
-        let cached = destination != Destination::Equalizer;
+        let cached = page != Destination::Equalizer;
 
-        let content: AnyView = match destination {
-            Destination::Fullscreen => return,
+        let content: AnyView = match page {
+            Destination::Fullscreen => return true,
             Destination::Home => self.screens.home.clone().into(),
             Destination::History => {
                 let history = self.screens.history.clone();
@@ -1249,14 +1286,9 @@ impl Root {
                 self.screens.genres.update(cx, |genres, cx| genres.load(cx));
                 self.screens.search.clone().into()
             }
-            Destination::Equalizer => {
-                header = Some(self.screens.settings_header.clone().into());
-                self.screens.equalizer.clone().into()
-            }
-            Destination::Settings(_) => {
-                header = Some(self.screens.settings_header.clone().into());
-                self.screens.settings.clone().into()
-            }
+            // a settings page is never laid out beneath the dialog, since `page` is the one
+            // settings opened over
+            Destination::Equalizer | Destination::Settings(_) => self.screens.home.clone().into(),
             Destination::Customize => self.screens.customize.clone().into(),
         };
 
@@ -1269,9 +1301,10 @@ impl Root {
         self.toolbar = toolbar;
 
         self.shells.workspace.update(cx, |workspace, cx| {
-            workspace.set_content(content, header, cached, cx)
+            workspace.set_content(content, cached, cx)
         });
         cx.notify();
+        true
     }
 }
 
@@ -1426,6 +1459,10 @@ impl Render for Root {
                 .shells
                 .fullscreen
                 .update(cx, |fullscreen, cx| fullscreen.focus(window, cx)),
+            Some(Focus::Settings) => {
+                let focus = self.screens.settings.read(cx).dialog_focus();
+                window.focus(&focus, cx);
+            }
             None => {}
         }
         self.follow_os_fullscreen(window, cx);

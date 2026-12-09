@@ -16,7 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Search results name the version of a song, such as Live, Session, Acoustic, Edit or Remaster, and songs with the same name show their album.
 - Save the queue as a playlist with the button at the top of the queue: the song playing and everything lined up after it, in order, without the suggested songs. The message says how many songs the playlist holds, and stays up when some could not be added. A song in the queue twice goes into a Musicat playlist once, at its first place.
 - Each Musicat account keeps its own queue on this computer: signing out puts it aside, and signing back in brings it back where you left it, while another account starts with an empty queue. A saved queue is checked with your account before it shows, and songs you can no longer play are left out.
-- Settings → Accounts has a Your account section for Musicat: the email you sign in with, and Change password, which asks for your current password first.
+- Settings → Account has a Your account section for Musicat: the email you sign in with, and Change password, which asks for your current password first.
 - Home on Musicat shows Recently played, Recently added and From the library under Quick picks, as Musicat Desktop's Home does.
 - When a song cannot be played, the message offers Find another version, which searches for the song so you can pick another recording.
 - Settings → Streaming services lists Musicat first and YouTube Music second, both always on, and lets you pick Spotify, Apple Music and the other services for later: picking one connects nothing yet, and its card says Picked · Connection unavailable.
@@ -49,6 +49,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Settings open in a window over the page you were on, with the categories and search down the side, and close back onto that page with Escape, the close button or a click outside. A new Account category holds your Musicat profile, email, password and Log out, apart from your streaming services.
 - The account button opens Profile, Settings and Log Out: Profile shows your Musicat email and password settings, and Log Out signs you out of Musicat and back to the welcome screen. Other services are managed in Settings.
 - Musicat no longer looks for or installs updates, since the updates it followed were Sonora's. It returns once Musicat has its own update service.
 - Musicat no longer offers to count its installation on Sonora's server.

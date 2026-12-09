@@ -94,6 +94,38 @@ impl Navigation {
         self.go(destination, cx);
     }
 
+    /// Leaves settings for the page under them: the last page before the run of settings pages
+    /// that ends here. Forward still reaches the settings pages, as in a browser. Settings that
+    /// were the first page shown give way to Home, since there is nothing under them.
+    pub fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if !self.current().in_settings() {
+            return;
+        }
+        match self.trail[..self.at]
+            .iter()
+            .rposition(|destination| !destination.in_settings())
+        {
+            Some(under) => {
+                self.at = under;
+                self.arrive(cx);
+            }
+            None => self.replace(Destination::Home, cx),
+        }
+    }
+
+    /// The page settings show over: the last page before the run of settings pages that ends at
+    /// the current one, or `None` when settings are not on show or nothing came before them.
+    pub fn under_settings(&self) -> Option<Destination> {
+        if !self.current().in_settings() {
+            return None;
+        }
+        self.trail[..self.at]
+            .iter()
+            .rev()
+            .find(|destination| !destination.in_settings())
+            .cloned()
+    }
+
     pub fn forward(&mut self, cx: &mut Context<Self>) {
         if !self.can_go_forward() {
             return;

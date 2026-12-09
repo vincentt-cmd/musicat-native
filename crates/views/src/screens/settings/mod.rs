@@ -35,10 +35,10 @@ mod appearance;
 mod connect;
 mod discord;
 mod general;
-mod header;
 mod keybinds;
 mod layout;
 mod lyrics;
+mod modal;
 mod now_playing;
 mod playback;
 mod player_bar;
@@ -52,9 +52,9 @@ mod storage;
 mod studio;
 mod themes;
 
-pub use header::SettingsHeader;
 use layout::section_title;
 pub(crate) use layout::{Layout, SettingsFrame};
+pub use modal::SettingsModal;
 pub(crate) use rows::Row;
 
 /// The space between two groups of a page.
@@ -90,6 +90,8 @@ enum Slot {
     SubsonicLibrary,
     AccountEmail,
     AccountPassword,
+    /// Logs the Musicat account out, as the account button's menu does.
+    SignOut,
     Folders,
     /// The radio stations page's list with its add, import and export buttons.
     Stations,
@@ -712,6 +714,11 @@ impl SettingsView {
         !self.query.is_empty()
     }
 
+    /// What holds the keyboard while settings are open, so keys and Tab stay in their dialog.
+    pub(crate) fn dialog_focus(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
     /// The search field, which the keyboard shortcut for the page's filter focuses.
     pub(crate) fn search(&self) -> Entity<Input> {
         self.search.clone()
@@ -867,9 +874,13 @@ impl SettingsView {
         }
     }
 
-    /// Takes one step back out of whatever is open on the page: a dialog first, then a menu,
-    /// then the search. Returns false when nothing was open.
+    /// Takes one step back out of whatever is open on the page: a shortcut being recorded, then a
+    /// dialog, then a menu, then the search. Returns false when nothing was open.
     pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.recording.is_some() {
+            self.stop_recording(cx);
+            return true;
+        }
         if self.close_dialog(cx) {
             return true;
         }
@@ -888,6 +899,7 @@ impl SettingsView {
     /// The groups a page shows, in order.
     fn groups(&self, page: SettingsPage, cx: &App) -> Vec<Group> {
         match page {
+            SettingsPage::Account => self.account_groups(cx),
             SettingsPage::Providers => self.accounts_groups(),
             SettingsPage::Appearance => self.appearance_groups(),
             SettingsPage::PlayerBar => self.player_bar_groups(),
@@ -942,9 +954,9 @@ impl SettingsView {
     /// What a page shows between its title and its groups, built only while visible.
     fn header(&self, page: SettingsPage, cx: &mut Context<Self>) -> Option<AnyElement> {
         match page {
-            SettingsPage::Accounts | SettingsPage::About => Some(
+            SettingsPage::Account | SettingsPage::About => Some(
                 self.lazy((page.id(), 0_usize), cx, move |this, _, cx| match page {
-                    SettingsPage::Accounts => this.profile(cx).into_any_element(),
+                    SettingsPage::Account => this.profile(cx).into_any_element(),
                     _ => this.mark(cx).into_any_element(),
                 })
                 .into_any_element(),
@@ -1096,6 +1108,10 @@ impl SettingsView {
             Slot::AccountPassword => (
                 t!("settings-account-password"),
                 t!("settings-account-password-detail"),
+            ),
+            Slot::SignOut => (
+                t!("settings-account-log-out"),
+                t!("settings-account-log-out-detail"),
             ),
             Slot::Theme => (t!("settings-theme"), t!("settings-theme-detail")),
             Slot::Adaptive => (t!("settings-adaptive"), t!("settings-adaptive-detail")),
@@ -1415,6 +1431,7 @@ impl SettingsView {
             Slot::SubsonicLibrary => self.subsonic_library_row(cx),
             Slot::AccountEmail => self.account_email_row(cx),
             Slot::AccountPassword => self.account_password_row(),
+            Slot::SignOut => self.sign_out_row(),
             Slot::Folders => self.folders(cx),
             Slot::RadioLink => self.radio_link_row(cx),
             Slot::Stations => self.stations(cx),

@@ -46,9 +46,9 @@ pub(crate) struct Workspace {
     notice: Entity<AppNotice>,
     swipe_cue: Entity<SwipeCue>,
     content: AnyView,
-    /// A screen's own header, floated over the top of the page and outside its transition.
-    /// The page pads itself to start beneath it.
-    header: Option<AnyView>,
+    /// A dialog standing over the page, as settings do. The page stays as it was beneath it,
+    /// so closing the dialog finds it where it was left.
+    dialog: Option<AnyView>,
     /// Whether the page is laid out cached. A page that redraws part of itself every frame is
     /// not, since a cached view that redraws builds every view in it again, and it caches its
     /// own parts instead.
@@ -116,7 +116,7 @@ impl Workspace {
             notice: cx.new(AppNotice::new),
             swipe_cue: cx.new(SwipeCue::new),
             content,
-            header: None,
+            dialog: None,
             cached: true,
             transition: None,
             focus: cx.focus_handle(),
@@ -194,18 +194,20 @@ impl Workspace {
             .update(cx, |panel, cx| panel.reveal(tab, cx));
     }
 
-    /// Shows a page, with the header it wants above it or none, and laid out `cached` or not.
-    /// The three arrive together so a header can never outlive its screen.
-    pub fn set_content(
-        &mut self,
-        content: AnyView,
-        header: Option<AnyView>,
-        cached: bool,
-        cx: &mut Context<Self>,
-    ) {
+    /// Shows a page, laid out `cached` or not.
+    pub fn set_content(&mut self, content: AnyView, cached: bool, cx: &mut Context<Self>) {
         self.content = content;
-        self.header = header;
         self.cached = cached;
+        cx.notify();
+    }
+
+    /// Stands `dialog` over the page, or takes the one there away with `None`. The page under
+    /// it is left alone.
+    pub fn set_dialog(&mut self, dialog: Option<AnyView>, cx: &mut Context<Self>) {
+        if self.dialog.as_ref().map(AnyView::entity_id) == dialog.as_ref().map(AnyView::entity_id) {
+            return;
+        }
+        self.dialog = dialog;
         cx.notify();
     }
 
@@ -350,15 +352,6 @@ impl Render for Workspace {
                 false,
             ),
         };
-        // The header is cached at the height it last measured, so a page that redraws every
-        // frame leaves it be. Until it has measured itself it is laid out as it is.
-        let top = crate::screens::settings::Layout::of(window, cx);
-        let header = self.header.clone().map(|header| match top.measured {
-            true => header
-                .cached(StyleRefinement::default().w_full().h(top.top))
-                .into_any_element(),
-            false => header.into_any_element(),
-        });
         // An island centred on the page stands over the sheet as it is this frame, sliding with
         // it as a sidebar comes and goes, and reaches over a sidebar only when the sheet is too
         // narrow for it. One centred on the window takes the whole window for its sheet. A bar
@@ -541,14 +534,6 @@ impl Render for Workspace {
                                                 .bg(backdrop)
                                                 .opacity(scrim),
                                         )
-                                    })
-                                    // The header comes last, so it paints over the page and
-                                    // the scrim, and spans the same width the page does
-                                    // beneath an overlaid sidebar.
-                                    .when_some(header, |this, header| {
-                                        this.child(
-                                            div().absolute().map(place).top_0().child(header),
-                                        )
                                     }),
                             )
                             .when(floating, |this| {
@@ -577,6 +562,9 @@ impl Render for Workspace {
             // Deferred so the cards sit above the sidebars' resize grips. The root draws the
             // dialogs after the shell, so those still cover them.
             .child(deferred(self.notice.clone()))
+            // The dialog lays itself out over the whole window, so where it sits here only
+            // decides that keys inside it still reach the workspace's own actions.
+            .children(self.dialog.clone())
     }
 }
 

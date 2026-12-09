@@ -1,9 +1,12 @@
 # settings
 settings-search = Search settings
 settings-search-results = Search results
+# the button in the corner of the settings dialog
+settings-close = Close settings
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
+settings-page-account = Account
 settings-page-providers = Providers
 settings-page-appearance = Appearance
 settings-page-player-bar = Player bar
@@ -640,6 +643,8 @@ settings-space-used = Space used
 settings-account-email = Email
 settings-account-password = Password
 settings-account-password-detail = Change the password you sign in with
+settings-account-log-out = Log out of Musicat
+settings-account-log-out-detail = Come back to the welcome screen. Your library, settings and other services stay on this device
 settings-password-title = Change password
 settings-password-current = Current password
 settings-password-new = New password

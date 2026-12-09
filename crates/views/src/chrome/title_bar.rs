@@ -292,8 +292,8 @@ impl TitleBar {
             )
     }
 
-    /// The account button and the menu it opens: Profile, the Musicat account's own page in
-    /// settings, then Settings, then Log Out, which signs the Musicat account out and comes back
+    /// The account button and the menu it opens: Profile, the Account category of settings,
+    /// then Settings, then Log Out, which signs the Musicat account out and comes back
     /// to the welcome. Other services and kept accounts are managed in settings, not here.
     fn account(&self, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -311,7 +311,7 @@ impl TitleBar {
                         MenuItem::new("account-profile", t!("account-profile"))
                             .icon("icons/user-round.svg")
                             .on_click(|_, _, cx| {
-                                navigate(Destination::Settings(SettingsPage::Accounts), cx)
+                                navigate(Destination::Settings(SettingsPage::Account), cx)
                             }),
                     )
                     .item(
