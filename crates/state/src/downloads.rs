@@ -253,6 +253,9 @@ pub struct Downloads {
     owed: VecDeque<ItemId>,
     /// Lists the owed playlists one after another and catches each download up with it.
     syncing: Option<Task<()>>,
+    /// Asks the account which downloaded songs it still serves, for a provider whose answers
+    /// are whole.
+    checking: Option<Task<()>>,
     /// Holds back a sync that a change in Sonora asked for until the changes stop coming.
     settling: Option<Task<()>>,
     /// When every downloaded playlist was last listed again.
@@ -361,6 +364,7 @@ impl Downloads {
             unsealed: false,
             owed: VecDeque::new(),
             syncing: None,
+            checking: None,
             settling: None,
             synced_at: None,
             _hourly: hourly,
@@ -803,6 +807,8 @@ impl Downloads {
             if let Some(entry) = self.tracks.get_mut(id) {
                 entry.single = false;
             }
+            // no longer a download of its own, though its album or playlist keeps the file
+            self.songs.remove(id);
         }
         if !kept.is_empty() {
             let provider = provider.clone();
@@ -916,12 +922,70 @@ impl Downloads {
     fn sync_all(&mut self, cx: &mut Context<Self>) {
         let playlists = self.playlists();
         let signed_in = matches!(self.session.read(cx).state(), SessionState::SignedIn(_));
-        if playlists.is_empty() || !signed_in {
+        if !signed_in {
+            return;
+        }
+        self.check_served(cx);
+        if playlists.is_empty() {
             return;
         }
         self.synced_at = Some(Instant::now());
         self.owe(playlists);
         self.sync(cx);
+    }
+
+    /// Asks the account for every downloaded song and lets go of those it no longer serves,
+    /// their files and their places in this list together. Only a provider whose answers are
+    /// whole says a song is gone by leaving it out, and a failed answer changes nothing.
+    fn check_served(&mut self, cx: &mut Context<Self>) {
+        if self.checking.is_some() || !self.session.read(cx).answers_whole() {
+            return;
+        }
+        let (Some(provider), Some(client)) =
+            (self.provider.clone(), self.session.read(cx).client())
+        else {
+            return;
+        };
+        let asked: Vec<String> = self.tracks.keys().cloned().collect();
+        if asked.is_empty() {
+            return;
+        }
+        let request = self.io.spawn({
+            let asked = asked.clone();
+            async move { client.tracks_by_id(&asked).await }
+        });
+        self.checking = Some(cx.spawn(async move |this, cx| {
+            let read = join(request).await;
+            this.update(cx, |this, cx| {
+                this.checking = None;
+                let found = match read {
+                    Ok(found) => found,
+                    Err(error) => {
+                        return log::warn!(
+                            "downloads: cannot check the downloaded songs: {error:#}"
+                        );
+                    }
+                };
+                if this.provider.as_ref() != Some(&provider) {
+                    return;
+                }
+                let gone: Vec<String> = asked
+                    .into_iter()
+                    .filter(|id| !found.contains_key(id) && this.tracks.contains_key(id))
+                    .collect();
+                if gone.is_empty() {
+                    return;
+                }
+                log::info!(
+                    "downloads: {} downloaded songs are no longer served",
+                    gone.len()
+                );
+                this.drop_tracks(provider, &gone, cx);
+                cx.emit(DownloadsChanged);
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Lists those of `playlists` that are downloaded again once changes stop coming for
@@ -1551,6 +1615,7 @@ impl Downloads {
         self.unsealed = false;
         self.owed.clear();
         self.syncing = None;
+        self.checking = None;
         self.settling = None;
         self.synced_at = None;
         cx.emit(DownloadsChanged);

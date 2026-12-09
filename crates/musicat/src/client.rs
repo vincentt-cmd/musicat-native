@@ -844,9 +844,9 @@ impl MusicApi for MusicatClient {
         Ok(self.track_of(&self.row(track_id).await?))
     }
 
-    /// Asks for the songs a hundred ids a request and fails when any request does, so a song
-    /// left out of the answer is one the account may no longer play. An id no upload could have
-    /// is never sent.
+    /// Asks for the songs a hundred ids a request and fails when any request does or answers a
+    /// row it was not asked for, so a song left out of the answer is one the account may no
+    /// longer play. An id no upload could have is never sent.
     async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {
         let ids: Vec<&str> = ids
             .iter()
@@ -865,6 +865,13 @@ impl MusicApi for MusicatClient {
                 )
                 .await
                 .context("cannot look up musicat tracks")?;
+            // a row naming no song asked for is a broken answer, not a song left out
+            if let Some(row) = rows.iter().find(|row| !chunk.contains(&row.id.as_str())) {
+                anyhow::bail!(
+                    "musicat answered a track it was not asked for: {:?}",
+                    row.id
+                );
+            }
             found.extend(rows.iter().map(|row| (row.id.clone(), self.track_of(row))));
         }
         Ok(found)

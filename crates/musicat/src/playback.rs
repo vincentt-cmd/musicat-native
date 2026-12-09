@@ -162,7 +162,8 @@ impl Musicat {
 
     /// Asks the media function, behind the play, whether it still serves the file a kept copy
     /// came from, at the tier `kept` it was fetched at. A song it no longer serves to this
-    /// account loses its cached copy and its download. A song now served from another file loses
+    /// account loses its cached copy; its download goes when the list of downloads next asks the
+    /// account, which keeps that list in step. A song now served from another file loses
     /// its cached copy, and a download of the older file is fetched again on the next play that
     /// reaches the network. No answer, as with no network, keeps everything. A download whose
     /// tier is not known is only checked for whether the song is still served.
@@ -198,9 +199,6 @@ impl Musicat {
                 Err(error) if error.downcast_ref::<Unserved>().is_some() => {
                     log::info!("playback: musicat no longer serves {id}, letting the kept copy go");
                     shelf.forget_cached(&id, asked);
-                    if pinned {
-                        shelf.discard(&id);
-                    }
                 }
                 Err(error) => log::debug!("playback: cannot recheck the kept copy of {id}: {error:#}"),
             }
@@ -411,12 +409,21 @@ impl Fetch for Musicat {
     /// cannot be reached.
     async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
         let id = track.require_provider()?;
-        let renewing = self
-            .replaced
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(id)
-            .copied();
+        // only a song still downloaded is renewed; one removed since is owed nothing
+        let downloaded = self
+            .shelf
+            .as_ref()
+            .is_some_and(|shelf| shelf.holds(id) && !shelf.demoting(id));
+        let renewing = {
+            let mut replaced = self.replaced.lock().unwrap_or_else(PoisonError::into_inner);
+            match downloaded {
+                true => replaced.get(id).copied(),
+                false => {
+                    replaced.remove(id);
+                    None
+                }
+            }
+        };
         let Some(tier) = renewing else {
             let tier = tier(ask.quality);
             if let Some(loaded) = self.recall(id, tier).await {
