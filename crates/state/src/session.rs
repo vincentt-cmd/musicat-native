@@ -345,6 +345,16 @@ impl Session {
         self.reopened
     }
 
+    /// Whose list of downloads is in use: the provider's, and for a provider that keeps them
+    /// per account, the stored account's within it, so one account never sees another's.
+    pub(crate) fn downloads_list(&self) -> Option<Arc<str>> {
+        let provider = &self.providers[self.active?];
+        Some(match provider.stored_account() {
+            Some(account) => format!("{}/{account}", provider.slug()).into(),
+            None => provider.slug().into(),
+        })
+    }
+
     /// The signed-in account, which the saved play queue belongs to.
     pub(crate) fn account_id(&self) -> Option<&str> {
         match &self.state {
@@ -363,16 +373,6 @@ impl Session {
             }
             _ => self.account_id().map(str::to_owned),
         }
-    }
-
-    /// Whose list of downloads is in use: the provider's, and for a provider that keeps them
-    /// per account, the stored account's within it, so one account never sees another's.
-    pub(crate) fn downloads_list(&self) -> Option<Arc<str>> {
-        let provider = &self.providers[self.active?];
-        Some(match provider.stored_account() {
-            Some(account) => format!("{}/{account}", provider.slug()).into(),
-            None => provider.slug().into(),
-        })
     }
 
     /// The signed-in account that can use a matching Soloist pairing.
