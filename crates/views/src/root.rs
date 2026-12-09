@@ -1,6 +1,6 @@
 use gpui::{AnyView, Context, Entity, MouseButton, NavigationDirection, Render, Task};
 use gpui::{App, Font, FontFallbacks, SharedString, StyleRefinement, font, prelude::*};
-use gpui::{Pixels, Window, deferred, div};
+use gpui::{FocusHandle, Pixels, Window, deferred, div};
 use input::{
     CloseWindow, MinimizeWindow, NavigateBack, NavigateForward, OpenFilter, OpenSearch,
     OpenSettings, Refresh, ShowMembers, ToggleFullscreen, ToggleLyrics, TogglePowerbar,
@@ -179,6 +179,9 @@ enum Focus {
     Fullscreen,
     /// The settings dialog, so keys and Tab stay inside it rather than on the page beneath.
     Settings,
+    /// Whatever held focus before settings opened, for settings closing onto the page they
+    /// stood over.
+    Restore,
 }
 
 /// What a shell on its way out stands on, since neither shell paints a background of its own.
@@ -215,6 +218,8 @@ pub struct Root {
     signing_in: bool,
     toolbar: Option<Entity<Toolbar>>,
     pending: Option<Focus>,
+    /// What held focus when settings opened, handed back when they close onto the same page.
+    before_settings: Option<FocusHandle>,
     navigation_transition: Option<Task<()>>,
     /// The entrance the shell plays as the window moves from one shell to another.
     shell_entrance: Option<Entrance>,
@@ -458,6 +463,7 @@ impl Root {
             signing_in: false,
             toolbar: None,
             pending: None,
+            before_settings: None,
             navigation_transition: None,
             shell_entrance: None,
             shell_zoom: None,
@@ -1192,9 +1198,13 @@ impl Root {
         // fullscreen or through history leaves the field alone.
         self.pending = Some(match (&destination, self.pending.take()) {
             (_, _) if settings => Focus::Settings,
+            (_, _) if closing && kept => Focus::Restore,
             (Destination::Search, Some(Focus::Search)) => Focus::Search,
             _ => Focus::Workspace,
         });
+        if !settings && !(closing && kept) {
+            self.before_settings = None;
+        }
         // the page beneath keeps its listing claimed while settings stand over it, since the
         // workspace holds back the list keys while a dialog is up, so closing finds them working
         if kept {
@@ -1473,9 +1483,20 @@ impl Render for Root {
                 .fullscreen
                 .update(cx, |fullscreen, cx| fullscreen.focus(window, cx)),
             Some(Focus::Settings) => {
+                // what held focus is kept once per opening, not at every move inside settings
+                if self.before_settings.is_none() {
+                    self.before_settings = window.focused(cx);
+                }
                 let focus = self.screens.settings_modal.read(cx).dialog_focus(cx);
                 window.focus(&focus, cx);
             }
+            Some(Focus::Restore) => match self.before_settings.take() {
+                Some(focus) => window.focus(&focus, cx),
+                None => self
+                    .shells
+                    .workspace
+                    .update(cx, |workspace, cx| workspace.focus(window, cx)),
+            },
             None => {}
         }
         self.follow_os_fullscreen(window, cx);
