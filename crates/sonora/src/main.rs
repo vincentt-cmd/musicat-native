@@ -84,6 +84,9 @@ fn main() -> ExitCode {
     if !matches!(command, Ok(CommandType::Launch(_))) {
         console::attach();
     }
+    // Which instance this is, before any folder or the instance pipe is touched. A name that is
+    // not valid stops the process here, so it can never fall back to the person's own data.
+    let instance = instance::Instance::current();
     let args = match command {
         Ok(CommandType::Launch(items)) => items,
         Ok(CommandType::Local(local)) => return cli::local(local),
@@ -96,6 +99,7 @@ fn main() -> ExitCode {
         Err(refusal) => return refusal.exit(),
     };
     logging::init();
+    log::info!("sonora: running as instance {}", instance.folder());
 
     let (sender, mut links) = tokio::sync::mpsc::unbounded_channel::<Vec<String>>();
     let (asked, mut commands) = tokio::sync::mpsc::unbounded_channel::<single::Asked>();
@@ -158,7 +162,7 @@ fn main() -> ExitCode {
         let local_provider: Arc<dyn music::MusicProvider> = Arc::new(local::LocalProvider::new(
             dirs::cache_dir()
                 .unwrap_or_else(std::env::temp_dir)
-                .join("musicat-prototype"),
+                .join(instance::Instance::current().folder()),
             database.clone(),
             storage::Cache::standard(),
         ));
