@@ -1,5 +1,11 @@
 # Product progress
 
+> **Archived December 9, 2026.** The product progress log of December 7, kept unchanged below this
+> note. It no longer takes new entries: current goals and done criteria are in
+> [docs/ROADMAP.md](../ROADMAP.md), and pull request state is read from GitHub. The pull requests
+> it tracks (#6, #9, #11, #12, #15–#18) were closed after musicat-native #25 (merged December 8)
+> consolidated them.
+
 The newest entry is first. Each entry says what was done, how it was checked, and what is still
 owed. Append; do not rewrite old entries.
 
