@@ -2,38 +2,36 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Entity, EventEmitter, Task};
-use music::features::{ArtistDossier, ArtistProfiles, Attributed};
+use gpui::{App, Context, Entity, EventEmitter, Task};
+use music::features::{ArtistDossier, ArtistProfiles, Attributed, OutsideArtist};
+use music::link::{self, Linked};
 use music::{Album, Artist, ArtistCatalogue, ItemId, Track};
 use tokio::task::AbortHandle;
 
 use crate::catalog::album_release_ended;
 use crate::search::outside_song;
-use crate::{Io, Library, LibraryEvent, Network, Session, SessionEvent, Shelf, Sonora, join};
+use crate::{
+    Io, Library, LibraryEvent, Network, Outcome, Session, SessionEvent, Shelf, Sonora, Toasts, join,
+};
 
-/// How long a kept artist profile is shown without asking the provider again.
+/// How long a kept artist profile, or an artist's page on their own service, is shown without
+/// asking again. Both are kept only while the app runs.
 const DOSSIER_FRESH: Duration = Duration::from_secs(10 * 60);
-/// How many times a profile the provider is still filling in is asked for again while its page
-/// is shown, the first after `DOSSIER_WAIT` and each later one after twice the wait before.
-/// Past the last, the page offers to check again rather than asking on its own.
-const DOSSIER_ROUNDS: u32 = 5;
-const DOSSIER_WAIT: Duration = Duration::from_secs(2);
-/// How many artists' profiles are kept for going back to them.
+/// How many artists' profiles, and pages on their own services, are kept for going back to them.
 const DOSSIERS_KEPT: usize = 64;
 
-/// Where asking for the open artist's profile stands, so the page can say what it is waiting
-/// for and offer to ask again once it has stopped asking on its own.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Where the open artist's public profile stands, so the page can say why it shows none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfileCheck {
-    /// Nothing is out, and nothing more is expected.
-    #[default]
-    Idle,
-    /// An ask is out, or waiting for its turn among the automatic ones.
+    /// The profile, or the artist's page on their own service, is on its way.
     Asking,
-    /// The automatic asks ran out while the provider was still filling the profile in.
-    Waiting,
-    /// The last ask failed, so the profile shown may be behind.
+    /// The last ask failed, as when the network dropped, so asking again may bring it.
     Failed,
+    /// The artist is linked to no page on an outside service, so there is no public profile to
+    /// show beyond what the library knows.
+    Unlinked,
+    /// Whatever there is to show is shown.
+    Settled,
 }
 
 /// What an outside artist's own service says of them, read from its public catalog with no
@@ -84,17 +82,22 @@ pub struct ArtistDetail {
     /// Profiles already read, by artist, and when, so going back to an artist shows its profile
     /// at once. Dropped whenever the account changes.
     dossiers: HashMap<ItemId, (Instant, Arc<ArtistDossier>)>,
-    check: ProfileCheck,
-    /// The artist's own page on the outside service their id names, shown at once beside
+    /// Whether the last ask for the profile failed.
+    failed: bool,
+    /// Whether the last ask for the artist's own page failed.
+    outside_failed: bool,
+    /// The artist's own page on the outside service they are linked to, shown at once beside
     /// whatever the library and the profile add later.
     outside: Option<Arc<OutsidePage>>,
+    /// Which artist of which service `outside` is, or is being asked for.
+    source: Option<OutsideArtist>,
     outside_task: Option<Task<()>>,
     outside_request: Option<AbortHandle>,
-    /// Whether the page is on screen. A hidden page asks nothing on its own, and the asks
-    /// leaving it stopped are taken up again when it comes back.
-    shown: bool,
-    /// Whether hiding the page stopped the automatic asks for its profile.
-    paused: bool,
+    /// Pages already read on outside services, by artist there, and when, kept like `dossiers`
+    /// and shown again when a later ask fails.
+    outsides: HashMap<OutsideArtist, (Instant, Arc<OutsidePage>)>,
+    /// The owner's link of the open artist to an artist of another service, while it is saved.
+    linking: Option<Task<()>>,
 }
 
 /// The parts of a landed artist page whose asks going offline stopped.
@@ -117,6 +120,7 @@ impl ArtistDetail {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn => {
                 this.dossiers.clear();
+                this.outsides.clear();
                 if let Some(id) = this.id.clone().filter(|id| !id.is_local()) {
                     this.clear();
                     this.open(&id, cx);
@@ -124,6 +128,7 @@ impl ArtistDetail {
             }
             SessionEvent::SignedOut => {
                 this.dossiers.clear();
+                this.outsides.clear();
                 if !this.id.as_ref().is_some_and(ItemId::is_local) {
                     this.clear();
                     cx.notify();
@@ -183,12 +188,14 @@ impl ArtistDetail {
             dossier_task: None,
             dossier_request: None,
             dossiers: HashMap::new(),
-            check: ProfileCheck::Idle,
+            failed: false,
+            outside_failed: false,
             outside: None,
+            source: None,
             outside_task: None,
             outside_request: None,
-            shown: true,
-            paused: false,
+            outsides: HashMap::new(),
+            linking: None,
         }
     }
 
@@ -223,9 +230,34 @@ impl ArtistDetail {
         )
     }
 
-    /// Where asking for the open artist's profile stands.
-    pub fn profile_check(&self) -> ProfileCheck {
-        self.check
+    /// Where the open artist's public profile stands. A local artist, or one of a provider that
+    /// keeps no profiles, is always settled.
+    pub fn profile_check(&self, cx: &App) -> ProfileCheck {
+        if self.dossier_request.is_some() || self.outside_request.is_some() {
+            return ProfileCheck::Asking;
+        }
+        if self.failed || self.outside_failed {
+            return ProfileCheck::Failed;
+        }
+        let profiled = self
+            .id
+            .as_ref()
+            .is_some_and(|id| !id.is_local() && self.profiles(id, cx).is_some());
+        match profiled && self.source.is_none() {
+            true => ProfileCheck::Unlinked,
+            false => ProfileCheck::Settled,
+        }
+    }
+
+    /// Whether the listener may link the open artist to an artist of another service, which
+    /// takes the profile the provider keeps of them and an owner's account.
+    pub fn can_link(&self, cx: &App) -> bool {
+        self.id.as_ref().is_some_and(|id| self.can_link_id(id, cx))
+    }
+
+    /// Whether a link the owner made is being saved.
+    pub fn is_linking(&self) -> bool {
+        self.linking.is_some()
     }
 
     pub fn artist(&self) -> Option<&Artist> {
@@ -300,10 +332,6 @@ impl ArtistDetail {
 
     pub fn open(&mut self, id: &ItemId, cx: &mut Context<Self>) {
         if self.id.as_ref() == Some(id) && (self.loading || self.artist.is_some()) {
-            if std::mem::take(&mut self.paused) {
-                self.enrich(id, cx);
-                cx.notify();
-            }
             return;
         }
 
@@ -320,7 +348,7 @@ impl ArtistDetail {
             return;
         };
         self.enrich(id, cx);
-        self.ask_outside(id, cx);
+        self.ask_outside(id, false, cx);
         if let Some(artist) = catalog.peek_artist(id.as_str()) {
             self.artist = Some(artist);
             let id = id.to_owned();
@@ -331,45 +359,42 @@ impl ArtistDetail {
         self.load(id.to_owned(), false, cx);
     }
 
-    /// Shows the kept profile of the artist at once and asks the provider for it when it keeps
-    /// profiles and the kept one is old or still being filled in.
-    fn enrich(&mut self, id: &ItemId, cx: &mut Context<Self>) {
-        let Some(profiles) = self
-            .session
+    /// The profiles the provider of `id` keeps, when it keeps any.
+    fn profiles(&self, id: &ItemId, cx: &App) -> Option<Arc<dyn ArtistProfiles>> {
+        self.session
             .read(cx)
             .features_of(Shelf::of(id))
             .get::<dyn ArtistProfiles>()
-        else {
+    }
+
+    /// Shows the kept profile of the artist at once and asks the provider for it when it keeps
+    /// profiles and the kept one is old. The profile is asked for once: it carries the owner's
+    /// corrections and the artist's links, while the public details come from the service the
+    /// artist is linked to.
+    fn enrich(&mut self, id: &ItemId, cx: &mut Context<Self>) {
+        let Some(profiles) = self.profiles(id, cx) else {
             return;
         };
         if let Some((read, kept)) = self.dossiers.get(id) {
             self.dossier = Some(kept.clone());
-            if read.elapsed() < DOSSIER_FRESH && !kept.enrichment.is_pending() {
+            if read.elapsed() < DOSSIER_FRESH {
                 return;
             }
         }
-        self.ask_dossier(id.clone(), profiles, 0, cx);
+        self.ask_dossier(id.clone(), profiles, cx);
     }
 
-    /// Asks for the profile, after a wait on every round past the first. A profile still being
-    /// filled in is asked for again, up to `DOSSIER_ROUNDS` times. A failed ask keeps whatever
-    /// profile is already on screen.
+    /// Asks for the profile. A failed ask keeps whatever profile is already on screen.
     fn ask_dossier(
         &mut self,
         id: ItemId,
         profiles: Arc<dyn ArtistProfiles>,
-        round: u32,
         cx: &mut Context<Self>,
     ) {
-        let wait = round_wait(round);
-        self.check = ProfileCheck::Asking;
+        self.failed = false;
         let request = self.io.spawn({
             let id = id.clone();
-            let profiles = profiles.clone();
-            async move {
-                tokio::time::sleep(wait).await;
-                profiles.artist_dossier(id.as_str()).await
-            }
+            async move { profiles.artist_dossier(id.as_str()).await }
         });
         self.dossier_request = Some(request.abort_handle());
         self.dossier_task = Some(cx.spawn(async move |this, cx| {
@@ -383,37 +408,15 @@ impl ArtistDetail {
                 match answered {
                     Ok(Some(dossier)) => {
                         let dossier = Arc::new(dossier);
-                        let pending = dossier.enrichment.is_pending();
-                        if this.dossiers.len() >= DOSSIERS_KEPT
-                            && !this.dossiers.contains_key(&id)
-                            && let Some(oldest) = this
-                                .dossiers
-                                .iter()
-                                .min_by_key(|(_, (read, _))| *read)
-                                .map(|(id, _)| id.clone())
-                        {
-                            this.dossiers.remove(&oldest);
-                        }
-                        this.dossiers
-                            .insert(id.clone(), (Instant::now(), dossier.clone()));
+                        keep(&mut this.dossiers, id.clone(), dossier.clone());
                         this.dossier = Some(dossier.clone());
-                        this.ask_outside(&id, cx);
+                        this.ask_outside(&id, false, cx);
                         this.settle(&id, &dossier, cx);
-                        this.check = ProfileCheck::Idle;
-                        match (pending, round < DOSSIER_ROUNDS, this.shown) {
-                            (false, _, _) => {}
-                            (true, true, true) => this.ask_dossier(id, profiles, round + 1, cx),
-                            (true, true, false) => this.paused = true,
-                            (true, false, _) => this.check = ProfileCheck::Waiting,
-                        }
                     }
-                    Ok(None) => {
-                        this.dossier = None;
-                        this.check = ProfileCheck::Idle;
-                    }
+                    Ok(None) => this.dossier = None,
                     Err(error) => {
                         log::warn!("artist: cannot read the artist's profile: {error:#}");
-                        this.check = ProfileCheck::Failed;
+                        this.failed = true;
                     }
                 }
                 cx.notify();
@@ -422,42 +425,121 @@ impl ArtistDetail {
         }));
     }
 
-    /// Asks for the open artist's profile again at once, past the kept one, after the automatic
-    /// asks failed or ran out. Nothing is asked while another ask is out or the network is gone,
-    /// and a profile still being filled in starts a fresh round of automatic asks.
+    /// Asks for the open artist's profile and their page on their own service again at once,
+    /// past the kept ones, after an ask failed. Nothing is asked while another ask is out or the
+    /// network is gone.
     pub fn check_profile(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.id.clone().filter(|id| !id.is_local()) else {
             return;
         };
-        if self.dossier_request.is_some() || self.artist.is_none() || Network::lost(cx) {
+        let busy = self.dossier_request.is_some() || self.outside_request.is_some();
+        if busy || self.artist.is_none() || Network::lost(cx) {
             return;
         }
-        let Some(profiles) = self
-            .session
-            .read(cx)
-            .features_of(Shelf::of(&id))
-            .get::<dyn ArtistProfiles>()
-        else {
+        let Some(profiles) = self.profiles(&id, cx) else {
             return;
         };
-        self.paused = false;
-        self.ask_dossier(id, profiles, 0, cx);
+        self.ask_dossier(id.clone(), profiles, cx);
+        self.ask_outside(&id, true, cx);
         cx.notify();
     }
 
-    /// Says whether the page is on screen. Hiding it stops the automatic asks for its profile,
-    /// and showing the same artist again takes them up from the first round.
-    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
-        if self.shown == shown {
+    /// Links the open artist to the artist of another service that `link` points at, as the
+    /// owner decides it, and shows that service's page of them once saved. A short link is
+    /// followed first. A link to no artist, or to a service without a public catalog, is turned
+    /// down with a toast, and nothing is linked by name.
+    pub fn link_outside(&mut self, link: String, cx: &mut Context<Self>) {
+        if self.linking.is_some() || !self.id.as_ref().is_some_and(|id| self.can_link_id(id, cx)) {
             return;
         }
-        self.shown = shown;
-        if !shown && self.check == ProfileCheck::Asking && self.dossier_request.is_some() {
-            self.stop_dossier();
-            self.check = ProfileCheck::Idle;
-            self.paused = true;
-            cx.notify();
+        match self.session.read(cx).read_link(&link) {
+            Some((service, Linked::Artist(artist))) => self.save_link(service, artist, cx),
+            Some((service, Linked::Short)) => {
+                let fetch = self.io.spawn(async move { link::follow(&link).await });
+                self.linking = Some(cx.spawn(async move |this, cx| {
+                    let followed = fetch.await.ok().flatten();
+                    this.update(cx, |this, cx| {
+                        this.linking = None;
+                        let found = followed.and_then(|followed| {
+                            let session = this.session.read(cx);
+                            std::iter::once(followed.address.as_str())
+                                .chain(link::addresses(&followed.page))
+                                .find_map(|address| match session.read_link(address)? {
+                                    (of, Linked::Artist(artist)) if of == service => Some(artist),
+                                    _ => None,
+                                })
+                        });
+                        match found {
+                            Some(artist) => this.save_link(service, artist, cx),
+                            None => {
+                                Toasts::show(Outcome::Failed, "toast-artist-link-unreadable", cx)
+                            }
+                        }
+                    })
+                    .ok();
+                }));
+                cx.notify();
+            }
+            _ => Toasts::show(Outcome::Failed, "toast-artist-link-unreadable", cx),
         }
+    }
+
+    fn can_link_id(&self, id: &ItemId, cx: &App) -> bool {
+        self.dossier.is_some() && self.profiles(id, cx).is_some_and(|p| p.links_outside())
+    }
+
+    /// Saves the owner's link of the open artist to `artist` of `service`, then asks for the
+    /// profile again, which now names the link, and for that service's page of the artist.
+    fn save_link(&mut self, service: &'static str, artist: String, cx: &mut Context<Self>) {
+        let (Some(id), Some(dossier)) = (self.id.clone(), self.dossier.clone()) else {
+            return;
+        };
+        let Some(profiles) = self.profiles(&id, cx) else {
+            return;
+        };
+        let public = self
+            .session
+            .read(cx)
+            .catalogs()
+            .iter()
+            .any(|(outside, _)| outside.kind == service);
+        if !public {
+            Toasts::show(Outcome::Failed, "toast-artist-link-unreadable", cx);
+            return;
+        }
+        let source = OutsideArtist {
+            service: service.to_owned(),
+            id: artist,
+        };
+        let request = self.io.spawn({
+            let profiles = profiles.clone();
+            async move { profiles.link_outside(&dossier.id, &source).await }
+        });
+        self.linking = Some(cx.spawn(async move |this, cx| {
+            let saved = join(request).await;
+            this.update(cx, |this, cx| {
+                this.linking = None;
+                match saved {
+                    Ok(()) => {
+                        Toasts::show(Outcome::Done, "toast-artist-linked", cx);
+                        this.dossiers.remove(&id);
+                        if this.answers(&id) {
+                            this.source = None;
+                            this.outside = None;
+                            this.stop_outside();
+                            this.ask_dossier(id, profiles, cx);
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!("artist: cannot link the artist: {error:#}");
+                        Toasts::show(Outcome::Failed, "toast-artist-link-failed", cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
     }
 
     /// Drops the page and fetches it again from the provider, past the catalog cache, so it
@@ -470,7 +552,7 @@ impl ArtistDetail {
         self.dossiers.remove(&id);
         self.id = Some(id.clone());
         self.enrich(&id, cx);
-        self.ask_outside(&id, cx);
+        self.ask_outside(&id, true, cx);
         self.load(id, true, cx);
     }
 
@@ -670,21 +752,18 @@ impl ArtistDetail {
         }
     }
 
-    /// Asks the outside service an artist's id names for the artist's own page, through the
-    /// service's public catalog with no account, so an artist of a song of that service shows
-    /// who they are even before the profile is filled in. Nothing is asked for a credit that
-    /// carried only a name, for a service without a public catalog, offline, or when the
-    /// listener keeps outside catalogs off. A failed ask leaves the page as it is.
-    fn ask_outside(&mut self, id: &ItemId, cx: &mut Context<Self>) {
-        if self.outside.is_some() || self.outside_request.is_some() {
+    /// Asks the outside service the artist is linked to for the artist's own page, through the
+    /// service's public catalog with no account: by the credit's own id for an artist of a song
+    /// of that service, else by a link the profile made for sure, so the page is the same
+    /// however it was opened. A page read before shows at once and is asked again only once
+    /// old, or when `fresh`. Nothing is asked for a credit that carried only a name, for a
+    /// service without a public catalog, offline, or when the listener keeps outside catalogs
+    /// off. A failed ask leaves what is shown.
+    fn ask_outside(&mut self, id: &ItemId, fresh: bool, cx: &mut Context<Self>) {
+        if self.outside_request.is_some() {
             return;
         }
-        let session = self.session.read(cx);
-        let profiles = session
-            .features_of(Shelf::of(id))
-            .get::<dyn ArtistProfiles>();
-        // the credit's own id, else a link the profile made for sure, so a page opened from the
-        // library shows the same as one opened from a song of that service
+        let profiles = self.profiles(id, cx);
         let Some(source) = profiles
             .as_ref()
             .and_then(|profiles| profiles.outside_source(id))
@@ -696,6 +775,17 @@ impl ArtistDetail {
         else {
             return;
         };
+        if !fresh && self.outside.is_some() && self.source.as_ref() == Some(&source) {
+            return;
+        }
+        self.source = Some(source.clone());
+        if let Some((read, kept)) = self.outsides.get(&source) {
+            self.outside = Some(kept.clone());
+            if !fresh && read.elapsed() < DOSSIER_FRESH {
+                return;
+            }
+        }
+        let session = self.session.read(cx);
         if session.local_only() || session.provider_kind() == Some(source.service.as_str()) {
             return;
         }
@@ -710,16 +800,18 @@ impl ArtistDetail {
             self.stopped.outside = true;
             return;
         }
-        let request = self
-            .io
-            .spawn(async move { catalog.artist(&source.id).await });
+        self.outside_failed = false;
+        let request = self.io.spawn({
+            let artist = source.id.clone();
+            async move { catalog.artist(&artist).await }
+        });
         self.outside_request = Some(request.abort_handle());
         let id = id.clone();
         self.outside_task = Some(cx.spawn(async move |this, cx| {
             let answered = join(request).await;
 
             this.update(cx, |this, cx| {
-                if !this.answers(&id) {
+                if !this.answers(&id) || this.source.as_ref() != Some(&source) {
                     return;
                 }
                 this.outside_request = None;
@@ -734,7 +826,7 @@ impl ArtistDetail {
                                     ..Attributed::default()
                                 })
                         };
-                        this.outside = Some(Arc::new(OutsidePage {
+                        let page = Arc::new(OutsidePage {
                             biography: told(artist.biography),
                             portrait: told(artist.cover_large),
                             tracks: artist
@@ -744,10 +836,13 @@ impl ArtistDetail {
                                     outside_song(outside.kind, track, profiles.as_deref())
                                 })
                                 .collect(),
-                        }));
+                        });
+                        keep(&mut this.outsides, source, page.clone());
+                        this.outside = Some(page);
                     }
                     Err(error) => {
-                        log::warn!("artist: cannot read the artist's own page: {error:#}")
+                        log::warn!("artist: cannot read the artist's own page: {error:#}");
+                        this.outside_failed = true;
                     }
                 }
                 cx.notify();
@@ -792,9 +887,6 @@ impl ArtistDetail {
     /// Stops a profile ask that is waiting or out, along with the rounds it would ask again.
     fn stop_dossier(&mut self) {
         self.dossier_task = None;
-        if self.check == ProfileCheck::Asking {
-            self.check = ProfileCheck::Idle;
-        }
         if let Some(request) = self.dossier_request.take() {
             request.abort();
         }
@@ -851,8 +943,8 @@ impl ArtistDetail {
         if stopped.dossier {
             self.enrich(&id, cx);
         }
-        if stopped.outside && self.outside.is_none() {
-            self.ask_outside(&id, cx);
+        if stopped.outside {
+            self.ask_outside(&id, false, cx);
         }
         cx.notify();
     }
@@ -863,9 +955,10 @@ impl ArtistDetail {
         self.release = None;
         self.dossier_task = None;
         self.dossier = None;
-        self.check = ProfileCheck::Idle;
-        self.paused = false;
+        self.failed = false;
+        self.outside_failed = false;
         self.outside = None;
+        self.source = None;
         self.stop_outside();
         for request in [
             self.request.take(),
@@ -889,57 +982,53 @@ impl ArtistDetail {
     }
 }
 
-/// The profile's piece over the artist's own service's, unless the profile's rests on a best
-/// guess and the service has one.
+/// The piece a page shows: the owner's correction, else what the service the artist is linked
+/// to says, else what the profile kept from its earlier sources.
 fn prefer<'a>(
     profile: Option<&'a Attributed>,
     told: Option<&'a Attributed>,
 ) -> Option<&'a Attributed> {
     match (profile, told) {
-        (Some(profile), Some(told)) if profile.tentative => Some(told),
-        (profile, told) => profile.or(told),
+        (Some(profile), _) if profile.owner => Some(profile),
+        (profile, told) => told.or(profile),
     }
 }
 
-/// How long round `round` of the automatic asks for a profile waits before asking: nothing for
-/// the first, then `DOSSIER_WAIT`, doubling each round.
-fn round_wait(round: u32) -> Duration {
-    match round {
-        0 => Duration::ZERO,
-        _ => DOSSIER_WAIT * 2u32.pow(round - 1),
+/// Keeps `value` under `key` with the time it was read, making room by dropping the one read
+/// longest ago once `DOSSIERS_KEPT` are kept.
+fn keep<K: Clone + Eq + std::hash::Hash, V>(kept: &mut HashMap<K, (Instant, V)>, key: K, value: V) {
+    if kept.len() >= DOSSIERS_KEPT
+        && !kept.contains_key(&key)
+        && let Some(oldest) = kept
+            .iter()
+            .min_by_key(|(_, (read, _))| *read)
+            .map(|(key, _)| key.clone())
+    {
+        kept.remove(&oldest);
     }
+    kept.insert(key, (Instant::now(), value));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The automatic asks wait longer each round and all of them together stay near a minute,
-    /// so a profile that never fills in stops being asked for rather than polled forever.
+    /// The owner's correction always wins, the linked service comes next, and what the profile
+    /// kept from earlier sources only fills a gap the service leaves.
     #[test]
-    fn the_automatic_profile_asks_back_off_and_end() {
-        let waits: Vec<_> = (0..=DOSSIER_ROUNDS).map(round_wait).collect();
-        assert!(waits.windows(2).all(|pair| pair[0] < pair[1]));
-        let total: Duration = waits.iter().sum();
-        assert!(total <= Duration::from_secs(90), "{total:?}");
-    }
-
-    /// What the artist's own service says replaces only a best-guess profile, so an owner's
-    /// correction or a confirmed match keeps its place and a wrong guess gives way.
-    #[test]
-    fn the_artists_own_service_beats_only_a_best_guess() {
-        let piece = |source: &str, tentative| Attributed {
+    fn the_owner_then_the_linked_service_then_kept_facts() {
+        let piece = |source: &str, owner| Attributed {
             value: source.to_owned(),
             source: source.to_owned(),
-            tentative,
+            owner,
             ..Attributed::default()
         };
-        let sure = piece("Wikipedia", false);
-        let guess = piece("Wikipedia", true);
+        let owner = piece("Musicat", true);
+        let kept = piece("Wikipedia", false);
         let told = piece("YouTube Music", false);
-        assert_eq!(prefer(Some(&sure), Some(&told)), Some(&sure));
-        assert_eq!(prefer(Some(&guess), Some(&told)), Some(&told));
-        assert_eq!(prefer(Some(&guess), None), Some(&guess));
+        assert_eq!(prefer(Some(&owner), Some(&told)), Some(&owner));
+        assert_eq!(prefer(Some(&kept), Some(&told)), Some(&told));
+        assert_eq!(prefer(Some(&kept), None), Some(&kept));
         assert_eq!(prefer(None, Some(&told)), Some(&told));
     }
 }

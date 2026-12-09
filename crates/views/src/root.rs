@@ -1142,10 +1142,6 @@ impl Root {
         self.screens
             .home
             .update(cx, |view, cx| view.set_visible(home, cx));
-        if let Some(detail) = self.screens.artist_detail.clone() {
-            let artist = matches!(destination, Destination::Artist(_));
-            detail.update(cx, |detail, cx| detail.set_shown(artist, cx));
-        }
         self.follow_settings(&destination, cx);
         if let Destination::Fullscreen = destination {
             self.view = RootView::Fullscreen;

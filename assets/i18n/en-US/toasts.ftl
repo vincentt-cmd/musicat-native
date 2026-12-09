@@ -278,3 +278,6 @@ toast-queue-saved-once = Songs in the queue more than once were saved once, at t
 toast-password-changed = Your password was changed
 
 toast-uploads-finished = Uploads finished
+toast-artist-linked = Artist linked to YouTube Music
+toast-artist-link-failed = Couldn't link the artist
+toast-artist-link-unreadable = That isn't a link to a YouTube Music artist

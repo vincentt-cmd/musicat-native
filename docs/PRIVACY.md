@@ -51,7 +51,11 @@ Such a profile never shows which library songs credit the artist. The same page 
 Music, as a guest without any account, for that artist's own page by YouTube's id for the artist,
 and shows the description, picture and popular songs YouTube gives, credited to YouTube Music. A
 library artist's page asks YouTube Music the same way only when its profile is linked for sure to
-a YouTube artist. An
+a YouTube artist. What YouTube Music answers is kept in memory only while the app runs, so
+going back to the artist shows it at once and nothing of it is written to disk. When the library
+owner links an artist to a YouTube Music page by pasting its link, the app sends the Musicat server
+the artist's profile id and YouTube's id for the artist, and a short link is first fetched from its
+host to see where it points. An
 artist credited without YouTube's id gets no profile, asks YouTube nothing and opens on its name
 alone, so artists who only share a name are never shown as one.
 

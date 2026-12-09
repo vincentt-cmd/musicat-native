@@ -1,10 +1,11 @@
-use anyhow::Result;
+use anyhow::{Context as _, Result};
+
 use async_trait::async_trait;
 use music::features::{
     ArtistDossier, ArtistLink, ArtistProfiles, Attributed, Enrichment, OutsideArtist,
 };
 use music::{Artist, ArtistCatalogue, ArtistRef, ItemId};
-use reqwest::StatusCode;
+use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -138,6 +139,36 @@ impl ArtistProfiles for MusicatClient {
 
     fn outside_source(&self, artist_id: &ItemId) -> Option<OutsideArtist> {
         outside_of(artist_id)
+    }
+
+    fn links_outside(&self) -> bool {
+        self.owner()
+    }
+
+    /// Goes through the project's owner call, which checks the owner again, turns down the
+    /// service's artist on any other profile and keeps every other decision the owner made.
+    async fn link_outside(&self, profile: &str, source: &OutsideArtist) -> Result<()> {
+        if !SERVICES.contains(&source.service.as_str()) {
+            anyhow::bail!("musicat keeps no profiles of {} artists", source.service);
+        }
+        let body = serde_json::json!({
+            "p_artist": profile,
+            "p_source": source.service,
+            "p_source_id": source.id,
+            "p_state": "linked",
+        });
+        let response = self
+            .send(
+                Method::POST,
+                "rpc/artist_set_identity",
+                &[],
+                Some(body),
+                None,
+            )
+            .await
+            .context("cannot link the artist")?;
+        checked(response, "artist link").await?;
+        Ok(())
     }
 }
 
@@ -385,6 +416,7 @@ impl Fact {
             attribution: self.attribution.clone(),
             page: self.source_url.clone().filter(|url| web(url)),
             tentative: guessed || self.tentative,
+            owner: false,
         })
     }
 }
@@ -393,6 +425,7 @@ impl Fact {
 fn own(value: String) -> Attributed {
     Attributed {
         value,
+        owner: true,
         source: crate::NAME.to_owned(),
         ..Attributed::default()
     }

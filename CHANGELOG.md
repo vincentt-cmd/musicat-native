@@ -13,9 +13,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Artist names on YouTube Music songs are links: in the player, the queue, search and Musicat playlists they open the artist's page in Musicat at once, with what Musicat knows about them filling in after.
 - Two different artists with the same name get pages of their own once the library owner tells them apart, and each page lists only that artist's songs.
 - When Musicat could only make a best guess at which artist a page is about, the page says so beside the biography and the details.
-- The page of a YouTube Music song's artist opens with YouTube Music's own description, picture and popular songs, credited to YouTube Music, while Musicat looks up the rest.
+- The page of a YouTube Music song's artist opens with YouTube Music's own description, picture and popular songs, credited to YouTube Music, as soon as it opens.
 - An artist opened from a YouTube Music song lands on the same Musicat page as from your library once Musicat knows for sure they are the same artist, with the same picture either way.
-- While Musicat is still looking an artist up, the page keeps checking for a minute and fills in on its own, then says it is still looking, or that the check failed, with a button to check again.
+- An artist's page takes its biography, picture and songs from the artist's YouTube Music page once the artist is linked to it, and says so in a line when no YouTube Music page is linked or the profile could not be loaded, with Retry.
+- The library owner can link an artist to their YouTube Music page by pasting its link, and the owner's own corrections still come first.
 - Close a running Musicat from the command line with `quit`, which saves your queue and settings just like Quit in the app.
 - Settings → About shows the commit an installed Musicat build was made from beside its version, so two builds of the same version can be told apart.
 - Choose Musicat's streaming quality from the Streaming quality menu under Settings → Playback: Low, Normal, High or Very high (Opus at 32, 96, 160 or 320 kbps) to use less data, or Original, the file as uploaded, which stays the default. A song without a copy at your level plays the nearest one it has, or the original file.

@@ -26,6 +26,7 @@ use ui::{
 
 use crate::chrome::tools;
 use crate::chrome::{Tool, Toolbar, Tooled};
+use crate::screens::artist_link::ArtistLinkDialog;
 use crate::shared::about::{AboutArtist, about_modal, credit_line};
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards::{self, ReleaseFilter};
@@ -100,6 +101,15 @@ const BANNER_SHADE: f32 = 0.85;
 /// The blur over a portrait standing in for a missing banner, enough to leave only its colours.
 const BANNER_WASH: Pixels = px(48.);
 
+/// What the button under the about card's status does.
+#[derive(Clone, Copy)]
+enum Again {
+    /// Asks for the profile again after an ask failed.
+    Retry,
+    /// Opens the owner's dialog for linking the artist to their page on another service.
+    Link,
+}
+
 /// The popular tracks the list can expand to. The table caps how many show, after sorting, so
 /// the collapsed list is the head of the expanded one.
 struct ArtistTracks {
@@ -135,6 +145,8 @@ pub(crate) struct ArtistView {
     scrollbar: Entity<Scrollbar>,
     about_bar: Entity<Scrollbar>,
     about_open: bool,
+    /// The owner's dialog for linking the artist to their page on another service.
+    link_dialog: Entity<ArtistLinkDialog>,
     favorites_open: bool,
     table: Entity<TableState<TrackSource>>,
     /// How many popular tracks the list shows, `LISTED` or `LISTED_MAX`.
@@ -280,6 +292,8 @@ impl ArtistView {
         })
         .detach();
 
+        let link_dialog = cx.new(|cx| ArtistLinkDialog::new(detail.clone(), cx));
+        cx.observe(&link_dialog, |_, _, cx| cx.notify()).detach();
         let me = cx.entity();
         let toolbar = Toolbar::tooled(&me, cx);
         let cover_viewer = cx.new(CoverViewer::new);
@@ -300,6 +314,7 @@ impl ArtistView {
             scrollbar,
             about_bar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
             about_open: false,
+            link_dialog,
             favorites_open: false,
             table,
             shown: LISTED,
@@ -1194,7 +1209,6 @@ impl ArtistView {
     fn about(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let detail = self.detail.read(cx);
         let artist = detail.artist()?;
-        let dossier = detail.dossier();
         let profiled = detail.biography();
         let biography = artist
             .biography
@@ -1206,20 +1220,22 @@ impl ArtistView {
         // Say so when what the card shows from the profile came through a best-guess match.
         let guessed = portrait.is_some_and(|portrait| portrait.tentative)
             || (artist.biography.is_none() && profiled.is_some_and(|bio| bio.tentative));
-        let pending = dossier.is_some_and(|dossier| dossier.enrichment.is_pending());
-        // Once the automatic asks have stopped, the card says why and offers to ask again, which
-        // only means something while there is a network to ask over.
+        // With no biography to show, the card says why in a line: still on its way, the ask
+        // failed, or the artist is linked to no public profile. Asking again only means
+        // something while there is a network to ask over, and linking is the owner's.
         let lost = Network::lost(cx);
-        let (status, again) = match detail.profile_check() {
-            ProfileCheck::Failed if !lost && (pending || dossier.is_none()) => (
+        let owner = detail.can_link(cx) && !detail.is_linking();
+        let (status, again) = match detail.profile_check(cx) {
+            ProfileCheck::Asking => (Some(t!("artist-about-looking")), None),
+            ProfileCheck::Failed => (
                 Some(t!("artist-about-failed")),
-                Some(t!("artist-about-retry")),
+                (!lost).then(|| (t!("artist-about-retry"), Again::Retry)),
             ),
-            ProfileCheck::Waiting if !lost && pending => (
-                Some(t!("artist-about-waiting")),
-                Some(t!("artist-about-check-again")),
+            ProfileCheck::Unlinked => (
+                Some(t!("artist-about-unlinked")),
+                owner.then(|| (t!("artist-link-open"), Again::Link)),
             ),
-            _ => (pending.then(|| t!("artist-about-looking")), None),
+            ProfileCheck::Settled => (None, None),
         };
         let card = AboutArtist::new("artist-about", detail.title()?.to_owned())
             .cover(cover)
@@ -1231,11 +1247,15 @@ impl ArtistView {
                     .flatten(),
             )
             .status(status)
-            .when_some(again, |card, again| {
+            .when_some(again, |card, (label, again)| {
                 let detail = self.detail.clone();
-                card.again(again, move |_, _, cx| {
+                let dialog = self.link_dialog.clone();
+                card.again(label, move |_, _, cx| {
                     cx.stop_propagation();
-                    detail.update(cx, |detail, cx| detail.check_profile(cx));
+                    match again {
+                        Again::Retry => detail.update(cx, |detail, cx| detail.check_profile(cx)),
+                        Again::Link => dialog.update(cx, |dialog, cx| dialog.show(cx)),
+                    }
                 })
             })
             .note(guessed.then(|| t!("artist-about-tentative")))
@@ -1250,6 +1270,10 @@ impl ArtistView {
 
     /// Closes the open artist dialog and says whether one was dismissed.
     pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.link_dialog.read(cx).is_open() {
+            self.link_dialog.update(cx, |dialog, cx| dialog.hide(cx));
+            return true;
+        }
         if self.favorites_open {
             self.favorites_open = false;
             cx.notify();
@@ -1304,6 +1328,18 @@ impl ArtistView {
                     )
                 },
             )
+            .when(detail.can_link(cx) && !detail.is_linking(), |modal| {
+                modal.action(
+                    Button::new("artist-about-link")
+                        .label(t!("artist-link-open"))
+                        .outline()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.about_open = false;
+                            this.link_dialog.update(cx, |dialog, cx| dialog.show(cx));
+                            cx.notify();
+                        })),
+                )
+            })
             .action(
                 Button::new("artist-about-close")
                     .label(t!("common-dismiss"))
@@ -1498,6 +1534,7 @@ impl Render for ArtistView {
             .child(page)
             .when_some(track_menu, |this, menu| this.child(menu))
             .children(self.about_dialog(cx))
+            .child(self.link_dialog.clone())
             .children(self.favorites_dialog(window, cx))
             .child(self.cover_viewer.clone())
             .into_any_element()

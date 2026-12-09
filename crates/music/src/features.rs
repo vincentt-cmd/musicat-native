@@ -477,11 +477,22 @@ pub trait ArtistProfiles: Send + Sync {
     /// minted with that service's own id for the artist. A credit that carried only a name
     /// answers `None`, so nothing is looked up for whoever else shares the name.
     fn outside_source(&self, artist_id: &ItemId) -> Option<OutsideArtist>;
+
+    /// Whether this account may link the provider's artists to artists of other services,
+    /// which only the library's owner may. It decides only what is offered: the provider checks
+    /// again on every change.
+    fn links_outside(&self) -> bool;
+
+    /// Links the artist whose profile id is `profile` to `source` for sure, as the owner
+    /// decides it, so its page shows what that service says of the artist. The service's artist
+    /// moves off any other profile it was linked to, and a link the owner turned down stays down
+    /// for every other artist.
+    async fn link_outside(&self, profile: &str, source: &OutsideArtist) -> Result<()>;
 }
 
 /// An artist of an outside service's public catalog: the service's kind, the same for each of
 /// its accounts, and the service's own id for the artist.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OutsideArtist {
     pub service: String,
     pub id: String,
@@ -530,6 +541,8 @@ pub struct Attributed {
     /// The value came through a best-guess match of the artist, so it may be about another
     /// artist of the same name. A correction the provider's owner made never is.
     pub tentative: bool,
+    /// The provider's owner set the value by hand, so it wins over what any source says.
+    pub owner: bool,
 }
 
 /// A page about the artist elsewhere. `kind` is the source's word for it, such as `official`.
