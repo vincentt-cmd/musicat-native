@@ -20,6 +20,13 @@ email and password.
 The Musicat server is run by the library's owner on Supabase. It is the only place a private
 upload's details go.
 
+Opening a Musicat artist asks the Musicat server for that artist's profile. The server, not the app,
+may then look the artist up on MusicBrainz, Wikidata, Wikipedia and Wikimedia Commons to fill the
+profile in. Those services receive only the artist's name and their own ids for the artist, never
+song or album titles or who is listening. An artist is looked up only when one of its songs is
+shared, or when the owner allowed outside lookups for its private songs, and the owner can turn the
+lookups off.
+
 ## Search
 
 A search looks in the Musicat library, which the app keeps on the device, so the query itself goes

@@ -32,7 +32,7 @@ const TOKEN_MARGIN: i64 = 60;
 /// What an album or artist id starts with. Musicat keeps neither as a row, so both are made
 /// from the names its tracks carry.
 const ALBUM: &str = "al:";
-const ARTIST: &str = "ar:";
+pub(crate) const ARTIST: &str = "ar:";
 /// What parts the artist from the album in an album id.
 const PART: char = '\u{1f}';
 
@@ -433,10 +433,19 @@ impl MusicatClient {
     /// Calls the `media` function with `body`, the one endpoint Musicat's clients ask for
     /// links and lyrics.
     pub(crate) async fn media(&self, body: serde_json::Value) -> Result<reqwest::Response> {
+        self.function("media", body).await
+    }
+
+    /// Calls the project's edge function `name` with `body`, as this account.
+    pub(crate) async fn function(
+        &self,
+        name: &str,
+        body: serde_json::Value,
+    ) -> Result<reqwest::Response> {
         let token = self.token().await?;
         self.0
             .http
-            .post(format!("{}/functions/v1/media", self.0.server))
+            .post(format!("{}/functions/v1/{name}", self.0.server))
             .header(APIKEY, &self.0.key)
             .header(AUTHORIZATION, format!("Bearer {token}"))
             .json(&body)
@@ -561,13 +570,23 @@ impl MusicatClient {
     pub(crate) fn track_of(&self, row: &Row) -> Track {
         let artist = row.artist.clone().unwrap_or_default();
         let album_artist = row.album_artist();
+        // The artist link opens the song's own artist, so a compilation's song does not open
+        // "Various Artists". A credit that starts with the album artist, as "A feat. B" on A's
+        // album does, opens the album artist, whose page holds the song.
+        let page = match artist
+            .to_lowercase()
+            .starts_with(&album_artist.to_lowercase())
+        {
+            true => album_artist.clone(),
+            false => artist.clone(),
+        };
         Track {
             id: Some(TrackId::Provider(row.id.clone())),
             name: row.title.clone().unwrap_or_default(),
             playable: true,
             artist_refs: vec![ArtistRef {
                 name: artist.clone(),
-                id: Some(ItemId::provider(format!("{ARTIST}{album_artist}"))),
+                id: (!page.trim().is_empty()).then(|| ItemId::provider(format!("{ARTIST}{page}"))),
                 channel: false,
             }]
             .into(),

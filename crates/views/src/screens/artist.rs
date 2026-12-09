@@ -13,7 +13,7 @@ use crate::chrome::Chrome;
 use crate::shared::blend::Joined;
 use crate::shared::format;
 use i18n::t;
-use music::features::Playcounts;
+use music::features::{ArtistDossier, Attributed, Enrichment, Playcounts};
 use music::{ItemId, MediaKind, SavedArtist, Track};
 use state::{AppSettings, ArtistDetail, Origin, Playback, Shelf, Sonora};
 use ui::ActiveTheme as _;
@@ -26,7 +26,7 @@ use ui::{
 
 use crate::chrome::tools;
 use crate::chrome::{Tool, Toolbar, Tooled};
-use crate::shared::about::{AboutArtist, about_modal};
+use crate::shared::about::{AboutArtist, about_modal, credit_line};
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards::{self, ReleaseFilter};
 use crate::shared::countdown;
@@ -1182,10 +1182,36 @@ impl ArtistView {
     }
 
     fn about(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let artist = self.detail.read(cx).artist()?;
+        let detail = self.detail.read(cx);
+        let artist = detail.artist()?;
+        let dossier = detail.dossier();
+        let profiled = dossier.and_then(|dossier| dossier.biography.as_ref());
+        let biography = artist
+            .biography
+            .clone()
+            .or_else(|| profiled.map(|biography| biography.value.clone()));
+        // The profile's portrait is of the artist, where the songs only lend a cover.
+        let cover = dossier
+            .and_then(|dossier| dossier.portrait.as_ref())
+            .map(|portrait| portrait.value.clone())
+            .or_else(|| artist.cover_large.clone());
+        let looking = dossier.is_some_and(|dossier| {
+            matches!(
+                dossier.enrichment,
+                Enrichment::Pending | Enrichment::Retrying
+            )
+        });
         let card = AboutArtist::new("artist-about", artist.name.clone())
-            .cover(artist.cover_large.clone())
-            .biography(artist.biography.clone())
+            .cover(cover)
+            .credit(
+                artist
+                    .biography
+                    .is_none()
+                    .then(|| profiled.map(biography_credit))
+                    .flatten(),
+            )
+            .status(looking.then(|| t!("artist-about-looking")))
+            .biography(biography)
             .on_open(cx.listener(|this, _, _, cx| {
                 this.about_open = true;
                 cx.notify();
@@ -1213,15 +1239,42 @@ impl ArtistView {
         if !self.about_open {
             return None;
         }
-        let artist = self.detail.read(cx).artist()?;
+        let detail = self.detail.read(cx);
+        let artist = detail.artist()?;
+        let dossier = detail.dossier();
+        let profiled = artist
+            .biography
+            .is_none()
+            .then(|| dossier.and_then(|dossier| dossier.biography.as_ref()))
+            .flatten();
+        let biography = artist
+            .biography
+            .clone()
+            .or_else(|| profiled.map(|biography| biography.value.clone()));
 
         Some(
             about_modal(
                 artist.name.clone().into(),
-                artist.biography.clone(),
+                biography,
                 None,
                 &self.about_bar,
                 cx,
+            )
+            .when_some(dossier, |modal, dossier| {
+                modal.child(profile_details(dossier, profiled, cx))
+            })
+            .when_some(
+                profiled.and_then(|biography| {
+                    Some((biography.source.clone(), biography.page.clone()?))
+                }),
+                |modal, (source, page)| {
+                    modal.action(
+                        Button::new("artist-about-source")
+                            .label(t!("artist-about-source", source = source))
+                            .outline()
+                            .on_click(move |_, _, cx| cx.open_url(&page)),
+                    )
+                },
             )
             .action(
                 Button::new("artist-about-close")
@@ -1447,5 +1500,123 @@ fn chevron(expanded: bool) -> &'static str {
     match expanded {
         true => "icons/chevron-up.svg",
         false => "icons/chevron-down.svg",
+    }
+}
+
+/// The credit a biography's licence asks for: its source, and the licence when it names one.
+fn biography_credit(biography: &Attributed) -> SharedString {
+    match &biography.license {
+        Some(license) => t!(
+            "artist-about-credit-license",
+            source = biography.source.clone(),
+            license = license.clone()
+        ),
+        None => t!("artist-about-credit", source = biography.source.clone()),
+    }
+}
+
+/// What the profile adds under the biography in the About dialog: who the biography and the
+/// portrait come from under which licence, the artist's kind, place and years, and its pages
+/// elsewhere.
+fn profile_details(
+    dossier: &ArtistDossier,
+    biography: Option<&Attributed>,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let facts: Vec<String> = [
+        dossier.kind.clone(),
+        dossier.area.clone(),
+        dossier.active.as_ref().map(|(begin, end)| match end {
+            Some(end) => format!("{begin} – {end}"),
+            None => begin.clone(),
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let portrait = dossier
+        .portrait
+        .as_ref()
+        .filter(|portrait| portrait.license.is_some());
+    let count = dossier.links.len();
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .pt(theme.metrics.pad)
+        .when(!facts.is_empty(), |this| {
+            this.child(credit_line(
+                "artist-about-facts",
+                facts.join(" · ").into(),
+                cx,
+            ))
+        })
+        .when_some(biography, |this, biography| {
+            this.child(credit_line(
+                "artist-about-bio-credit",
+                biography_credit(biography),
+                cx,
+            ))
+        })
+        .when_some(portrait, |this, portrait| {
+            this.child(credit_line(
+                "artist-about-portrait-credit",
+                t!(
+                    "artist-about-portrait-credit",
+                    author = portrait
+                        .attribution
+                        .clone()
+                        .unwrap_or_else(|| portrait.source.clone()),
+                    license = portrait.license.clone().unwrap_or_default(),
+                    source = portrait.source.clone()
+                ),
+                cx,
+            ))
+        })
+        .when(count > 0, |this| {
+            this.child(
+                div()
+                    .id("artist-about-links")
+                    .role(Role::List)
+                    .aria_label(t!("artist-about-links"))
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(dossier.links.iter().enumerate().map(|(at, link)| {
+                        let url = link.url.clone();
+                        div()
+                            .id(("artist-about-link-item", at))
+                            .role(Role::ListItem)
+                            .aria_position_in_set(at + 1)
+                            .aria_size_of_set(count)
+                            .child(
+                                Button::new(("artist-about-link", at))
+                                    .label(link_label(&link.kind, &link.url))
+                                    .ghost()
+                                    .small()
+                                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                            )
+                    })),
+            )
+        })
+        .into_any_element()
+}
+
+/// A link's name on its button: the kind of page when the source says it, its host otherwise.
+fn link_label(kind: &str, url: &str) -> SharedString {
+    match kind {
+        "official" => t!("artist-link-official"),
+        "bandcamp" => t!("artist-link-bandcamp"),
+        "soundcloud" => t!("artist-link-soundcloud"),
+        "youtube" => t!("artist-link-youtube"),
+        _ => url
+            .split("://")
+            .nth(1)
+            .and_then(|rest| rest.split('/').next())
+            .map(|host| host.trim_start_matches("www.").to_owned())
+            .unwrap_or_default()
+            .into(),
     }
 }

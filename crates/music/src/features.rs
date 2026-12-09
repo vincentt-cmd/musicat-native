@@ -458,6 +458,81 @@ pub trait AccountSecurity: Send + Sync {
     async fn revoke(&self) -> Result<()>;
 }
 
+/// The provider keeps a profile of each of its artists apart from the songs, filled in the
+/// background from outside sources. A page shows what the songs already say at once and the
+/// profile once it lands.
+#[async_trait]
+pub trait ArtistProfiles: Send + Sync {
+    /// The profile of the artist with the provider's `artist_id`, as far as it is known now, or
+    /// `None` when the provider keeps none for it. Asking also tells the provider someone is
+    /// looking, so it may hurry the rest: ask again while [`Enrichment::is_pending`].
+    async fn artist_dossier(&self, artist_id: &str) -> Result<Option<ArtistDossier>>;
+}
+
+/// What a provider knows about one artist beyond its songs. Every piece names where it came
+/// from, so a page can credit it the way its licence asks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ArtistDossier {
+    /// The provider's stable id of the artist, which outlives renames and corrections.
+    pub id: String,
+    pub name: String,
+    pub enrichment: Enrichment,
+    pub biography: Option<Attributed>,
+    /// A portrait address, credited to its author under its licence.
+    pub portrait: Option<Attributed>,
+    /// What kind of artist it is (a person, a group), as the source words it.
+    pub kind: Option<String>,
+    pub area: Option<String>,
+    /// When the artist began and, when it has, stopped, as dates or years.
+    pub active: Option<(String, Option<String>)>,
+    pub links: Vec<ArtistLink>,
+}
+
+/// A text or address from a named source, with what the source asks a page to show beside it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Attributed {
+    pub value: String,
+    /// The source's name as shown, such as `Wikipedia`.
+    pub source: String,
+    pub license: Option<String>,
+    /// Who to credit, as the source words it.
+    pub attribution: Option<String>,
+    /// The page the value was read from, which a credit links to.
+    pub page: Option<String>,
+}
+
+/// A page about the artist elsewhere. `kind` is the source's word for it, such as `official`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ArtistLink {
+    pub kind: String,
+    pub url: String,
+}
+
+/// How far a provider got filling in a profile.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Enrichment {
+    /// Nothing has been asked yet, or the provider does not say.
+    #[default]
+    Unknown,
+    /// Waiting for its turn, or being looked up now.
+    Pending,
+    /// A source could not be reached; it will be asked again later.
+    Retrying,
+    /// Looked up. What was found is in the profile.
+    Done,
+    /// No source knows the artist, or none could tell which artist it is. Not asked again soon.
+    Missing,
+    /// The owner turned lookups off, or this artist may not be named to outside sources.
+    Off,
+}
+
+impl Enrichment {
+    /// Whether asking again soon may bring more.
+    pub fn is_pending(self) -> bool {
+        matches!(self, Self::Pending)
+    }
+}
+
 /// The provider is a public streaming service, so a scrobbled listen can name the service and
 /// link to the track's page. A library of the listener's own, on disk or on their own server,
 /// leaves it out, since ListenBrainz asks that such a listen name no service.
@@ -505,6 +580,7 @@ impl Feature for dyn LibrarySharing {}
 impl Feature for dyn AiMarks {}
 impl Feature for dyn Invites {}
 impl Feature for dyn AccountSecurity {}
+impl Feature for dyn ArtistProfiles {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}

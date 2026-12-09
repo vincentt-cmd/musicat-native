@@ -27,6 +27,8 @@ pub(crate) struct AboutArtist {
     name: SharedString,
     cover: Option<String>,
     biography: Option<String>,
+    credit: Option<SharedString>,
+    status: Option<SharedString>,
     on_open: Option<Open>,
 }
 
@@ -37,8 +39,22 @@ impl AboutArtist {
             name: name.into(),
             cover: None,
             biography: None,
+            credit: None,
+            status: None,
             on_open: None,
         }
+    }
+
+    /// Who the biography comes from, as its licence asks to be shown beneath it.
+    pub(crate) fn credit(mut self, credit: Option<SharedString>) -> Self {
+        self.credit = credit;
+        self
+    }
+
+    /// What shows instead of the fallback while there is no biography yet but one may come.
+    pub(crate) fn status(mut self, status: Option<SharedString>) -> Self {
+        self.status = status;
+        self
     }
 
     pub(crate) fn cover(mut self, cover: Option<String>) -> Self {
@@ -65,7 +81,11 @@ impl RenderOnce for AboutArtist {
         let theme = *cx.theme();
         let pressable = self.on_open.is_some();
         let name = self.name.clone();
-        let about = blurb(self.biography);
+        let about = match (&self.biography, self.status) {
+            (None, Some(status)) => status,
+            _ => blurb(self.biography),
+        };
+        let credit = self.credit;
 
         div()
             .id(self.id)
@@ -107,9 +127,30 @@ impl RenderOnce for AboutArtist {
                             .text_ellipsis()
                             .text_color(theme.muted_foreground)
                             .child(about),
-                    ),
+                    )
+                    .when_some(credit, |this, credit| {
+                        this.child(credit_line("artist-about-credit", credit, cx))
+                    }),
             )
     }
+}
+
+/// A source and licence credit in the small muted style, read out as it is shown.
+pub(crate) fn credit_line(
+    id: impl Into<gpui::ElementId>,
+    credit: SharedString,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.theme();
+    div()
+        .id(id)
+        .role(Role::Label)
+        .aria_label(credit.clone())
+        .min_w_0()
+        .truncate()
+        .text_size(theme.text(ui::Text::Small))
+        .text_color(theme.muted_foreground)
+        .child(credit)
 }
 
 pub(crate) fn about_modal(

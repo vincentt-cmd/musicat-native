@@ -1,11 +1,23 @@
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui::{Context, Entity, EventEmitter, Task};
+use music::features::{ArtistDossier, ArtistProfiles};
 use music::{Album, Artist, ArtistCatalogue, ItemId, Track};
 use tokio::task::AbortHandle;
 
 use crate::catalog::album_release_ended;
 use crate::{Io, Library, LibraryEvent, Session, SessionEvent, Shelf, join};
+
+/// How long a kept artist profile is shown without asking the provider again.
+const DOSSIER_FRESH: Duration = Duration::from_secs(10 * 60);
+/// How many times a profile the provider is still filling in is asked for again while its page
+/// stays open, the first after `DOSSIER_WAIT` and each later one after twice the wait before.
+const DOSSIER_ROUNDS: u32 = 5;
+const DOSSIER_WAIT: Duration = Duration::from_secs(2);
+/// How many artists' profiles are kept for going back to them.
+const DOSSIERS_KEPT: usize = 64;
 
 /// Signals that a local artist no longer has a page after the library changes.
 pub enum ArtistDetailEvent {
@@ -27,6 +39,14 @@ pub struct ArtistDetail {
     filling_request: Option<AbortHandle>,
     /// The quiet reload of the page once the countdown of its upcoming release ends.
     release: Option<Task<()>>,
+    /// The provider's own profile of the artist, for a provider that keeps one, filled in
+    /// beside the overview and never holding it up.
+    dossier: Option<Arc<ArtistDossier>>,
+    dossier_task: Option<Task<()>>,
+    dossier_request: Option<AbortHandle>,
+    /// Profiles already read, by artist, and when, so going back to an artist shows its profile
+    /// at once. Dropped whenever the account changes.
+    dossiers: HashMap<ItemId, (Instant, Arc<ArtistDossier>)>,
 }
 
 impl EventEmitter<ArtistDetailEvent> for ArtistDetail {}
@@ -40,12 +60,14 @@ impl ArtistDetail {
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn => {
+                this.dossiers.clear();
                 if let Some(id) = this.id.clone().filter(|id| !id.is_local()) {
                     this.clear();
                     this.open(&id, cx);
                 }
             }
             SessionEvent::SignedOut => {
+                this.dossiers.clear();
                 if !this.id.as_ref().is_some_and(ItemId::is_local) {
                     this.clear();
                     cx.notify();
@@ -92,7 +114,16 @@ impl ArtistDetail {
             fill: None,
             filling_request: None,
             release: None,
+            dossier: None,
+            dossier_task: None,
+            dossier_request: None,
+            dossiers: HashMap::new(),
         }
+    }
+
+    /// The provider's own profile of the open artist, once it has answered.
+    pub fn dossier(&self) -> Option<&ArtistDossier> {
+        self.dossier.as_deref()
     }
 
     pub fn artist(&self) -> Option<&Artist> {
@@ -153,6 +184,7 @@ impl ArtistDetail {
             cx.notify();
             return;
         };
+        self.enrich(id, cx);
         if let Some(artist) = catalog.peek_artist(id.as_str()) {
             self.artist = Some(artist);
             let id = id.to_owned();
@@ -163,6 +195,87 @@ impl ArtistDetail {
         self.load(id.to_owned(), false, cx);
     }
 
+    /// Shows the kept profile of the artist at once and asks the provider for it when it keeps
+    /// profiles and the kept one is old or still being filled in.
+    fn enrich(&mut self, id: &ItemId, cx: &mut Context<Self>) {
+        let Some(profiles) = self
+            .session
+            .read(cx)
+            .features_of(Shelf::of(id))
+            .get::<dyn ArtistProfiles>()
+        else {
+            return;
+        };
+        if let Some((read, kept)) = self.dossiers.get(id) {
+            self.dossier = Some(kept.clone());
+            if read.elapsed() < DOSSIER_FRESH && !kept.enrichment.is_pending() {
+                return;
+            }
+        }
+        self.ask_dossier(id.clone(), profiles, 0, cx);
+    }
+
+    /// Asks for the profile, after a wait on every round past the first. A profile still being
+    /// filled in is asked for again, up to `DOSSIER_ROUNDS` times. A failed ask keeps whatever
+    /// profile is already on screen.
+    fn ask_dossier(
+        &mut self,
+        id: ItemId,
+        profiles: Arc<dyn ArtistProfiles>,
+        round: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let wait = match round {
+            0 => Duration::ZERO,
+            _ => DOSSIER_WAIT * 2u32.pow(round - 1),
+        };
+        let request = self.io.spawn({
+            let id = id.clone();
+            let profiles = profiles.clone();
+            async move {
+                tokio::time::sleep(wait).await;
+                profiles.artist_dossier(id.as_str()).await
+            }
+        });
+        self.dossier_request = Some(request.abort_handle());
+        self.dossier_task = Some(cx.spawn(async move |this, cx| {
+            let answered = join(request).await;
+
+            this.update(cx, |this, cx| {
+                if this.id.as_ref() != Some(&id) {
+                    return;
+                }
+                this.dossier_request = None;
+                match answered {
+                    Ok(Some(dossier)) => {
+                        let dossier = Arc::new(dossier);
+                        let pending = dossier.enrichment.is_pending();
+                        if this.dossiers.len() >= DOSSIERS_KEPT
+                            && !this.dossiers.contains_key(&id)
+                            && let Some(oldest) = this
+                                .dossiers
+                                .iter()
+                                .min_by_key(|(_, (read, _))| *read)
+                                .map(|(id, _)| id.clone())
+                        {
+                            this.dossiers.remove(&oldest);
+                        }
+                        this.dossiers
+                            .insert(id.clone(), (Instant::now(), dossier.clone()));
+                        this.dossier = Some(dossier);
+                        if pending && round < DOSSIER_ROUNDS {
+                            this.ask_dossier(id, profiles, round + 1, cx);
+                        }
+                    }
+                    Ok(None) => this.dossier = None,
+                    Err(error) => log::warn!("artist: cannot read the artist's profile: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     /// Drops the page and fetches it again from the provider, past the catalog cache, so it
     /// shows its loading state until the new overview lands.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -170,7 +283,9 @@ impl ArtistDetail {
             return;
         };
         self.clear();
+        self.dossiers.remove(&id);
         self.id = Some(id.clone());
+        self.enrich(&id, cx);
         self.load(id, true, cx);
     }
 
@@ -373,9 +488,15 @@ impl ArtistDetail {
         self.task = None;
         self.fill = None;
         self.release = None;
-        for request in [self.request.take(), self.filling_request.take()]
-            .into_iter()
-            .flatten()
+        self.dossier_task = None;
+        self.dossier = None;
+        for request in [
+            self.request.take(),
+            self.filling_request.take(),
+            self.dossier_request.take(),
+        ]
+        .into_iter()
+        .flatten()
         {
             request.abort();
         }

@@ -291,6 +291,16 @@ song-clean = Clean
 artist-about = About the artist
 artist-about-fallback = Explore the artist's popular songs and releases.
 artist-about-open = Go to artist
+artist-about-looking = Looking up more about this artist…
+artist-about-credit = From { $source }
+artist-about-credit-license = From { $source } · { $license }
+artist-about-portrait-credit = Photo: { $author } · { $license } · { $source }
+artist-about-source = Read on { $source }
+artist-about-links = Elsewhere
+artist-link-official = Official site
+artist-link-bandcamp = Bandcamp
+artist-link-soundcloud = SoundCloud
+artist-link-youtube = YouTube
 song-copyright = © { $notice }
 track-row-name = { $title } by { $artists }
 
