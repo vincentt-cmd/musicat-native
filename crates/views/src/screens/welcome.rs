@@ -98,7 +98,11 @@ impl WelcomeView {
             code,
             name,
             signed_here: false,
-            scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
+            scrollbar: cx.new(|_| {
+                Scrollbar::new(ScrollHandle::new())
+                    .watching(id)
+                    .labelled("welcome-scroll")
+            }),
         }
     }
 

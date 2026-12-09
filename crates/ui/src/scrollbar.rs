@@ -193,6 +193,8 @@ pub struct Scrollbar {
     /// The part of the offset `quantize` rounded off, which the next frame adds back so motion
     /// smaller than a device pixel per frame still adds up.
     remainder: Slot<Pixels>,
+    /// The Fluent key of the name a screen reader gives the bar, resolved at render.
+    label: Option<&'static str>,
 }
 
 impl Scrollbar {
@@ -222,7 +224,14 @@ impl Scrollbar {
             nudges: 0,
             middle_scroll: None,
             remainder: Slot::new(Pixels::ZERO),
+            label: None,
         }
+    }
+
+    /// Names the bar for screen readers by the Fluent key of what it scrolls.
+    pub fn labelled(mut self, key: &'static str) -> Self {
+        self.label = Some(key);
+        self
     }
 
     pub fn inset() -> Self {
@@ -831,6 +840,7 @@ impl Render for Scrollbar {
             // collide the moment two bars share a parent.
             .id(("scrollbar", cx.entity_id()))
             .role(gpui::accesskit::Role::ScrollBar)
+            .when_some(self.label, |bar, key| bar.aria_label(i18n::translate(key)))
             .aria_orientation(gpui::accesskit::Orientation::Vertical)
             .aria_numeric_value(f64::from(progress))
             .aria_min_numeric_value(0.)
