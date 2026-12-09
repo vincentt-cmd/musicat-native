@@ -7,7 +7,7 @@ Inputs: [the synthesis](architecture-synthesis.md) and the six reports it summar
 ([recording identity](recording-identity.md), [local-first sync](local-first-sync.md),
 [backend architecture](backend-architecture.md), [recommendations](recommendations.md),
 [Listen Together](listen-together.md), [audio playback](audio-playback.md)), read against the
-records in [decisions/](../decisions/README.md), the [roadmap](../ROADMAP.md), the product
+records in [decisions/](../decisions/README.md), the [roadmap](architecture-review-roadmap.md), the product
 backlog on PR #10 and the code.
 
 ## 1. How to read the status words
@@ -226,9 +226,9 @@ Raised by this reconciliation (all four answered on December 7; see section 8.1)
 ## 7. What this changes in the docs
 
 - The research is preserved unchanged under `docs/research/`.
-- [ROADMAP](../ROADMAP.md) gains a long-term section with a status per track, and its product
+- [ROADMAP](architecture-review-roadmap.md) gains a long-term section with a status per track, and its product
   rows are brought up to date with PRs #7, #9, #10 and #11.
-- [PROGRESS](../PROGRESS.md) gains an entry.
+- [PROGRESS](architecture-review-progress.md) gains an entry.
 - No record's status changes. The records index points here.
 - Later the same day: the owner's decisions and the follow-up findings are in section 8, and the
   roadmap reflects them.

@@ -20,7 +20,8 @@ Read the relevant documents before planning or implementation. These are dated r
 | [Federated search benchmark design](search/federated-search-benchmark.md) | Provider concurrency, progressive results, cancellation, dedupe, timeouts, failure isolation |
 | [Multi-provider search](search/multi-provider-search.md) | What Sonora's provider abstraction needs for concurrent, progressive search |
 | [SoundCloud branch review](soundcloud-branch.md) | Upstream's unmerged SoundCloud provider and its compatibility |
-| [Reconciliation plan](reconciliation-plan.md) | Safe order for the open PRs and divergent branches |
+| [Reconciliation plan](reconciliation-plan.md) | December 7 plan for the open PRs and divergent branches; the PRs it names have since merged or closed |
+| [Architecture review roadmap](architecture-review-roadmap.md) and [progress log](architecture-review-progress.md) | Archived December 7 roadmap (decision gates A–D, comparisons owed) and the review's log, including where the paused benchmark stopped |
 | [Architecture synthesis](architecture-synthesis.md) | December 7 umbrella proposal: invariants, decision register, parallel tracks. Proposed, not accepted |
 | [Architecture reconciliation](architecture-reconciliation.md) | The synthesis read against the records and the code: conflicts, missing dependencies, what Sonora already has, what to leave out |
 | [Recording identity](recording-identity.md) | Work, recording, version, release and asset vocabulary; MusicBrainz, Chromaprint, AcoustID, beets, Music Assistant |
@@ -36,6 +37,6 @@ Read the relevant documents before planning or implementation. These are dated r
 | [Research checked against code](research-vs-code.md) | Conflicts and defects found, plus first milestones for audio, recommendations and Listen Together |
 | [Security findings](security-findings.md) | Prioritised security and data-integrity findings, with where each fix stands |
 
-Current state is in [ARCHITECTURE.md](../ARCHITECTURE.md), the order of work in [ROADMAP.md](../ROADMAP.md), what has been done in [PROGRESS.md](../PROGRESS.md) and technology choices in [decisions/](../decisions/README.md).
+Goals and priorities are in the current [ROADMAP.md](../ROADMAP.md). The December 7 overview is [ARCHITECTURE.md](../ARCHITECTURE.md) and technology choices are in [decisions/](../decisions/README.md).
 
 When snapshots disagree, inspect current code and deployment evidence. Preserve earlier results with dates and append newer findings rather than silently replacing history. Verify API and licensing claims before use; distinguish source-code availability from content rights. Keep credentials and private metadata out of documentation.

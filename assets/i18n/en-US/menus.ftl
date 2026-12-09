@@ -1,9 +1,11 @@
 # track menu
 menu-new-playlist = New playlist
+menu-new-folder = New folder
 menu-import-playlist = Import playlist…
 menu-playlist-from-folder = Playlist from folder…
 menu-no-playlists = No playlists
 menu-search-playlists = Search a playlist
+menu-search-folders = Search a folder
 menu-save-library = Library
 menu-add-to-library = Add to Favorites
 menu-remove-from-library = Remove from Favorites
@@ -22,6 +24,9 @@ menu-start-radio = Start radio
 menu-go-to-album = Go to album
 menu-go-to-artist = Go to artist
 menu-go-to-playlist = Go to playlist
+menu-go-to-folder = Go to folder
+menu-move-to-folder = Move to folder
+menu-folder-top = No folder
 menu-view-details = View details
 menu-copy-link = Copy link
 menu-select-all = Select all
@@ -78,6 +83,9 @@ smart-rules-remove-group = Remove this group
 smart-rules-remove-condition = Remove this rule
 smart-rules-empty-group = No rules here yet
 smart-rules-field = Field
+smart-rules-custom-field = Custom field
+smart-rules-custom-field-pick = Custom field…
+smart-rules-custom-field-placeholder = Tag name
 smart-rules-operator = Operator
 smart-rules-value-placeholder = Value
 smart-rules-range-and = and
@@ -107,16 +115,29 @@ smart-rules-problem-bad-order = The order is asc or desc
 # playlist editor
 playlist-name-placeholder = Playlist name
 playlist-create-title = Create playlist
+playlist-queue-repeats = { $count ->
+    [one] A song is in the queue twice. Playlists here hold each song once, so its later place will be left out.
+   *[other] Some songs are in the queue more than once. Playlists here hold each song once, so { $count } later places will be left out.
+}
+playlist-queue-outside = { $count ->
+    [one] A song from another service can't go in this account's playlists, so the playlist won't hold it.
+   *[other] { $count } songs from other services can't go in this account's playlists, so the playlist won't hold them.
+}
 playlist-create-shelf = Save to
 playlist-edit-title = Edit playlist
 playlist-cover-choose = Choose picture
 playlist-cover-remove = Remove cover
-playlist-cover-unopenable = Sonora can't open this file
+playlist-cover-unopenable = Musicat can't open this file
 playlist-cover-too-large = This picture is larger than 40 MB
 playlist-cover-not-a-picture = This file is not a JPEG, PNG or WebP picture
 
 # cover viewer
 playlist-delete-title = Delete playlist
+folder-name-placeholder = Folder name
+folder-create-title = Create folder
+folder-rename-title = Rename folder
+folder-delete-title = Delete folder
+folder-delete-confirm = Delete “{ $name }”? The playlists in it stay in your library.
 playlist-again-title = Add it again?
 playlist-again-confirm = This track is already in “{ $name }”. Add another copy?
 playlist-again-add = Add again
@@ -154,6 +175,7 @@ cover-view = View cover
 cover-zoom-in = Zoom in
 cover-zoom-out = Zoom out
 cover-zoom-fit = Fit to window
+cover-copy-address = Copy image address
 
 # confirm
 confirm-delete-track-files-title = Delete track files?
@@ -162,9 +184,9 @@ confirm-delete-track-files = { $count ->
    *[other] The { $count } files will be permanently deleted from disk. This cannot be undone.
     }
 confirm-uninstall-widevine-title = Uninstall the Widevine module?
-confirm-uninstall-widevine = Sonora deletes the copy it downloaded from Google. Apple Music tracks stop playing until it is downloaded again.
+confirm-uninstall-widevine = Musicat deletes the copy it downloaded from Google. Apple Music tracks stop playing until it is downloaded again.
 confirm-remove-soloist-title = Remove Soloist?
-confirm-remove-soloist = Sonora deletes the Soloist program, your API key and its sign-in. Spotify goes back to the built-in player.
+confirm-remove-soloist = Musicat deletes the Soloist program, your API key and its sign-in. Spotify goes back to the built-in player.
 confirm-remove-downloads-title = Remove all downloads?
 confirm-remove-downloads = Every song you downloaded is deleted from this computer, from every service. They stream again until you download them once more.
 confirm-delete-named = Delete “{ $name }”? This cannot be undone.

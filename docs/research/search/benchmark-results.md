@@ -69,7 +69,7 @@ Each tier gets four views (freeze amendment 9):
 
 The failure lists themselves name real tracks and stay local. Only patterns are described here.
 
-This is gate A's evidence ([decision gates](../../ROADMAP.md#decision-gates)). Placement (client
+This is gate A's evidence ([decision gates](../architecture-review-roadmap.md#decision-gates)). Placement (client
 or server) is gate B's question, so results are read per placement: embedded candidates against
 the local targets, servers against the remote target.
 

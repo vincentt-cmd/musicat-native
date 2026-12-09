@@ -1,5 +1,13 @@
 # Musicat progress log
 
+> **Archived December 9, 2026.** This is the architecture review's progress log, first added as
+> `docs/PROGRESS.md` in musicat-native #8 (with the entries musicat-native #13 added) and moved
+> here unchanged below this note. Its last entry
+> is from December 7, 2026. It is dated evidence, not current status, and it no longer takes new
+> entries: current goals and done criteria are in [docs/ROADMAP.md](../ROADMAP.md), and pull
+> request and deployment state is read from GitHub. The instruction below to append entries
+> applied while the review was running.
+
 The newest entry is first. Each entry says what was done, what was verified and how, and what
 is open, so that work can resume from this file without the conversation that produced it.
 Append a new entry; do not rewrite an old one.
@@ -9,7 +17,7 @@ Append a new entry; do not rewrite an old one.
 - `music-app` draft PR #4 (`lyrics-worker-finish`, stacked on #3): a run whose lease ran out can't
   write its job row, and a job stops after three runs that didn't finish. It is written with the
   lyrics worker session, which asked for it. Not run and not applied: the SQL and unit tests wait
-  for the benchmark. Details in [lyrics-queue-validation.md](research/lyrics-queue-validation.md#status-of-the-fix-december-7).
+  for the benchmark. Details in [lyrics-queue-validation.md](lyrics-queue-validation.md#status-of-the-fix-december-7).
 - #8's commit `19c17f7e` (security findings, freeze amendment 10, the Typesense result) merged into
   #13. Both PROGRESS entries kept.
 
@@ -18,7 +26,7 @@ Append a new entry; do not rewrite an old one.
 - Listen Together: removing a member must take effect at once (membership revoked, connection
   closed, further commands and rejoin refused), not through token expiry. Read from code: today's
   server leaves the socket open and allows an immediate rejoin. Recorded in the review's section 13
-  and [reconciliation 8.12](research/architecture-reconciliation.md#812-owner-decisions-december-7-fourth-round).
+  and [reconciliation 8.12](architecture-reconciliation.md#812-owner-decisions-december-7-fourth-round).
 - Per-account vault with its own keychain entry approved, subject to runtime validation.
 - Lyrics: the guarded job finish and the attempts cap are with the lyrics worker session.
 - Research scope closed. After the benchmark: the four planned experiments only. Licence files and
@@ -26,16 +34,16 @@ Append a new entry; do not rewrite an old one.
 
 ## December 7, 2026: owner decisions on Listen Together, caching, PowerSync and the lyrics queue
 
-Recorded in [reconciliation 8.11](research/architecture-reconciliation.md#811-owner-decisions-december-7-third-round)
+Recorded in [reconciliation 8.11](architecture-reconciliation.md#811-owner-decisions-december-7-third-round)
 and the documents it links. Docs only. The benchmark kept running; nothing was built or deployed.
 
 ### Done
 
-- Listen Together decisions and release requirements: [sessions review, section 13](research/listen-together/sonora-sessions-review.md#13-owner-decisions-december-7-and-what-they-require).
+- Listen Together decisions and release requirements: [sessions review, section 13](listen-together/sonora-sessions-review.md#13-owner-decisions-december-7-and-what-they-require).
 - Licence review completed: all 94 server crates looked up at their exact versions on crates.io;
   all are permissive or offer a permissive choice.
 - Audio cache decisions, and the per-account key investigation (one vault per account recommended):
-  [musicat-audio-cache.md](research/musicat-audio-cache.md#7-owner-decisions-december-7).
+  [musicat-audio-cache.md](musicat-audio-cache.md#7-owner-decisions-december-7).
 - PowerSync constraints: no dependency downgrades or workarounds; objective comparison with D-proj.
 - Lyrics queue requirements; test cases 3, 6 and 7 tightened and case 8 added. The lock-fix session
   was sent the requirements.
@@ -63,16 +71,16 @@ Docs only, on #13. Nothing built, run or deployed. The search benchmark was in a
 
 ### Done
 
-- [Sonora Sessions review](research/listen-together/sonora-sessions-review.md): server
+- [Sonora Sessions review](listen-together/sonora-sessions-review.md): server
   `sonorahq/sonora-sessions` at `771522ca` and the client read in full. Adapting it is feasible
   and small; it has no authentication and lets any member control playback. Exact-upload playback
   and per-listener media authorization already hold.
-- [Musicat audio cache](research/musicat-audio-cache.md): encryption does not isolate accounts;
+- [Musicat audio cache](musicat-audio-cache.md): encryption does not isolate accounts;
   sign-out leaves files; kept tracks are served before the provider is asked. Constraints proposed
   for two separate backlog items.
-- [PowerSync feasibility](research/powersync-feasibility.md): Rust SDK 0.2.1, tested on Linux
+- [PowerSync feasibility](powersync-feasibility.md): Rust SDK 0.2.1, tested on Linux
   only; its default `rusqlite 0.39` conflicts with Sonora's `0.43`.
-- [Lyrics queue validation](research/lyrics-queue-validation.md), part 1: atomic claims and a
+- [Lyrics queue validation](lyrics-queue-validation.md), part 1: atomic claims and a
   lease-fenced job row; unfenced `track_lyrics` writes, an owner-lock race (being fixed on a
   separate `music-app` branch) and no attempts cap.
 - Reconciliation sections 8.3 to 8.9: consumed and presented positions kept apart, a wired and
@@ -100,8 +108,8 @@ Docs only, on #13. Nothing built, run or deployed. The search benchmark was in a
 
 The owner approved the reconciliation's approach: Sonora's implementation takes precedence over
 the research's assumptions. Decisions and directions are in
-[reconciliation section 8](research/architecture-reconciliation.md#8-owner-decisions-and-follow-up-findings-december-7)
-and the [roadmap](ROADMAP.md#investigations-approved-december-7).
+[reconciliation section 8](architecture-reconciliation.md#8-owner-decisions-and-follow-up-findings-december-7)
+and the [roadmap](architecture-review-roadmap.md#investigations-approved-december-7).
 
 ### Verified, and how
 
@@ -129,10 +137,10 @@ or deployment. The frozen search benchmark and its documents are untouched.
   (recording identity, local-first sync, backend architecture, recommendations, Listen Together,
   audio playback). The engineering notes, lyrics handoff and unified search research they cite
   were already here and are byte-identical, so no second copy was made.
-- Wrote [research/architecture-reconciliation.md](research/architecture-reconciliation.md):
+- Wrote [research/architecture-reconciliation.md](architecture-reconciliation.md):
   each direction as in force, proposed or experiment; conflicts with records 0006–0009; missing
   dependencies; what to leave out; owner decisions.
-- Added a long-term track table to the [roadmap](ROADMAP.md#long-term-engineering-direction-proposed)
+- Added a long-term track table to the [roadmap](architecture-review-roadmap.md#long-term-engineering-direction-proposed)
   and brought its native-client rows up to date with #7, #9, #10 and #11.
 
 ### Verified, and how
@@ -147,7 +155,7 @@ or deployment. The frozen search benchmark and its documents are untouched.
 | Sonora Session already samples a server clock and corrects drift, against Sonora's own server | `crates/state/src/listening/` |
 | Desktop's Listen Together uses private Supabase Realtime channels | Desktop `src/features/listen-together/engine/session.ts` |
 | Desktop silently plays a YouTube stand-in when a SoundCloud track fails | Desktop `src/features/player/engine/streamResolver.ts` lines 117–125 |
-| The synthesis's early search numbers match the preserved T1 results | [benchmark-results](research/search/benchmark-results.md) |
+| The synthesis's early search numbers match the preserved T1 results | [benchmark-results](search/benchmark-results.md) |
 | PR states: #5 and #6 open, checks green; #9 and #11 draft, stacked on #5 | `gh pr view` |
 
 ### Open
@@ -156,6 +164,37 @@ or deployment. The frozen search benchmark and its documents are untouched.
   search on by default and Desktop's silent stand-in.
 - Not checked: whether kept tracks are separated per account; whether the engine's position
   accounts for output latency; whether PowerSync has a supported Rust client.
+
+## December 7, 2026 (20:56 UTC): benchmark stopped at the owner's request; where to resume
+
+The machine was handed back mid-way through the tuned runs. Nothing is running. The full state, the
+exact commands and the order to resume are in `musicat-search-bench/RESUME.md` (commit `0907db6`).
+No held-out results have been summarised or reported yet. The engine decision stays open pending
+held-out validation.
+
+- **Done:**
+  - defaults on T0–T3, including the original Typesense T2 8-client `408` failure, unchanged;
+  - tuning, 50 variants. The selections are fixed in `tuned-choice.json`, sha256 `887dda0e…1b8f31`;
+  - tuned runs on T0–T2 for all five engines, and on T3 for FTS5 and Tantivy;
+  - the T2 permission, concurrency and sync runs on the tuned settings.
+- **Failed (a result):** Typesense tuned T1 cold-open pass, `503 Not Ready or Lagging` on key
+  creation after `/health` answered ok. Its warm pass stands. The cause is unconfirmed.
+- **Interrupted (not a result):** PostgreSQL tuned T3 warm pass, at 3,027 of 8,820 result lines.
+  The partial files are set aside.
+- **Deferred, in order:**
+  1. the remaining tuned T3 runs (PostgreSQL, Meilisearch, Typesense);
+  2. the HTTP 408 check;
+  3. the Typesense T2 8-client rerun;
+  4. the one repeat of the Typesense tuned T1 cold-open pass;
+  5. the review self-test;
+  6. held-out summaries, then the blind review.
+- **Harness change since the defaults** (freeze amendment 10): concurrency runs count errors and keep
+  going. They report attempted requests, successes and errors by status. Throughput and latency
+  come from answered queries only, and HTTP error responses are excluded from the percentiles.
+- **Owner's sealed human queries:** sha256
+  `67cb05731b2bd5b18c02bfe890bb31a07d34c843c251382517c094a398df7f45`, 100 queries. Not run yet;
+  never used for tuning.
+
 ## December 7, 2026: owner-approved fixes prepared; security findings recorded
 
 The owner approved seven items. All are on unmerged branches, and nothing is deployed:
@@ -173,7 +212,7 @@ The owner approved seven items. All are on unmerged branches, and nothing is dep
 - **Musicat radio** (Liner-independent): native branch `musicat-radio` from #9, Sonora's
   `Radio` trait, deterministic, no machine learning. Backlog item 9, coordinated with the
   product session.
-- **Security findings**, prioritised: [security-findings.md](research/security-findings.md).
+- **Security findings**, prioritised: [security-findings.md](security-findings.md).
   Listen Together's unrestricted broadcasting and delayed revocation are P1.
 - **PR #8 / #13**: #8 was merged into #13 by an ordinary merge (f1cad6a8), with no force-push.
   Verified: #13 contains #8's head, and the seven research files are byte-identical.
@@ -185,7 +224,7 @@ The owner approved seven items. All are on unmerged branches, and nothing is dep
 - The seven December 7 research files are preserved under `docs/research/`, byte-identical to
   the owner's copies.
 - Four read-only reviews checked them against the code. Their facts are in ADRs 0005, 0007,
-  0008 and 0009 and in [research-vs-code.md](research/research-vs-code.md). All proposals stay
+  0008 and 0009 and in [research-vs-code.md](research-vs-code.md). All proposals stay
   proposals.
 - **Corrected:** ADR 0008 and the sync plan said the native client keeps nothing on disk and
   the backend has no cursor or tombstones. Both were wrong (see the dated notes in each).
@@ -207,7 +246,7 @@ The owner approved seven items. All are on unmerged branches, and nothing is dep
 
 - The owner asked for internal search, local-first sync, recording identity and federated search
   to be separate decision gates that do not block each other. They are now gates A–D in
-  [ROADMAP](ROADMAP.md#decision-gates), with records 0004, 0008 (new), 0009 (new) and 0005. Each
+  [ROADMAP](architecture-review-roadmap.md#decision-gates), with records 0004, 0008 (new), 0009 (new) and 0005. Each
   gate lists its must-have evidence. Lower-value experiments run only if a must-have result is
   close to a threshold.
 - The blind review tool is built and self-tested (`musicat-search-bench/scripts/review/`).
@@ -238,12 +277,12 @@ committed.
   (`scripts/tuning-grid.json`).
 - Gateway round-trip baseline measured (unauthenticated, no data).
 - Freeze amendments 1–8 written; early T1 default results preserved in
-  [benchmark-results](research/search/benchmark-results.md).
+  [benchmark-results](search/benchmark-results.md).
 - Owner's supplementary requests of December 7 turned into plans, none run yet:
-  [validation plan](research/search/validation-plan.md) (label audit, human set, recording
-  identity), [sync lifecycle and pagination](research/search/sync-lifecycle-plan.md),
-  [federated benchmark design](research/search/federated-search-benchmark.md),
-  [limitations](research/search/limitations.md).
+  [validation plan](search/validation-plan.md) (label audit, human set, recording
+  identity), [sync lifecycle and pagination](search/sync-lifecycle-plan.md),
+  [federated benchmark design](search/federated-search-benchmark.md),
+  [limitations](search/limitations.md).
 
 ### Open, in order
 
@@ -264,12 +303,12 @@ migration and no deployment.
 
 - Assessed the three repositories and the open pull requests.
 - Added the unified search research unchanged as
-  [research/search/unified-search.md](research/search/unified-search.md). The engineering notes
+  [research/search/unified-search.md](search/unified-search.md). The engineering notes
   and the lyrics handoff attached with it are byte-identical to the copies already under
   `research/`, so no second copy was made.
-- Wrote [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md), seven records under
-  [decisions/](decisions/README.md) and the
-  [search benchmark methodology](research/search/benchmark-methodology.md).
+- Wrote [ARCHITECTURE.md](../ARCHITECTURE.md), [ROADMAP.md](architecture-review-roadmap.md), seven records under
+  [decisions/](../decisions/README.md) and the
+  [search benchmark methodology](search/benchmark-methodology.md).
 
 ### Verified, and how
 
@@ -294,7 +333,7 @@ migration and no deployment.
 - Musicat Desktop has 32 commits on `lyrics-native-timing` that are not on its GitHub `main`,
   including the library-first search. They exist only on the owner's PC.
 - The roadmap's Electron, Tauri and native comparison was never run
-  ([0003](decisions/0003-native-client-on-sonora.md)).
+  ([0003](../decisions/0003-native-client-on-sonora.md)).
 
 ### Blockers for phase 2
 

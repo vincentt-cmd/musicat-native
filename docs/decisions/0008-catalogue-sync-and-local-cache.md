@@ -1,6 +1,6 @@
 # 0008. What clients hold locally, and how it stays in sync
 
-Status: Proposed. Gate B of the [decision gates](../ROADMAP.md#decision-gates). Recorded
+Status: Proposed. Gate B of the [decision gates](../research/architecture-review-roadmap.md#decision-gates). Recorded
 December 7, 2026.
 
 ## Context

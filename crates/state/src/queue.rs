@@ -71,7 +71,17 @@ impl Queue {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
-            SessionEvent::SignedOut => this.edit(cx, Order::purge),
+            SessionEvent::SignedOut => {
+                // the account's queue waits for its return, and the next account starts with
+                // none of it, its local files included
+                let shelved = this
+                    .settings
+                    .update(cx, |settings, cx| settings.shelve_resume(cx));
+                match shelved {
+                    true => this.edit(cx, Order::empty),
+                    false => this.edit(cx, Order::purge),
+                }
+            }
             SessionEvent::LocalChanged => this.refresh_local(cx),
             SessionEvent::SignedIn | SessionEvent::Reconnected | SessionEvent::WentOffline => {}
         })
@@ -111,11 +121,12 @@ impl Queue {
     }
 
     fn remember(&mut self, cx: &mut Context<Self>) {
-        let resume = self
-            .session
-            .read(cx)
+        let session = self.session.read(cx);
+        let account = session.account_id().map(str::to_owned);
+        let resume = session
             .playback_slug()
-            .and_then(|slug| self.order.record(slug));
+            .and_then(|slug| self.order.record(slug))
+            .map(|resume| Resume { account, ..resume });
         self.settings
             .update(cx, |settings, cx| settings.set_resume(resume, cx));
     }
@@ -157,6 +168,11 @@ impl Queue {
         cx: &mut Context<Self>,
     ) {
         self.edit(cx, |order| order.refresh(fresh));
+    }
+
+    /// Drops what is still to come of `ids`, keeping the current track and what already played.
+    pub(crate) fn remove_upcoming(&mut self, ids: &[TrackId], cx: &mut Context<Self>) {
+        self.edit(cx, |order| order.remove_upcoming(ids));
     }
 
     /// Drops every occurrence of `ids` and says whether the current track was one of them.

@@ -4,6 +4,11 @@ Last verified December 7, 2026. This describes what exists. Proposals are marked
 live in [decisions/](decisions/README.md). When this file and the code disagree, the code is
 right and this file needs a fix.
 
+> **Note, December 9, 2026.** Not reverified since December 7. Much native work has merged since
+> (see GitHub), so read this as a dated overview. Goals and priorities are in
+> [ROADMAP.md](ROADMAP.md); the December 7 roadmap and progress log of the architecture review are
+> archived in [research/](research/architecture-review-roadmap.md).
+
 ## What Musicat is
 
 A shared personal music library. The owner uploads recordings, friends sign in with an invite

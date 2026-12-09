@@ -200,7 +200,7 @@ and take precedence over 3.1–3.2 where they differ:
 
 Sections 1–2 serve gate A (internal search, [0004](../../decisions/0004-library-search-engine.md)).
 Section 3 serves gate C (recording identity, [0009](../../decisions/0009-recording-identity.md)).
-The gates are decided separately ([roadmap](../../ROADMAP.md#decision-gates)), so neither waits
+The gates are decided separately ([roadmap](../architecture-review-roadmap.md#decision-gates)), so neither waits
 for the other.
 
 Gate A:

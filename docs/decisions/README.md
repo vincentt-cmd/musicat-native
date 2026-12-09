@@ -25,7 +25,7 @@ new record that names the one it supersedes.
 | [0009](0009-recording-identity.md) | What makes two rows the same recording | Proposed |
 
 Records 0004, 0008, 0009 and 0005 are the four search and data decision gates (A–D). Each is
-decided on its own evidence; see [the roadmap](../ROADMAP.md#decision-gates).
+decided on its own evidence; see [the roadmap](../research/architecture-review-roadmap.md#decision-gates).
 
 The December 7 long-term research and how it maps onto these records are in
 [research/architecture-reconciliation.md](../research/architecture-reconciliation.md). It

@@ -1,8 +1,21 @@
 # Musicat roadmap
 
+> **Archived December 9, 2026.** This is the December 7 roadmap of the architecture review,
+> first added as `docs/ROADMAP.md` in musicat-native #8, extended by musicat-native #13 (long-term
+> tracks, approved investigations), and moved here, unchanged apart from relative links, below this note so that only one
+> roadmap is current. The current goals, priorities and done criteria are in
+> [docs/ROADMAP.md](../ROADMAP.md) (added by musicat-native #60). The "Native client" and
+> "Backend and release" rows below describe pull requests and deployments as they stood on
+> December 7; many have since merged, closed or changed, so check GitHub. What stays open as
+> research, not as a scheduled task: the four decision gates and records 0004, 0005, 0008 and 0009
+> (still Proposed), the comparisons still owed, the long-term tracks and investigations with their
+> owner decisions (see the [reconciliation](architecture-reconciliation.md)), and the paused search benchmark (see the
+> [progress log](architecture-review-progress.md)). If any of them is picked up, it moves into
+> the current roadmap rather than being tracked here.
+
 Updated December 7, 2026. The order of work and what each step waits for. What has actually
-happened is in [PROGRESS.md](PROGRESS.md). The December 6 draft is kept in
-[research/product-roadmap.md](research/product-roadmap.md) as history.
+happened is in [PROGRESS.md](architecture-review-progress.md). The December 6 draft is kept in
+[research/product-roadmap.md](product-roadmap.md) as history.
 
 Product work and architecture work run side by side. Product steps below do not wait for the
 search benchmark or the long-term research unless their row says so.
@@ -26,7 +39,7 @@ Docs-only pull requests: #7 (lyrics handoff), #8 (this review), #10 (backlog).
 |---|---|---|
 | 1 | Assess repositories, preserve research, write architecture, roadmap, progress and decision records | Done December 7, 2026 |
 | 2 | Search and data evidence, organised as four decision gates (below) | In progress. Frozen library benchmark running since December 7 |
-| 3 | Accept or reject each proposal in [decisions/](decisions/README.md) from the evidence | Gate by gate, as each gate's evidence is complete |
+| 3 | Accept or reject each proposal in [decisions/](../decisions/README.md) from the evidence | Gate by gate, as each gate's evidence is complete |
 
 ### Decision gates
 
@@ -38,10 +51,10 @@ unfinished investigation in another.
 
 | Gate | Question | Record | Evidence it needs (must-have) | Does not wait for |
 |---|---|---|---|---|
-| A. Internal search | How Musicat's own library is matched and ranked, and with which engine, for each possible placement (client or server) | [0004](decisions/0004-library-search-engine.md) | Frozen benchmark, default and tuned; sensitivity re-scoring; human-reviewed final set | B (placement is B's answer; A gives one choice per placement), C, D |
-| B. Local-first sync | Whether clients hold the catalogue (all of it, or a per-user subset such as likes, playlists and offline tracks) and how it stays fresh, deleted and revoked | [0008](decisions/0008-catalogue-sync-and-local-cache.md) | OFFSET vs keyset vs snapshot listing at T2/T3; install, warm start, incremental sync, revocation and daily bytes at T2 on two network profiles | A's ranking choice, C, D |
-| C. Recording identity | What makes two rows the same recording, and how cuts (studio, live, acoustic, remaster, clean, explicit, edit) are kept apart | [0009](decisions/0009-recording-identity.md) | Identity matching with title and artist, then + duration, + ISRC, + release, on about 500 MusicBrainz groups plus T0; human check of a sample | A, B, D |
-| D. Federated search | How provider searches run, merge and fail alongside Musicat's results | [0005](decisions/0005-unified-search-across-providers.md) | Mock-provider tests of cancellation, timeouts, failure isolation and progressive results against Sonora's search code | A and B. The Musicat section is a black box with a measured latency. Dedupe waits for C |
+| A. Internal search | How Musicat's own library is matched and ranked, and with which engine, for each possible placement (client or server) | [0004](../decisions/0004-library-search-engine.md) | Frozen benchmark, default and tuned; sensitivity re-scoring; human-reviewed final set | B (placement is B's answer; A gives one choice per placement), C, D |
+| B. Local-first sync | Whether clients hold the catalogue (all of it, or a per-user subset such as likes, playlists and offline tracks) and how it stays fresh, deleted and revoked | [0008](../decisions/0008-catalogue-sync-and-local-cache.md) | OFFSET vs keyset vs snapshot listing at T2/T3; install, warm start, incremental sync, revocation and daily bytes at T2 on two network profiles | A's ranking choice, C, D |
+| C. Recording identity | What makes two rows the same recording, and how cuts (studio, live, acoustic, remaster, clean, explicit, edit) are kept apart | [0009](../decisions/0009-recording-identity.md) | Identity matching with title and artist, then + duration, + ISRC, + release, on about 500 MusicBrainz groups plus T0; human check of a sample | A, B, D |
+| D. Federated search | How provider searches run, merge and fail alongside Musicat's results | [0005](../decisions/0005-unified-search-across-providers.md) | Mock-provider tests of cancellation, timeouts, failure isolation and progressive results against Sonora's search code | A and B. The Musicat section is a black box with a measured latency. Dedupe waits for C |
 
 ### What is deliberately not done unless results are close
 
@@ -60,13 +73,13 @@ Each is taken up only if a must-have result lands within the measurement noise o
 of another candidate.
 
 Superseded note: phase 2 once listed four owner blockers. They were resolved on December 7 (see
-[PROGRESS.md](PROGRESS.md)).
+[PROGRESS.md](architecture-review-progress.md)).
 
 ## Long-term engineering direction (proposed)
 
-Added December 7, 2026 from [the architecture synthesis](research/architecture-synthesis.md) and
+Added December 7, 2026 from [the architecture synthesis](architecture-synthesis.md) and
 its six reports, reconciled with the records and the code in
-[research/architecture-reconciliation.md](research/architecture-reconciliation.md). This is the
+[research/architecture-reconciliation.md](architecture-reconciliation.md). This is the
 proposed direction, not an authorization. No new infrastructure, backend rewrite or production
 migration follows from it. Each item becomes in force only through a record.
 
@@ -87,7 +100,7 @@ decided. **Experiment** = bounded test that produces evidence and changes nothin
 Owner decisions of December 7 behind this table: Sonora's implementation takes precedence over
 the research's assumptions; YouTube Music search stays on by default with a disclosure and a
 persistent switch; Desktop's silent YouTube stand-in is replaced by a choice the listener makes.
-Details and findings are in [section 8 of the reconciliation](research/architecture-reconciliation.md#8-owner-decisions-and-follow-up-findings-december-7).
+Details and findings are in [section 8 of the reconciliation](architecture-reconciliation.md#8-owner-decisions-and-follow-up-findings-december-7).
 Research is not repeated without a specific unresolved question, and its scope is not expanded
 further (owner, December 7). After the benchmark only the four planned experiments run: lyrics
 queue fault tests, PowerSync Windows compatibility, the local Sonora Sessions prototype, and
@@ -100,24 +113,24 @@ branches.
 
 | Investigation | Question | Status |
 |---|---|---|
-| Kept tracks per account | Are Musicat's cached and downloaded tracks isolated by account? | Answered from code: Musicat keeps nothing today, and encryption does not isolate accounts. Owner rules recorded (30-day download authorization, sign-out removal with confirmation, configurable limits). Per-account keys: one vault and keychain entry per account, approved subject to runtime validation ([musicat-audio-cache](research/musicat-audio-cache.md)). |
-| Position semantics | What does the reported position represent, and does it include output latency? | Answered from code: the consumed position (samples handed to the output), not the presented one. Wired and Bluetooth measurement planned after the benchmark ([reconciliation 8.6](research/architecture-reconciliation.md#86-plan-output-latency-measurement-after-the-search-benchmark)). No fixed correction. |
-| Session client review | Can Sonora's session client run on Musicat-controlled infrastructure? | Done ([review](research/listen-together/sonora-sessions-review.md)), licence review included. Owner decisions on roles and authentication recorded (section 13). Next: a local prototype after the benchmark. Nothing hosted. |
-| Lyrics queue faults | Does `lyrics_jobs` recover from crashes, honour leases and stay idempotent? | Code reading done ([validation](research/lyrics-queue-validation.md)). Owner rule: an expired-lease worker publishes nothing, and attempts are bounded. Runtime cases run against the lock-fix branch after the benchmark. |
-| PowerSync feasibility | Can PowerSync integrate natively with the Rust client? | In progress ([feasibility](research/powersync-feasibility.md)). Its default `rusqlite 0.39` conflicts with Sonora's 0.43. The isolated Windows experiment waits for the benchmark. No dependency downgrades or workarounds. Still a gate B candidate. |
+| Kept tracks per account | Are Musicat's cached and downloaded tracks isolated by account? | Answered from code: Musicat keeps nothing today, and encryption does not isolate accounts. Owner rules recorded (30-day download authorization, sign-out removal with confirmation, configurable limits). Per-account keys: one vault and keychain entry per account, approved subject to runtime validation ([musicat-audio-cache](musicat-audio-cache.md)). |
+| Position semantics | What does the reported position represent, and does it include output latency? | Answered from code: the consumed position (samples handed to the output), not the presented one. Wired and Bluetooth measurement planned after the benchmark ([reconciliation 8.6](architecture-reconciliation.md#86-plan-output-latency-measurement-after-the-search-benchmark)). No fixed correction. |
+| Session client review | Can Sonora's session client run on Musicat-controlled infrastructure? | Done ([review](listen-together/sonora-sessions-review.md)), licence review included. Owner decisions on roles and authentication recorded (section 13). Next: a local prototype after the benchmark. Nothing hosted. |
+| Lyrics queue faults | Does `lyrics_jobs` recover from crashes, honour leases and stay idempotent? | Code reading done ([validation](lyrics-queue-validation.md)). Owner rule: an expired-lease worker publishes nothing, and attempts are bounded. Runtime cases run against the lock-fix branch after the benchmark. |
+| PowerSync feasibility | Can PowerSync integrate natively with the Rust client? | In progress ([feasibility](powersync-feasibility.md)). Its default `rusqlite 0.39` conflicts with Sonora's 0.43. The isolated Windows experiment waits for the benchmark. No dependency downgrades or workarounds. Still a gate B candidate. |
 
 Left out on purpose until a trigger is measured: a libmpv engine, a Go/TypeScript bake-off,
 PowerSync, an outbox, Chromaprint and AcoustID, a work and edition graph, room fencing across
 instances, learned recommenders, Temporal, Redis, an ANN service, sharding. Kubernetes, early
 microservices and a graph database are not planned. Reasons and triggers are in the
-[reconciliation](research/architecture-reconciliation.md#5-complexity-to-leave-out-now).
+[reconciliation](architecture-reconciliation.md#5-complexity-to-leave-out-now).
 
 ## Comparisons still owed
 
 - Electron, Tauri and native on one machine: cold start, idle memory, first audio, fullscreen
-  lyrics CPU, seek and transitions ([0003](decisions/0003-native-client-on-sonora.md)).
+  lyrics CPU, seek and transitions ([0003](../decisions/0003-native-client-on-sonora.md)).
 - Lyrics providers on the album and edit pairs, checked by ear
-  ([research/lyrics/prototype-handoff.md](research/lyrics/prototype-handoff.md)).
+  ([research/lyrics/prototype-handoff.md](lyrics/prototype-handoff.md)).
 
 ## Backend and release
 

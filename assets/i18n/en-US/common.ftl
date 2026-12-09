@@ -22,6 +22,8 @@ common-copy = Copy
 common-paste = Paste
 common-show-all = Show all
 common-show-less = Show less
+common-open-named = Open { $name }
+shelf-earlier = Earlier
 common-local-files = Local files
 common-server-address = Server address
 common-api-key = API key
@@ -47,7 +49,6 @@ unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds }s
 runtime-minutes = { $minutes }m { $seconds }s
@@ -57,11 +58,13 @@ runtime-hours = { $hours }h { $minutes }m
 nav-history = Recents
 nav-releases = New Releases
 nav-home = Home
+nav-new = Editors' Picks
 nav-search = Search
 nav-library = Your Library
 sidebar-library = Library
 nav-settings = Settings
-account-manage = Manage accounts
+account-profile = Profile
+account-log-out = Log Out
 account-label-numbered = { $label } ({ $number })
 nav-songs = Songs
 nav-albums = Albums
@@ -77,6 +80,23 @@ nav-sidebar-right = Show or hide lyrics and queue
 nav-pinned = Pinned
 nav-unpin = Unpin
 nav-pin-hint = Drop here to pin
+
+# customizing the bars
+panels-customize = Customize panels
+panels-title = Customize panels
+panels-offers = Items to add
+panels-remove = Remove { $name }
+panels-restore = Reset
+panels-done = Done
+panels-separator = Separator
+toolbar-menu = Toolbar
+toolbar-sidebar = Sidebar
+toolbar-sidebar-right = Lyrics and queue
+panels-slot-title-start = Title bar, start
+panels-slot-title-end = Title bar, end
+panels-slot-sidebar = Sidebar
+panels-slot-library = Sidebar library
+panels-slot-player = Player bar
 library-liked-songs = Favorites
 library-no-songs = No favorites yet
 library-no-albums = No saved albums yet
@@ -113,7 +133,7 @@ downloads-cancel-all = Cancel all downloads
 app-sign-out = Sign Out
 app-quit = Quit
 app-settings = Settings…
-app-hide = Hide Sonora
+app-hide = Hide Musicat
 app-hide-others = Hide Others
 app-show-all = Show All
 app-edit = Edit
@@ -126,7 +146,7 @@ window-maximize = Maximize
 window-restore = Restore
 
 # tray menu
-tray-show = Show Sonora
+tray-show = Show Musicat
 tray-play = Play
 tray-pause = Pause
 
@@ -192,6 +212,7 @@ kind-song = Song
 kind-artist = Artist
 kind-album = Album
 kind-playlist = Playlist
+kind-folder = Folder
 kind-station = Radio station
 
 # song languages
@@ -232,6 +253,16 @@ count-stations =
         [one] { $count } station
        *[other] { $count } stations
     }
+count-playlists =
+    { $count ->
+        [one] { $count } playlist
+       *[other] { $count } playlists
+    }
+count-folders =
+    { $count ->
+        [one] { $count } folder
+       *[other] { $count } folders
+    }
 
 # dates
 date-just-now = Just now
@@ -264,3 +295,4 @@ nav-return-top = Back to top
 
 # power
 wake-reason = Music is playing
+autostart-reason = Open Musicat when you log in
