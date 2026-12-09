@@ -168,7 +168,8 @@ fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSessio
             .with::<dyn AccountSecurity>(Arc::new(client.clone()))
             .with::<dyn music::features::Radio>(Arc::new(radio::MusicatRadio::new(client.clone())))
             .with_if::<dyn LibraryUploads>(client.owner(), || Arc::new(uploads))
-            .with_if::<dyn LibrarySharing>(client.owner(), || Arc::new(sharing)),
+            .with_if::<dyn LibrarySharing>(client.owner(), || Arc::new(sharing))
+            .fact(music::features::Qualities(playback::QUALITIES)),
         api: Arc::new(client.clone()),
         playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),
