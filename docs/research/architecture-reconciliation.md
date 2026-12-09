@@ -242,6 +242,8 @@ disagree, **the code takes precedence**.
 
 1. **YouTube Music search stays on by default**, with a clear disclosure that queries leave
    Musicat and a toggle that persists. Same as backlog item 3 on #10.
+   *Superseded since:* from musicat-native `2c7facfa` guest search is always on with no switch,
+   and what it sends is disclosed in `docs/PRIVACY.md` (backlog on #10, header note).
 2. **Desktop's silent YouTube stand-in goes.** When a SoundCloud track fails, Desktop offers an
    alternative the listener may choose, and the selected recording's identity is kept. A change
    to Musicat Desktop (`streamResolver.ts`), not to native.
