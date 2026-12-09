@@ -237,7 +237,7 @@ fn scope(session: &Session) -> Option<String> {
         return None;
     }
     let provider = session.provider_slug()?;
-    let account = session.account_id()?;
+    let account = session.saved_account()?;
     Some(format!("{provider}/{account}"))
 }
 
