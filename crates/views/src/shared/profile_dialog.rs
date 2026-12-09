@@ -327,6 +327,7 @@ impl Render for ProfileDialog {
 
         Modal::new("profile-dialog", t!("account-profile"))
             .w(cx.theme().metrics.cover * WIDTH)
+            .focus(self.focus.handle())
             .close_button()
             .child(identity)
             .child(library)
