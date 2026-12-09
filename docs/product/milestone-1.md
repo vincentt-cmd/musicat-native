@@ -3,7 +3,7 @@
 > **Dated December 7, 2026; reconciled December 9.** Its pull requests (#11 release safety, #12
 > functional reliability) were closed after musicat-native #25 (merged December 8) consolidated
 > them. Kept as the milestone's plan and acceptance criteria; current priorities are in
-> [docs/ROADMAP.md](../ROADMAP.md).
+> [docs/ROADMAP.md](../ROADMAP.md) ([musicat-native #60](https://github.com/vincentt-cmd/musicat-native/pull/60)).
 
 December 7, 2026. Approved by the owner on December 7, with the decisions recorded in the
 [backlog](backlog.md#owner-decisions-december-7-2026). In progress; see [progress](progress.md).
@@ -29,7 +29,7 @@ Related fixes are grouped, so the milestone is two pull requests.
 | Sonora's updater is disabled entirely: no release check, no update card, no update rows in Settings | A launch makes no request to `api.github.com/repos/sonorahq`; Settings shows no update rows |
 | Sonora's outbound services default off: official Sessions server, Discord cover upload, the install counter. Every remaining Sonora endpoint, telemetry call and link is audited and listed in the pull request | A fresh profile signed in to Musicat sends nothing to `*.sonorahq.org` or `sonora-stats.nolight.dev` |
 | Discord: no "Get Sonora" button, the default name is Musicat, the provider button appears only for https links | Presence shows no Sonora link and no `musicat://` button |
-| "Also search YouTube Music" switch, on by default, persistent, with a line saying queries are sent to YouTube Music. Off keeps search inside Musicat. `docs/PRIVACY.md` describes Musicat | With the switch off, a search makes no YouTube request and the outside section is gone, and it stays off after a restart |
+| "Also search YouTube Music" switch, on by default, persistent, with a line saying queries are sent to YouTube Music. Off keeps search inside Musicat. `docs/PRIVACY.md` describes Musicat | Superseded, no longer checked: since musicat-native `2c7facfa` YouTube Music search is always on with no switch ([backlog](backlog.md)). Originally: with the switch off, a search makes no YouTube request and the outside section is gone, and it stays off after a restart |
 | Window title, tray, OS media overlay and taskbar say Musicat. Upstream attribution and license notices stay | The Windows media overlay and the tray tooltip read Musicat |
 
 ### Functional reliability (items 4, 5, 6)

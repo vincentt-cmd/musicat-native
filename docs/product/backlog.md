@@ -1,7 +1,7 @@
 # Product backlog
 
 > **Dated December 7, 2026; reconciled December 9.** Not the current plan: goals, priorities and
-> done criteria are in [docs/ROADMAP.md](../ROADMAP.md) (musicat-native #60). Kept because many P1,
+> done criteria are in [docs/ROADMAP.md](../ROADMAP.md) ([musicat-native #60](https://github.com/vincentt-cmd/musicat-native/pull/60)). Kept because many P1,
 > P2 and parked items below are not built; one that is picked up moves into the roadmap.
 > GitHub state checked December 9, 2026: musicat-native #25 (merged December 8) consolidated the
 > pull requests this page plans or tracks (#6, #9, #11, #12, #15, #16, #17, #18 and #20), and those

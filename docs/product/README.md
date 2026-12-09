@@ -2,7 +2,7 @@
 
 > **Dated December 7, 2026; reconciled December 9.** These pages are the product assessment and
 > backlog of December 7. They are not the current plan: goals, priorities and done criteria are in
-> [docs/ROADMAP.md](../ROADMAP.md) (musicat-native #60). The assessment and the unbuilt backlog items
+> [docs/ROADMAP.md](../ROADMAP.md) ([musicat-native #60](https://github.com/vincentt-cmd/musicat-native/pull/60)). The assessment and the unbuilt backlog items
 > stay here as evidence and as a source for later work; an item that is picked up moves into the
 > roadmap rather than being tracked here.
 > GitHub state checked December 9, 2026: musicat-native #25 (merged December 8) consolidated the

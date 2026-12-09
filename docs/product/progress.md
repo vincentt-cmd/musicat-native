@@ -2,7 +2,7 @@
 
 > **Archived December 9, 2026.** The product progress log of December 7, kept unchanged below this
 > note. It no longer takes new entries: current goals and done criteria are in
-> [docs/ROADMAP.md](../ROADMAP.md), and pull request state is read from GitHub. The pull requests
+> [docs/ROADMAP.md](../ROADMAP.md) ([musicat-native #60](https://github.com/vincentt-cmd/musicat-native/pull/60)), and pull request state is read from GitHub. The pull requests
 > it tracks (#6, #9, #11, #12, #15–#18) were closed after musicat-native #25 (merged December 8)
 > consolidated them.
 
