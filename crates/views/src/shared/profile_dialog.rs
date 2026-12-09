@@ -3,7 +3,7 @@
 //! the app already holds for the account. The name and picture come from the Musicat account and
 //! cannot be changed from here, so the dialog leads to the Account category of settings instead.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, FontWeight, Global, SharedString, Window, div};
@@ -23,8 +23,9 @@ const PICTURE: f32 = 0.6;
 /// How many recent tracks and playlists the dialog lists.
 const LISTED: usize = 5;
 
-/// The profile dialog, drawn by the root over whichever shell is up. Any move to another page
-/// closes it, so a card that opens a page lands there with nothing left over it.
+/// The profile dialog, drawn by the root over whichever shell is up. Its links close it before
+/// they move, so one that leads to the page already beneath still takes it away, and any other
+/// move to another page closes it too.
 pub(crate) struct ProfileDialog {
     session: Entity<Session>,
     shown: bool,
@@ -85,6 +86,13 @@ impl ProfileDialog {
         self.shown = false;
         self.focus.release(window, cx);
         cx.notify();
+    }
+
+    /// Closes the dialog, handing focus back, and then opens `destination`. Moving to the page
+    /// already on show changes nothing in history, so the dialog cannot wait to hear of the move.
+    fn leave_for(destination: Destination, window: &mut Window, cx: &mut App) {
+        Self::entity(cx).update(cx, |this, cx| this.close(window, cx));
+        navigate(destination, cx);
     }
 
     /// The picture, the name, and which account they come from. The account's email stays out,
@@ -154,8 +162,9 @@ impl ProfileDialog {
                                 .small()
                                 .icon("icons/settings.svg")
                                 .label(t!("profile-account-settings"))
-                                .on_click(|_, _, cx| {
-                                    navigate(Destination::Settings(SettingsPage::Account), cx)
+                                .on_click(|_, window, cx| {
+                                    let account = Destination::Settings(SettingsPage::Account);
+                                    Self::leave_for(account, window, cx)
                                 }),
                         ),
                     ),
@@ -217,7 +226,10 @@ impl ProfileDialog {
         let track = Sonora::global(cx).playback.read(cx).track().cloned();
         let card = InfoCard::new(t!("profile-now-playing")).spoken("profile-now-playing-card");
         match track {
-            Some(track) => card.child(track_card("profile-now", 0, 1, &track)),
+            Some(track) => {
+                let key = occurrence_keys(std::slice::from_ref(&track)).remove(0);
+                card.child(track_card("profile-now", key, 0, 1, &track))
+            }
             None => card.child(Vacancy::new(t!("profile-nothing-playing")).spoken("profile-idle")),
         }
         .into_any_element()
@@ -227,7 +239,7 @@ impl ProfileDialog {
     fn recent(&self, cx: &mut Context<Self>) -> AnyElement {
         let history = Sonora::global(cx).history.read(cx);
         let card = InfoCard::new(t!("profile-recent")).spoken("profile-recent-card");
-        // a song played twice lists once, at its latest play, so every card keeps its own id
+        // the card lists songs rather than plays, so one played twice lists once, at its latest
         let mut seen = HashSet::new();
         let tracks: Vec<Track> = history
             .tracks()
@@ -241,8 +253,11 @@ impl ProfileDialog {
                 let count = tracks.len();
                 tracks
                     .iter()
+                    .zip(occurrence_keys(&tracks))
                     .enumerate()
-                    .map(|(index, track)| track_card("profile-recent", index, count, track))
+                    .map(|(index, (track, key))| {
+                        track_card("profile-recent", key, index, count, track)
+                    })
                     .collect::<Vec<_>>()
             }
             (HistoryState::Loading, true) => vec![
@@ -304,7 +319,9 @@ impl ProfileDialog {
                             .meta(detail)
                             .aria_position_in_set(index + 1)
                             .aria_size_of_set(count)
-                            .press(move |_, _, cx| navigate(Destination::Playlist(id.clone()), cx))
+                            .press(move |_, window, cx| {
+                                Self::leave_for(Destination::Playlist(id.clone()), window, cx)
+                            })
                         })),
                 )
                 .into_any_element(),
@@ -339,16 +356,19 @@ impl Render for ProfileDialog {
     }
 }
 
-/// One track as a card with its cover and artists, opening the track's page. A track with no id
-/// to open draws the same card with nothing to press.
-fn track_card(kind: &'static str, index: usize, count: usize, track: &Track) -> AnyElement {
+/// One track as a card with its cover and artists, opening the track's page, its element id
+/// made of `kind` and `key`. A track with no id to open draws the same card with nothing to press.
+fn track_card(
+    kind: &'static str,
+    key: SharedString,
+    index: usize,
+    count: usize,
+    track: &Track,
+) -> AnyElement {
     let id = track
         .id
         .as_ref()
         .map(|id| SharedString::from(id.to_string()));
-    let key = id
-        .clone()
-        .unwrap_or_else(|| SharedString::from(format!("{index}")));
     Card::new(
         SharedString::from(format!("{kind}-{key}")),
         track.name.clone(),
@@ -359,7 +379,33 @@ fn track_card(kind: &'static str, index: usize, count: usize, track: &Track) -> 
     .aria_position_in_set(index + 1)
     .aria_size_of_set(count)
     .when_some(id, |card, id| {
-        card.press(move |_, _, cx| navigate(Destination::Song(id.clone()), cx))
+        card.press(move |_, window, cx| {
+            ProfileDialog::leave_for(Destination::Song(id.clone()), window, cx)
+        })
     })
     .into_any_element()
+}
+
+/// A key for each of `tracks` that names the play rather than its place in the list: the track's
+/// id, or its name when it has none, with the time it was played. A key met again gets a count
+/// after it, so every key stays unique and keeps to its track from frame to frame.
+fn occurrence_keys(tracks: &[Track]) -> Vec<SharedString> {
+    let mut met: HashMap<String, usize> = HashMap::new();
+    tracks
+        .iter()
+        .map(|track| {
+            let name = match &track.id {
+                Some(id) => id.to_string(),
+                None => format!("untitled:{}", track.name),
+            };
+            let played = track.added_at.map(|at| at.to_string()).unwrap_or_default();
+            let base = format!("{name}@{played}");
+            let seen = met.entry(base.clone()).or_default();
+            *seen += 1;
+            match *seen {
+                1 => SharedString::from(base),
+                repeat => SharedString::from(format!("{base}#{repeat}")),
+            }
+        })
+        .collect()
 }
