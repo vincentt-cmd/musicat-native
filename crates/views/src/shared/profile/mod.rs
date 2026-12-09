@@ -88,8 +88,6 @@ enum View {
 /// The editor's picture, which the fields do not hold.
 struct Editing {
     picture: Option<String>,
-    /// Whether Save was pressed with a field left wrong, so the fields say what is wrong.
-    tried: bool,
 }
 
 /// What one account kept on this computer for its profile, until Musicat quits.
@@ -349,7 +347,6 @@ impl ProfileDialog {
         }
         self.editing = Some(Editing {
             picture: draft.picture,
-            tried: false,
         });
         self.popovers.close();
         self.editor_scroll
@@ -373,11 +370,9 @@ impl ProfileDialog {
             return;
         }
         let draft = self.draft(cx);
+        // Save stands disabled while a field is wrong, and the field says why, so Enter does
+        // nothing more
         if !draft.errors().is_empty() {
-            if let Some(editing) = self.editing.as_mut() {
-                editing.tried = true;
-            }
-            cx.notify();
             return;
         }
         let draft = draft.tidied();
@@ -649,7 +644,7 @@ impl ProfileDialog {
         let identity = Identity {
             name: demo::NAME.into(),
             handle: Some(demo::HANDLE.into()),
-            bio: Some(demo::BIO.into()),
+            bio: Some(t!("profile-demo-bio")),
             picture: None,
         };
         let set = |friendship: Friendship| {
@@ -832,18 +827,13 @@ impl ProfileDialog {
     /// identity on top, since the profile it edits is not beside it.
     fn editor(&self, frame: Frame, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
-        let Some(editing) = &self.editing else {
+        if self.editing.is_none() {
             return div().into_any_element();
-        };
+        }
         let draft = self.draft(cx);
-        let errors = match editing.tried {
-            true => draft.errors(),
-            false => draft
-                .errors()
-                .into_iter()
-                .filter(|error| !matches!(error, DraftError::NameEmpty))
-                .collect(),
-        };
+        // every field says what is wrong with it as soon as it is, a blank name included, so a
+        // disabled Save always has its reason in view
+        let errors = draft.errors();
         let has = |error: DraftError| errors.contains(&error);
         let name_error = match (has(DraftError::NameEmpty), has(DraftError::NameLong)) {
             (true, _) => Some(t!("profile-edit-name-empty")),

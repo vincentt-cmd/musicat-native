@@ -129,6 +129,10 @@ profile-visibility-friends-short = Friends
 profile-visibility-note = A preview kept on this computer: profiles are not shared with anyone yet
 profile-hidden = Hidden
 profile-card-slot = { $card }. Drag to move it, or use its menu
+profile-drop-end = { $section ->
+        [hidden] End of hidden column { $column }
+       *[shown] End of shown column { $column }
+    }. Drop a card here, or use a card's menu
 profile-hidden-caption = Only you see these
 profile-hidden-empty = Drag a card here to hide it from your profile
 profile-shown-empty-title = No cards shown yet
@@ -150,6 +154,7 @@ profile-edit-counts = Name { $name }/{ $name_max } · Bio { $bio }/{ $bio_max }
 profile-edit-local-note = Musicat cannot save a profile to your account yet. Save keeps these changes on this computer until Musicat quits, and no one else sees them.
 profile-edit-save = Save
 profile-demo-badge = Demo
+profile-demo-bio = Late-night synth records, field recordings and anything with a brass section. Ask me about the tape I found in a Gothenburg flea market.
 profile-demo-open = Friends demo
 profile-demo-title = Demo profile with made-up data
 profile-demo-detail = Musicat has no friends, requests or shared profiles yet. This shows how they could look on someone else's profile. Nothing here is sent, saved or seen by anyone.

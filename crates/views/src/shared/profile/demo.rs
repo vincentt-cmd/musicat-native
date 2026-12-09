@@ -42,11 +42,10 @@ pub(super) struct Song {
     pub(super) plays: usize,
 }
 
-/// The demo listener's name, handle and bio.
+/// The demo listener's name and handle. Their bio is prose, so it is the Fluent key
+/// `profile-demo-bio`.
 pub(super) const NAME: &str = "Mara Lindqvist";
 pub(super) const HANDLE: &str = "maral";
-pub(super) const BIO: &str = "Late-night synth records, field recordings and anything with a \
-    brass section. Ask me about the tape I found in a Gothenburg flea market.";
 /// How many friends the demo listener has, and the first few of them.
 pub(super) const FRIEND_COUNT: usize = 12;
 pub(super) const FRIENDS: [&str; 4] = ["Iko Tanaka", "Ren Okafor", "Juno Vale", "Pia Marsh"];
