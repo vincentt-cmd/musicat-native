@@ -79,6 +79,11 @@ impl MusicProvider for MusicatProvider {
         kind == MediaKind::Track
     }
 
+    /// A song is downloaded within an album or playlist, never on its own.
+    fn downloads_alone(&self, kind: MediaKind) -> bool {
+        kind != MediaKind::Track
+    }
+
     /// A new listener joins with an invite code an owner sent them.
     fn invites(&self) -> Option<Arc<dyn Invites>> {
         Some(Arc::new(invite::MusicatInvites))

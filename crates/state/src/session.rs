@@ -467,6 +467,13 @@ impl Session {
         }
     }
 
+    /// Whether the streaming provider downloads a `kind` on its own. It reads the provider
+    /// rather than the session's features, so it answers the same offline.
+    pub fn downloads_alone(&self, kind: MediaKind) -> bool {
+        self.active
+            .is_none_or(|index| self.providers[index].downloads_alone(kind))
+    }
+
     /// What a shelf's library is made of. The local shelf is always a fixed catalog.
     pub fn shape_of(&self, shelf: Shelf) -> Shape {
         match shelf {
