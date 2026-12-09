@@ -1,7 +1,7 @@
 # Musicat roadmap
 
 > **Archived December 9, 2026.** This is the December 7 roadmap of the architecture review,
-> first added as `docs/ROADMAP.md` in musicat-native #8 and moved here unchanged below this note so
+> first added as `docs/ROADMAP.md` in musicat-native #8 and moved here, unchanged apart from relative links, below this note so
 > that only one roadmap is current. The current goals, priorities and done criteria are in
 > [docs/ROADMAP.md](../ROADMAP.md) (added by musicat-native #60). The "Native client" and
 > "Backend and release" rows below describe pull requests and deployments as they stood on
