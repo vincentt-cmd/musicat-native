@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Profile, from the account button, shows your name and picture with your library's size, the song playing, what you played last and your playlists, each opening its page, and leads to your account settings.
 - Studio → Manage library shows how many of your Musicat songs are private, and one button shares them all with everyone signed in to your library. Songs you upload afterwards stay private.
 - Musicat opens on a welcome screen: sign in with your email and password, or join with an invite code. It is the only way in: other services and local music no longer open the app in place of your Musicat account, and signing out of Musicat comes back to it.
 - Search lists your Musicat results first and YouTube Music's in a section of its own below, each section loading on its own.
@@ -50,7 +51,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Settings open in a window over the page you were on, with the categories and search down the side, and close back onto that page with Escape, the close button or a click outside. A new Account category holds your Musicat profile, email, password and Log out, apart from your streaming services.
-- The account button opens Profile, Settings and Log Out: Profile shows your Musicat email and password settings, and Log Out signs you out of Musicat and back to the welcome screen. Other services are managed in Settings.
+- The account button opens Profile, Settings and Log Out: Log Out signs you out of Musicat and back to the welcome screen. Other services are managed in Settings.
 - Musicat no longer looks for or installs updates, since the updates it followed were Sonora's. It returns once Musicat has its own update service.
 - Musicat no longer offers to count its installation on Sonora's server.
 - Sessions start only once you choose a server in Settings → Sessions: your own, or Sonora's official server if you turn it on.

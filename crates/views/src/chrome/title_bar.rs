@@ -14,9 +14,10 @@ use ui::{ActiveTheme as _, Badge, Button, Menu, MenuItem, Picker, Popovers, Popu
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
 use crate::chrome::panels;
+use crate::shared::profile_dialog::ProfileDialog;
 use i18n::t;
 use input::Refresh;
-use router::{Destination, Navigation, SettingsPage, navigate, open_settings};
+use router::{Destination, Navigation, navigate, open_settings};
 use state::{AppSettings, Item, Slot, Sonora};
 
 const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
@@ -292,8 +293,8 @@ impl TitleBar {
             )
     }
 
-    /// The account button and the menu it opens: Profile, the Account category of settings,
-    /// then Settings, then Log Out, which signs the Musicat account out and comes back
+    /// The account button and the menu it opens: Profile, the listener's profile dialog, then
+    /// Settings, then Log Out, which signs the Musicat account out and comes back
     /// to the welcome. Other services and kept accounts are managed in settings, not here.
     fn account(&self, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -310,9 +311,7 @@ impl TitleBar {
                     .item(
                         MenuItem::new("account-profile", t!("account-profile"))
                             .icon("icons/user-round.svg")
-                            .on_click(|_, _, cx| {
-                                navigate(Destination::Settings(SettingsPage::Account), cx)
-                            }),
+                            .on_click(|_, window, cx| ProfileDialog::open(window, cx)),
                     )
                     .item(
                         MenuItem::new("account-settings", t!("nav-settings"))

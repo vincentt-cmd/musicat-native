@@ -35,6 +35,7 @@ use crate::shared::menus::CardMenu;
 use crate::shared::password_editor::PasswordEditor;
 use crate::shared::playlist_editor::PlaylistEditor;
 use crate::shared::powerbar::{Powerbar, PowerbarEvent};
+use crate::shared::profile_dialog::ProfileDialog;
 use crate::shared::shell_swap::{Phase, ShellSwap};
 use crate::shared::shelved::routed;
 use crate::shared::smart_playlist::SmartPlaylistEditor;
@@ -104,6 +105,7 @@ struct Shells {
 struct Dialogs {
     playlist_editor: Entity<PlaylistEditor>,
     password_editor: Entity<PasswordEditor>,
+    profile: Entity<ProfileDialog>,
     smart_playlist_editor: Entity<SmartPlaylistEditor>,
     station_editor: Entity<StationEditor>,
     tag_editor: Entity<TagEditor>,
@@ -121,6 +123,7 @@ impl Dialogs {
         Self {
             playlist_editor: PlaylistEditor::entity(cx),
             password_editor: PasswordEditor::entity(cx),
+            profile: ProfileDialog::entity(cx),
             smart_playlist_editor: SmartPlaylistEditor::entity(cx),
             station_editor: StationEditor::entity(cx),
             tag_editor: TagEditor::entity(cx),
@@ -134,9 +137,10 @@ impl Dialogs {
         }
     }
 
-    fn views(&self) -> [AnyView; 12] {
+    fn views(&self) -> [AnyView; 13] {
         [
             self.playlist_editor.clone().into(),
+            self.profile.clone().into(),
             self.password_editor.clone().into(),
             self.smart_playlist_editor.clone().into(),
             self.station_editor.clone().into(),

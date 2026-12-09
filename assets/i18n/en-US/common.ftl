@@ -65,6 +65,22 @@ sidebar-library = Library
 nav-settings = Settings
 account-profile = Profile
 account-log-out = Log Out
+
+# the profile dialog the account button opens
+profile-account = { $provider } account
+profile-identity-note = Your name and picture come from your account and cannot be changed here
+profile-account-settings = Account settings
+profile-library = Your library
+profile-library-none = Your library is not available right now
+profile-now-playing = Now playing
+profile-nothing-playing = Nothing is playing
+profile-recent = Recently played
+profile-recent-none = Songs you play show up here
+profile-recent-failed = Your listening history could not be loaded
+profile-playlist-tracks = { $count ->
+    [one] { $count } song
+   *[other] { $count } songs
+}
 account-label-numbered = { $label } ({ $number })
 nav-songs = Songs
 nav-albums = Albums
