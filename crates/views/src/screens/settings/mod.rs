@@ -702,7 +702,21 @@ impl SettingsView {
     /// closing stops what they keep running.
     pub(crate) fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         match open {
-            true => self.previews.opened(),
+            true => {
+                self.previews.opened();
+                // every opening starts afresh: no search, drill-in, menu or scroll is kept from
+                // the last time, while the settings themselves stay as they were saved
+                self.clear_search(cx);
+                self.query.clear();
+                self.typed.clear();
+                self.dismissed = false;
+                self.reveal = None;
+                self.drilled_from = None;
+                self.close_dialog(cx);
+                self.popovers.close();
+                self.scrollbar.update(cx, |bar, _| bar.place(Pixels::ZERO));
+                cx.notify();
+            }
             false => {
                 self.previews.closed();
                 self.stop_recording(cx);
