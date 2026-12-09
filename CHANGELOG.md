@@ -71,6 +71,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Moving and resizing elements glide smoothly instead of stepping a pixel at a time.
 - Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
 - On Windows, the top of Settings no longer shows faint lines across it.
