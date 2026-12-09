@@ -222,8 +222,10 @@ impl SettingsView {
     }
 
     /// One card per level the signed-in service streams at, lowest first, each saying what it
-    /// streams as. A saved level the service lacks shows as the one it plays instead.
+    /// streams as, over a note on what plays when a track lacks the chosen level. A saved level
+    /// the service lacks shows as the one it plays instead.
     pub(super) fn quality_cards(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
         let offers = self.session.read(cx).qualities();
         let current = self.playback.read(cx).quality().within(offers);
         let mut ladder = offers.to_vec();
@@ -231,8 +233,8 @@ impl SettingsView {
         let steps = ladder.len();
 
         // a short ladder keeps the width of a longer one rather than stretching across
-        grid(steps.max(QUALITY_COLUMNS) as u16, window, cx)
-            .children(ladder.into_iter().enumerate().map(|(rank, offer)| {
+        let cards = grid(steps.max(QUALITY_COLUMNS) as u16, window, cx).children(
+            ladder.into_iter().enumerate().map(|(rank, offer)| {
                 let quality = offer.quality;
                 OptionCard::new(quality.id())
                     .choice(
@@ -251,7 +253,19 @@ impl SettingsView {
                             .update(cx, |playback, cx| playback.set_quality(quality, cx));
                         cx.notify();
                     }))
-            }))
+            }),
+        );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.metrics.pad / 2.)
+            .child(cards)
+            .child(
+                Label::new(t!("settings-stream-quality-detail"))
+                    .text_color(theme.muted_foreground)
+                    .text_size(theme.text(Text::Label)),
+            )
             .into_any_element()
     }
 
