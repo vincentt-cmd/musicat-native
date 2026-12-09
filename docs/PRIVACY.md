@@ -5,9 +5,11 @@ is the native Musicat client, built on Sonora. It talks to the Musicat server it
 to other services only as this page lists.
 
 Musicat does not send a listener's library, listening history or sign-in to any outside service
-without the listener choosing it. On its own the app reaches the Musicat server, YouTube Music for
-searches while that switch is on, and the lyrics sources of non-Musicat tracks. Everything else on
-this page happens only after the listener does something that needs it.
+without the listener choosing it. On its own the app reaches the Musicat server, YouTube Music with
+each full search the listener runs (YouTube Music is always a source and cannot be turned
+off, see [Search](#search)), and the lyrics sources of non-Musicat tracks. The Musicat server makes
+some outside lookups of its own, described under [The Musicat server](#the-musicat-server).
+Everything else on this page happens only after the listener does something that needs it.
 
 ## The Musicat server
 
@@ -17,25 +19,35 @@ covers, likes, playlists and lyrics, and asks it for a signed link to each track
 song or editing a playlist writes to it. Signing up with an invite sends the invite code, name,
 email and password.
 
-The Musicat server is run by the library's owner on Supabase. It is the only place a private
-upload's details go.
+The Musicat server is run by the library's owner on Supabase. The app sends a private upload's
+details only to that server, except through features the listener turns on that send what is
+playing, such as Sessions, Discord rich presence and scrobbling, each described below. The server
+itself names a song to an outside service only when the
+song is shared, or when it is private and the owner allowed outside lookups for it (set for someone
+else's upload only with that uploader's agreement). For such a song, the lyrics sources the owner
+turned on may receive its title, artist, album, length and ISRC, each what its lookup needs, and
+MusicBrainz may receive its artist's name, title and ISRC for the artist lookups below. When outside
+lookups are not allowed for a private song, none of its details are sent. The audio and who is
+listening are never sent, and a lookup never changes who can see a song.
 
 Opening a Musicat artist asks the Musicat server for that artist's profile. The server, not the app,
 may then look the artist up on MusicBrainz, Wikidata, Wikipedia and Wikimedia Commons to fill the
 profile in. MusicBrainz receives the artist's name; Wikidata, Wikipedia and Commons are asked
-only for the pages MusicBrainz and Wikidata link to the artist. To tell apart artists who share a name, MusicBrainz also receives the titles and ISRCs of that artist's
-songs that are shared, or private with outside lookups allowed. Album titles, other private songs
-and who is listening are never sent. A library artist is looked up only when one of its songs is
-shared, or when the owner allowed outside lookups for its private songs. When those songs clearly
+only for the pages MusicBrainz and Wikidata link to the artist. To tell apart artists who share a
+name, MusicBrainz also receives the titles and ISRCs of that artist's songs that are shared, or
+private with outside lookups allowed. Album titles are compared on the server and never sent; other
+private songs and who is listening are never sent either. A library artist is looked up only when
+one of its songs is shared, or when the owner allowed outside lookups for its private songs. When those songs clearly
 identify one MusicBrainz artist, the server links the profile to it on its own; a name alone, or
 songs that fit several artists of the name, wait for the owner to decide, and the owner can undo
-any link or turn automatic linking off. The owner can turn the lookups off, and can also turn on a
+any link or turn automatic linking off. The owner can turn new lookups off, and can also turn on a
 slow background pass that looks up the library's artists under the same rule.
 
 Opening the artist of a YouTube Music song sends the Musicat server the artist's name and YouTube's
 own id for the artist, as the song credited them. The server keeps a profile of that artist, which
-any signed-in account can open, and looks it up the same way. Such a profile never shows which
-library songs credit the artist. An artist credited without YouTube's id gets no profile and opens
+any signed-in account can open, and looks it up the same way, except that MusicBrainz also
+receives YouTube's channel id for the artist, to find the MusicBrainz artist linked to that channel.
+Such a profile never shows which library songs credit the artist. An artist credited without YouTube's id gets no profile and opens
 on its name alone, so artists who only share a name are never shown as one.
 
 ## Search
@@ -43,9 +55,11 @@ on its name alone, so artists who only share a name are never shown as one.
 A search looks in the Musicat library, which the app keeps on the device, so the query itself goes
 nowhere for that part.
 
-YouTube Music is always on as a source. What the listener types in search is also sent to YouTube
-Music as a guest, without any account, and its results are shown under Musicat's. Nothing from the
-library is sent with it. Playing or queueing one of those results asks YouTube Music, again as a
+YouTube Music is always on as a source and cannot be turned off; an earlier build's saved choice to
+leave it out is ignored. A full search, run with Enter on the search screen or handed over from the
+quick search, is also sent to YouTube Music as a guest, without any account, and its results are shown under Musicat's. Nothing from the
+library is sent with it. The suggestions shown while typing, on the search screen or in the quick
+search, do not ask YouTube Music. Playing or queueing one of those results asks YouTube Music, again as a
 guest, for that one song's stream, just before it plays or is fetched ahead. Such a song is not
 saved to favorites, reported as played or used to start a radio. Only when the listener puts one in
 a Musicat playlist does Musicat receive it: its YouTube video id with the title, artists, album,
