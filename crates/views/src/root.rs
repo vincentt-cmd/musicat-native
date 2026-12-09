@@ -17,8 +17,8 @@ use state::{
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use ui::WindowFrame;
 use ui::{
-    ActiveTheme as _, Dismiss, Entrance, INPUT_CONTEXT, Look, Springs, Sprung, Stillness, Theme,
-    ThemeKind, Themed, clear_listing,
+    ActiveTheme as _, Dismiss, Entrance, FocusAfterFrame as _, INPUT_CONTEXT, Look, Springs,
+    Sprung, Stillness, Theme, ThemeKind, Themed, clear_listing,
 };
 
 use crate::chrome::{
@@ -1492,8 +1492,10 @@ impl Render for Root {
                 if self.before_settings.is_none() {
                     self.before_settings = window.focused(cx);
                 }
+                // the dialog's page is drawn for the first time in this frame, so it takes the
+                // keyboard once the frame is done, the way every other dialog does
                 let focus = self.screens.settings_modal.read(cx).dialog_focus(cx);
-                window.focus(&focus, cx);
+                focus.focus_after_frame(window, cx);
             }
             Some(Focus::Restore) => match self.before_settings.take() {
                 Some(focus) => window.focus(&focus, cx),

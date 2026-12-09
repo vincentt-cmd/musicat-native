@@ -74,6 +74,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Escape closes Settings on the first press, and the keyboard works in Settings as soon as it opens.
 - Signing in to another account of the same service no longer shows the previous account's library while the new one loads.
 - On Windows, the top of Settings no longer shows faint lines across it.
 - The window can be dragged by its top edge again while Settings, Profile or another dialog is open, and the window buttons keep working.
