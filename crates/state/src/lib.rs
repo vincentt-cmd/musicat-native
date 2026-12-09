@@ -59,7 +59,7 @@ mod wake;
 mod window_shape;
 
 pub use ai_filter::AiFilter;
-pub use artist::{ArtistDetail, ArtistDetailEvent, ProfileCheck};
+pub use artist::{ArtistDetail, ArtistDetailEvent, OutsidePage, ProfileCheck};
 pub use autostart::Autostart;
 pub use contributors::{Contributor, Contributors};
 pub use control::Control;

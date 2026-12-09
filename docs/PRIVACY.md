@@ -47,8 +47,11 @@ Opening the artist of a YouTube Music song sends the Musicat server the artist's
 own id for the artist, as the song credited them. The server keeps a profile of that artist, which
 any signed-in account can open, and looks it up the same way, except that MusicBrainz also
 receives YouTube's channel id for the artist, to find the MusicBrainz artist linked to that channel.
-Such a profile never shows which library songs credit the artist. An artist credited without YouTube's id gets no profile and opens
-on its name alone, so artists who only share a name are never shown as one.
+Such a profile never shows which library songs credit the artist. The same page also asks YouTube
+Music, as a guest without any account, for that artist's own page by YouTube's id for the artist,
+and shows the description, picture and popular songs YouTube gives, credited to YouTube Music. An
+artist credited without YouTube's id gets no profile, asks YouTube nothing and opens on its name
+alone, so artists who only share a name are never shown as one.
 
 A profile's photo comes from Wikimedia Commons, and the app downloads it straight from Commons'
 image server (`upload.wikimedia.org`) to show it. Like any web request, that one shows the server

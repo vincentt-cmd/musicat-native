@@ -1,6 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use music::features::{ArtistDossier, ArtistLink, ArtistProfiles, Attributed, Enrichment};
+use music::features::{
+    ArtistDossier, ArtistLink, ArtistProfiles, Attributed, Enrichment, OutsideArtist,
+};
 use music::{Artist, ArtistCatalogue, ArtistRef, ItemId};
 use reqwest::StatusCode;
 use serde::Deserialize;
@@ -119,6 +121,10 @@ impl ArtistProfiles for MusicatClient {
     fn outside_artist(&self, service: &str, id: Option<&str>, name: &str) -> Option<ItemId> {
         outside_id(service, id, name)
     }
+
+    fn outside_source(&self, artist_id: &ItemId) -> Option<OutsideArtist> {
+        outside_of(artist_id)
+    }
 }
 
 impl MusicatClient {
@@ -226,6 +232,18 @@ pub(crate) fn outside_source<'a>(artist: &'a ItemId, service: &str) -> Option<&'
         Named::Outside {
             service: of, id, ..
         } if of == service && !id.is_empty() => Some(id),
+        _ => None,
+    }
+}
+
+/// The outside artist `artist` names by its service's own id, and nothing for a credit that
+/// carried only a name or for any other artist of this provider.
+fn outside_of(artist: &ItemId) -> Option<OutsideArtist> {
+    match named(artist.as_str()) {
+        Named::Outside { service, id, .. } if !id.is_empty() => Some(OutsideArtist {
+            service: service.to_owned(),
+            id: id.to_owned(),
+        }),
         _ => None,
     }
 }
@@ -372,5 +390,27 @@ fn source_name(source: &str) -> &str {
         "wikidata" => "Wikidata",
         "musicbrainz" => "MusicBrainz",
         other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a credit that kept YouTube's own id names an artist to look up there, so a page
+    /// never shows the YouTube artist of someone who merely shares the name.
+    #[test]
+    fn only_a_credit_with_the_services_id_names_an_outside_artist() {
+        let kept = outside_id("youtube", Some("UCabc_-1"), "Daft Punk").unwrap();
+        assert_eq!(
+            outside_of(&kept),
+            Some(OutsideArtist {
+                service: "youtube".into(),
+                id: "UCabc_-1".into(),
+            })
+        );
+        let named_only = outside_id("youtube", None, "Daft Punk").unwrap();
+        assert_eq!(outside_of(&named_only), None);
+        assert_eq!(outside_of(&ItemId::provider(format!("{PROFILE}abc"))), None);
     }
 }

@@ -933,7 +933,7 @@ async fn linked_hit(client: &dyn MusicApi, linked: Linked) -> Result<Hit> {
 /// be read as the account's. Each artist keeps the service's own id inside the id the signed-in
 /// provider mints for it when the provider keeps profiles of that service's artists, and is
 /// plain text otherwise. `None` for a result with no song id.
-fn outside_song(
+pub(crate) fn outside_song(
     service: &str,
     mut track: Track,
     profiles: Option<&dyn ArtistProfiles>,

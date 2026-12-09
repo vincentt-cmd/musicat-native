@@ -3,12 +3,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Entity, EventEmitter, Task};
-use music::features::{ArtistDossier, ArtistProfiles};
+use music::features::{ArtistDossier, ArtistProfiles, Attributed};
 use music::{Album, Artist, ArtistCatalogue, ItemId, Track};
 use tokio::task::AbortHandle;
 
 use crate::catalog::album_release_ended;
-use crate::{Io, Library, LibraryEvent, Network, Session, SessionEvent, Shelf, join};
+use crate::search::outside_song;
+use crate::{Io, Library, LibraryEvent, Network, Session, SessionEvent, Shelf, Sonora, join};
 
 /// How long a kept artist profile is shown without asking the provider again.
 const DOSSIER_FRESH: Duration = Duration::from_secs(10 * 60);
@@ -33,6 +34,16 @@ pub enum ProfileCheck {
     Waiting,
     /// The last ask failed, so the profile shown may be behind.
     Failed,
+}
+
+/// What an outside artist's own service says of them, read from its public catalog with no
+/// account: the description and picture it shows, credited to the service, and its popular
+/// songs as outside songs. Albums are left out, since their ids name pages of that service and
+/// not of the account.
+pub struct OutsidePage {
+    pub biography: Option<Attributed>,
+    pub portrait: Option<Attributed>,
+    pub tracks: Vec<Track>,
 }
 
 /// Signals that a local artist no longer has a page after the library changes.
@@ -68,6 +79,11 @@ pub struct ArtistDetail {
     /// at once. Dropped whenever the account changes.
     dossiers: HashMap<ItemId, (Instant, Arc<ArtistDossier>)>,
     check: ProfileCheck,
+    /// The artist's own page on the outside service their id names, shown at once beside
+    /// whatever the library and the profile add later.
+    outside: Option<Arc<OutsidePage>>,
+    outside_task: Option<Task<()>>,
+    outside_request: Option<AbortHandle>,
     /// Whether the page is on screen. A hidden page asks nothing on its own, and the asks
     /// leaving it stopped are taken up again when it comes back.
     shown: bool,
@@ -80,6 +96,7 @@ pub struct ArtistDetail {
 struct Stopped {
     fill: bool,
     dossier: bool,
+    outside: bool,
 }
 
 impl EventEmitter<ArtistDetailEvent> for ArtistDetail {}
@@ -160,6 +177,9 @@ impl ArtistDetail {
             dossier_request: None,
             dossiers: HashMap::new(),
             check: ProfileCheck::Idle,
+            outside: None,
+            outside_task: None,
+            outside_request: None,
             shown: true,
             paused: false,
         }
@@ -168,6 +188,32 @@ impl ArtistDetail {
     /// The provider's own profile of the open artist, once it has answered.
     pub fn dossier(&self) -> Option<&ArtistDossier> {
         self.dossier.as_deref()
+    }
+
+    /// The biography the page shows, with whom to credit for it: the profile's, unless it rests
+    /// on a best guess and the artist's own service described them, since that service is sure
+    /// who they are. The owner's correction is the profile's and so always wins.
+    pub fn biography(&self) -> Option<&Attributed> {
+        prefer(
+            self.dossier
+                .as_deref()
+                .and_then(|dossier| dossier.biography.as_ref()),
+            self.outside
+                .as_deref()
+                .and_then(|outside| outside.biography.as_ref()),
+        )
+    }
+
+    /// The portrait the page shows, chosen as `biography` is.
+    pub fn portrait(&self) -> Option<&Attributed> {
+        prefer(
+            self.dossier
+                .as_deref()
+                .and_then(|dossier| dossier.portrait.as_ref()),
+            self.outside
+                .as_deref()
+                .and_then(|outside| outside.portrait.as_ref()),
+        )
     }
 
     /// Where asking for the open artist's profile stands.
@@ -196,24 +242,28 @@ impl ArtistDetail {
     /// it has arrived, as for an artist of another service the library holds no song of.
     pub fn cover(&self) -> Option<&str> {
         let artist = self.artist.as_deref()?;
-        artist.cover_large.as_deref().or_else(|| {
-            self.dossier
-                .as_deref()?
-                .portrait
-                .as_ref()
-                .map(|portrait| portrait.value.as_str())
-        })
+        artist
+            .cover_large
+            .as_deref()
+            .or_else(|| self.portrait().map(|portrait| portrait.value.as_str()))
     }
 
     pub fn id(&self) -> Option<&ItemId> {
         self.id.as_ref()
     }
 
+    /// The songs the page lists: the library's, and the artist's popular songs on their own
+    /// service while the library has none of theirs to show.
     pub fn tracks(&self) -> &[Track] {
-        self.artist
+        let own = self
+            .artist
             .as_ref()
             .map(|artist| artist.top_tracks.as_slice())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        match (own.is_empty(), self.outside.as_deref()) {
+            (true, Some(outside)) => &outside.tracks,
+            _ => own,
+        }
     }
 
     pub fn albums(&self) -> &[Album] {
@@ -264,6 +314,7 @@ impl ArtistDetail {
             return;
         };
         self.enrich(id, cx);
+        self.ask_outside(id, cx);
         if let Some(artist) = catalog.peek_artist(id.as_str()) {
             self.artist = Some(artist);
             let id = id.to_owned();
@@ -411,6 +462,7 @@ impl ArtistDetail {
         self.dossiers.remove(&id);
         self.id = Some(id.clone());
         self.enrich(&id, cx);
+        self.ask_outside(&id, cx);
         self.load(id, true, cx);
     }
 
@@ -610,6 +662,90 @@ impl ArtistDetail {
         }
     }
 
+    /// Asks the outside service an artist's id names for the artist's own page, through the
+    /// service's public catalog with no account, so an artist of a song of that service shows
+    /// who they are even before the profile is filled in. Nothing is asked for a credit that
+    /// carried only a name, for a service without a public catalog, offline, or when the
+    /// listener keeps outside catalogs off. A failed ask leaves the page as it is.
+    fn ask_outside(&mut self, id: &ItemId, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let profiles = session
+            .features_of(Shelf::of(id))
+            .get::<dyn ArtistProfiles>();
+        let Some(source) = profiles
+            .as_ref()
+            .and_then(|profiles| profiles.outside_source(id))
+        else {
+            return;
+        };
+        if session.local_only() || session.provider_kind() == Some(source.service.as_str()) {
+            return;
+        }
+        let Some((outside, catalog)) = session
+            .catalogs()
+            .into_iter()
+            .find(|(outside, _)| outside.kind == source.service)
+        else {
+            return;
+        };
+        if !Sonora::global(cx).settings.read(cx).outside_search() || Network::lost(cx) {
+            self.stopped.outside = true;
+            return;
+        }
+        let request = self
+            .io
+            .spawn(async move { catalog.artist(&source.id).await });
+        self.outside_request = Some(request.abort_handle());
+        let id = id.clone();
+        self.outside_task = Some(cx.spawn(async move |this, cx| {
+            let answered = join(request).await;
+
+            this.update(cx, |this, cx| {
+                if this.id.as_ref() != Some(&id) {
+                    return;
+                }
+                this.outside_request = None;
+                match answered {
+                    Ok(artist) => {
+                        let told = |value: Option<String>| {
+                            value
+                                .filter(|value| !value.trim().is_empty())
+                                .map(|value| Attributed {
+                                    value,
+                                    source: outside.name.to_owned(),
+                                    ..Attributed::default()
+                                })
+                        };
+                        this.outside = Some(Arc::new(OutsidePage {
+                            biography: told(artist.biography),
+                            portrait: told(artist.cover_large),
+                            tracks: artist
+                                .top_tracks
+                                .into_iter()
+                                .filter_map(|track| {
+                                    outside_song(outside.kind, track, profiles.as_deref())
+                                })
+                                .collect(),
+                        }));
+                    }
+                    Err(error) => {
+                        log::warn!("artist: cannot read the artist's own page: {error:#}")
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Stops an ask for the artist's own page on their outside service.
+    fn stop_outside(&mut self) {
+        self.outside_task = None;
+        if let Some(request) = self.outside_request.take() {
+            request.abort();
+        }
+    }
+
     /// Stops a profile ask that is waiting or out, along with the rounds it would ask again.
     fn stop_dossier(&mut self) {
         self.dossier_task = None;
@@ -632,7 +768,9 @@ impl ArtistDetail {
         self.stopped = Stopped {
             fill: self.stopped.fill || self.filling,
             dossier: self.stopped.dossier || self.dossier_task.is_some(),
+            outside: self.stopped.outside || self.outside_request.is_some(),
         };
+        self.stop_outside();
         self.stop_dossier();
         self.task = None;
         self.fill = None;
@@ -670,6 +808,9 @@ impl ArtistDetail {
         if stopped.dossier {
             self.enrich(&id, cx);
         }
+        if stopped.outside && self.outside.is_none() {
+            self.ask_outside(&id, cx);
+        }
         cx.notify();
     }
 
@@ -681,6 +822,8 @@ impl ArtistDetail {
         self.dossier = None;
         self.check = ProfileCheck::Idle;
         self.paused = false;
+        self.outside = None;
+        self.stop_outside();
         for request in [
             self.request.take(),
             self.filling_request.take(),
@@ -699,6 +842,18 @@ impl ArtistDetail {
         self.filling = false;
         self.stopped = Stopped::default();
         self.error = None;
+    }
+}
+
+/// The profile's piece over the artist's own service's, unless the profile's rests on a best
+/// guess and the service has one.
+fn prefer<'a>(
+    profile: Option<&'a Attributed>,
+    told: Option<&'a Attributed>,
+) -> Option<&'a Attributed> {
+    match (profile, told) {
+        (Some(profile), Some(told)) if profile.tentative => Some(told),
+        (profile, told) => profile.or(told),
     }
 }
 
@@ -723,5 +878,24 @@ mod tests {
         assert!(waits.windows(2).all(|pair| pair[0] < pair[1]));
         let total: Duration = waits.iter().sum();
         assert!(total <= Duration::from_secs(90), "{total:?}");
+    }
+
+    /// What the artist's own service says replaces only a best-guess profile, so an owner's
+    /// correction or a confirmed match keeps its place and a wrong guess gives way.
+    #[test]
+    fn the_artists_own_service_beats_only_a_best_guess() {
+        let piece = |source: &str, tentative| Attributed {
+            value: source.to_owned(),
+            source: source.to_owned(),
+            tentative,
+            ..Attributed::default()
+        };
+        let sure = piece("Wikipedia", false);
+        let guess = piece("Wikipedia", true);
+        let told = piece("YouTube Music", false);
+        assert_eq!(prefer(Some(&sure), Some(&told)), Some(&sure));
+        assert_eq!(prefer(Some(&guess), Some(&told)), Some(&told));
+        assert_eq!(prefer(Some(&guess), None), Some(&guess));
+        assert_eq!(prefer(None, Some(&told)), Some(&told));
     }
 }

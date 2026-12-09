@@ -1187,13 +1187,13 @@ impl ArtistView {
         let detail = self.detail.read(cx);
         let artist = detail.artist()?;
         let dossier = detail.dossier();
-        let profiled = dossier.and_then(|dossier| dossier.biography.as_ref());
+        let profiled = detail.biography();
         let biography = artist
             .biography
             .clone()
             .or_else(|| profiled.map(|biography| biography.value.clone()));
         // The profile's portrait is of the artist, where the songs only lend a cover.
-        let portrait = dossier.and_then(|dossier| dossier.portrait.as_ref());
+        let portrait = detail.portrait();
         let cover = portrait
             .map(|portrait| portrait.value.clone())
             .or_else(|| artist.cover_large.clone());
@@ -1267,7 +1267,7 @@ impl ArtistView {
         let profiled = artist
             .biography
             .is_none()
-            .then(|| dossier.and_then(|dossier| dossier.biography.as_ref()))
+            .then(|| detail.biography())
             .flatten();
         let biography = artist
             .biography

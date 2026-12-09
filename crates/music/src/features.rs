@@ -472,6 +472,19 @@ pub trait ArtistProfiles: Send + Sync {
     /// and known to that service by `id` when it gave one, so its credit links to a profile the
     /// provider keeps. `None` for a service the provider keeps no profiles for.
     fn outside_artist(&self, service: &str, id: Option<&str>, name: &str) -> Option<ItemId>;
+
+    /// The artist of another service that `artist_id` names, when it is one this provider
+    /// minted with that service's own id for the artist. A credit that carried only a name
+    /// answers `None`, so nothing is looked up for whoever else shares the name.
+    fn outside_source(&self, artist_id: &ItemId) -> Option<OutsideArtist>;
+}
+
+/// An artist of an outside service's public catalog: the service's kind, the same for each of
+/// its accounts, and the service's own id for the artist.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutsideArtist {
+    pub service: String,
+    pub id: String,
 }
 
 /// What a provider knows about one artist beyond its songs. Every piece names where it came
