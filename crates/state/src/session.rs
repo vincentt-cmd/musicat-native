@@ -7,12 +7,12 @@ use std::time::Duration;
 use anyhow::Error;
 use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
-use music::features::{Downloads, Qualities};
+use music::features::{AccountSecurity, Downloads, Qualities};
 use music::link::Linked;
 use music::{
-    Catalog, Features, Libraries, Library, MusicApi, MusicProvider, Offer, PlaybackFactory,
-    PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn, SignInFailure,
-    SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
+    Catalog, Declined, Features, Invite, ItemId, Libraries, Library, MediaKind, MusicApi,
+    MusicProvider, Offer, PlaybackFactory, PromptSink, ProviderSession, ScanDepth, ScanReport,
+    Shape, SignIn, SignInFailure, SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
 };
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
@@ -37,6 +37,9 @@ pub struct Failure {
     pub problem: Option<SignInProblem>,
     pub summary: String,
     pub detail: Option<String>,
+    /// Why the service turned the request down, when it is something the person who asked can
+    /// fix, such as an invite code that was refused.
+    pub declined: Option<Declined>,
 }
 
 impl Failure {
@@ -51,10 +54,15 @@ impl Failure {
             .skip(1)
             .map(ToString::to_string)
             .collect::<Vec<_>>();
+        let declined = error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<Declined>())
+            .cloned();
         Self {
             problem,
             summary: error.to_string(),
             detail: (!detail.is_empty()).then(|| detail.join(": ")),
+            declined,
         }
     }
 
@@ -112,6 +120,8 @@ pub struct ProviderInfo {
     /// one.
     pub spare: bool,
     pub options: Vec<SignIn>,
+    /// Whether someone without an account can make one here with an invite code.
+    pub invites: bool,
     pub web_sign_in: bool,
     pub protected: bool,
     pub stored: bool,
@@ -120,6 +130,9 @@ pub struct ProviderInfo {
     pub active: bool,
     pub pending: bool,
     pub error: Option<Failure>,
+    /// Whether the app may run on this account: one of the identity provider's, or any account
+    /// when no provider takes invites. Lists that switch accounts leave the rest out.
+    pub admitted: bool,
 }
 
 /// A place music can be played from: an account slot of a streaming provider, or the music
@@ -134,6 +147,17 @@ pub enum Source {
     },
 }
 
+/// A service whose public catalog search asks beside the signed-in account, such as YouTube
+/// Music while Musicat is signed in. Its results keep the service's own ids, so they are told
+/// apart from the account's by this, never by their text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Outside {
+    /// The provider's kind, the same for each of its accounts.
+    pub kind: &'static str,
+    /// What the service is called, as a section of results is headed.
+    pub name: &'static str,
+}
+
 pub struct Session {
     state: SessionState,
     providers: Vec<Arc<dyn MusicProvider>>,
@@ -144,6 +168,9 @@ pub struct Session {
     /// one of them again. A sign-in that lands empties it.
     passed: Vec<usize>,
     error: Option<(usize, Failure)>,
+    /// The provider an invite made an account on that has not signed in yet, so trying again
+    /// signs in rather than spending the code twice.
+    joined: Option<usize>,
     settings: Entity<AppSettings>,
     client: Option<Arc<dyn MusicApi>>,
     catalog: Option<Arc<CatalogSource>>,
@@ -191,6 +218,29 @@ pub struct Session {
     /// while a read is under way or when none was asked for.
     libraries: Option<Result<Libraries, String>>,
     libraries_task: Option<Task<()>>,
+    /// Whether the account signed in now is the sign-in this computer kept, reopened at launch,
+    /// rather than one signed in afresh.
+    reopened: bool,
+    /// Where the last password change got to, while it runs or after it failed.
+    password: Option<PasswordChange>,
+    password_task: Option<Task<()>>,
+}
+
+/// How long the service gets to end a session after the sign-out here, before it is left to run
+/// out on its own.
+const REVOKE_WAIT: Duration = Duration::from_secs(10);
+
+/// Where a password change got to: under way, or why it did not go through. One that went
+/// through leaves nothing behind but a toast.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PasswordChange {
+    Changing,
+    /// The current password was wrong.
+    Wrong,
+    /// The service turned the new password down, saying why.
+    Declined(Declined),
+    /// The service could not be reached or failed.
+    Failed,
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -236,6 +286,7 @@ impl Session {
             resume: None,
             passed: Vec::new(),
             error: None,
+            joined: None,
             settings,
             client: None,
             catalog: None,
@@ -270,14 +321,36 @@ impl Session {
             attempt: 0,
             libraries: None,
             libraries_task: None,
+            reopened: false,
+            password: None,
+            password_task: None,
         };
         session.keep_spares();
+        // a launch opens only on the identity provider, whatever another provider or a
+        // local-only run left remembered; their kept sign-ins stay where they are
+        (session.active, session.local_only) =
+            launch_on(&session.kinds(), session.active, session.local_only);
         session.restore_local(cx);
         session
     }
 
     pub fn state(&self) -> &SessionState {
         &self.state
+    }
+
+    /// Whether the account signed in now reopened the sign-in this computer kept. A queue saved
+    /// before queues named their account can only be that sign-in's, since signing out used to
+    /// wipe the saved queue.
+    pub(crate) fn reopened(&self) -> bool {
+        self.reopened
+    }
+
+    /// The signed-in account, which the saved play queue belongs to.
+    pub(crate) fn account_id(&self) -> Option<&str> {
+        match &self.state {
+            SessionState::SignedIn(profile) => Some(&profile.id),
+            _ => None,
+        }
     }
 
     /// The signed-in account that can use a matching Soloist pairing.
@@ -312,6 +385,10 @@ impl Session {
 
     /// Starts a local-only run and remembers it without opening a streaming session.
     pub fn use_local(&mut self, cx: &mut Context<Self>) {
+        if self.identity().is_some() {
+            log::warn!("session: a local-only run needs no identity provider, refused");
+            return;
+        }
         self.release(cx);
         self.active = None;
         self.local_only = true;
@@ -367,6 +444,17 @@ impl Session {
         }
     }
 
+    /// Whether the provider holding `shelf` lets the listener heart a `kind`, so the heart and
+    /// its menu entry show only where they do something.
+    pub fn saves(&self, shelf: Shelf, kind: MediaKind) -> bool {
+        match shelf {
+            Shelf::Streaming => self
+                .active
+                .is_some_and(|index| self.providers[index].saves(kind)),
+            Shelf::Local => self.local_provider.saves(kind),
+        }
+    }
+
     /// What a shelf's library is made of. The local shelf is always a fixed catalog.
     pub fn shape_of(&self, shelf: Shelf) -> Shape {
         match shelf {
@@ -375,10 +463,10 @@ impl Session {
         }
     }
 
-    pub(crate) fn catalog(&self, id: &str) -> Option<Arc<CatalogSource>> {
-        match music::is_local_id(id) {
-            true => self.local_catalog.clone(),
-            false => self.catalog.clone(),
+    pub(crate) fn catalog(&self, shelf: Shelf) -> Option<Arc<CatalogSource>> {
+        match shelf {
+            Shelf::Local => self.local_catalog.clone(),
+            Shelf::Streaming => self.catalog.clone(),
         }
     }
 
@@ -410,7 +498,7 @@ impl Session {
             .collect();
         let mut kinds: Vec<&'static str> = Vec::new();
         for provider in &self.providers {
-            let kind = music::credentials::kind(provider.slug());
+            let kind = provider.kind();
             if !kinds.contains(&kind) {
                 kinds.push(kind);
             }
@@ -418,7 +506,7 @@ impl Session {
         let mut shown: Vec<(usize, bool)> = Vec::new();
         for kind in kinds {
             let slots: Vec<usize> = (0..self.providers.len())
-                .filter(|&index| music::credentials::kind(self.providers[index].slug()) == kind)
+                .filter(|&index| self.providers[index].kind() == kind)
                 .collect();
             let accounts = slots.iter().filter(|&&index| stored[index]).count();
             let busy = |index: usize| {
@@ -442,11 +530,11 @@ impl Session {
             }
         }
         shown.sort_by_key(|&(index, _)| {
-            let kind = music::credentials::kind(self.providers[index].slug());
+            let kind = self.providers[index].kind();
             let first = self
                 .providers
                 .iter()
-                .position(|provider| music::credentials::kind(provider.slug()) == kind);
+                .position(|provider| provider.kind() == kind);
             (first, !stored[index], index)
         });
         let labels: Vec<Option<String>> = shown
@@ -462,12 +550,11 @@ impl Session {
         let numbers: Vec<Option<usize>> = (0..shown.len())
             .map(|place| {
                 let label = labels[place].as_ref()?;
-                let kind = music::credentials::kind(self.providers[shown[place].0].slug());
+                let kind = self.providers[shown[place].0].kind();
                 let before = (0..place)
                     .filter(|&earlier| {
                         labels[earlier].as_ref() == Some(label)
-                            && music::credentials::kind(self.providers[shown[earlier].0].slug())
-                                == kind
+                            && self.providers[shown[earlier].0].kind() == kind
                     })
                     .count();
                 (before > 0).then_some(before + 1)
@@ -476,11 +563,13 @@ impl Session {
         shown.into_iter().zip(labels.into_iter().zip(numbers)).map(
             move |((index, several), (label, number))| {
                 let provider = &self.providers[index];
-                let kind = music::credentials::kind(provider.slug());
+                let kind = provider.kind();
                 let spare = !stored[index]
-                    && self.providers.iter().enumerate().any(|(other, sibling)| {
-                        stored[other] && music::credentials::kind(sibling.slug()) == kind
-                    });
+                    && self
+                        .providers
+                        .iter()
+                        .enumerate()
+                        .any(|(other, sibling)| stored[other] && sibling.kind() == kind);
                 ProviderInfo {
                     slug: provider.slug(),
                     kind,
@@ -490,6 +579,7 @@ impl Session {
                     several,
                     spare,
                     options: provider.sign_in_options(),
+                    invites: provider.invites().is_some(),
                     // Asked in this order because answering `supported` starts a child process once
                     // on Linux, and only a provider that signs in with cookies is worth it.
                     web_sign_in: provider.web_sign_in().is_some() && webview::supported(),
@@ -502,12 +592,14 @@ impl Session {
                         Some((failed, failure)) if *failed == index => Some(failure.clone()),
                         _ => None,
                     },
+                    admitted: self.admits(index),
                 }
             },
         )
     }
 
-    /// Every account slot `providers` lists, then offline.
+    /// Every account slot `providers` lists, then offline unless an identity provider is
+    /// required, since a local-only run would sit outside that account.
     pub fn sources(&self) -> impl Iterator<Item = Source> + '_ {
         let offline = Source::Offline {
             slug: self.local_slug(),
@@ -515,7 +607,42 @@ impl Session {
         };
         self.providers()
             .map(Source::Account)
-            .chain(std::iter::once(offline))
+            .chain(self.identity().is_none().then_some(offline))
+    }
+
+    /// The provider every run signs in to, Musicat: the first that takes invites. The app opens
+    /// only on one of its accounts, and other services are capabilities under it.
+    fn identity(&self) -> Option<usize> {
+        identity_in(&self.kinds())
+    }
+
+    /// Whether the account at `index` may carry the app: one of the identity provider's, or any
+    /// account when there is no identity provider.
+    fn admits(&self, index: usize) -> bool {
+        admitted_in(&self.kinds(), index)
+    }
+
+    /// Whether the account slot `slug` may carry the app, so a switch to it can be refused
+    /// before anything waits on it. An unknown slug is not admitted.
+    pub fn admits_slug(&self, slug: &str) -> bool {
+        self.providers
+            .iter()
+            .position(|provider| provider.slug() == slug)
+            .is_some_and(|index| self.admits(index))
+    }
+
+    /// Whether the session is on an account the app may run on, whatever its state. A
+    /// local-only run or another provider's account is not, once an identity provider exists.
+    pub fn on_identity(&self) -> bool {
+        runs_on(&self.kinds(), self.active, self.local_only)
+    }
+
+    /// Each account slot's provider kind and whether it takes invites, for the identity rules.
+    fn kinds(&self) -> Vec<(&'static str, bool)> {
+        self.providers
+            .iter()
+            .map(|provider| (provider.kind(), provider.invites().is_some()))
+            .collect()
     }
 
     /// Adds an empty account slot to every provider that keeps several accounts and has none
@@ -524,14 +651,14 @@ impl Session {
     fn keep_spares(&mut self) {
         let mut spares = Vec::new();
         for provider in &self.providers {
-            let kind = music::credentials::kind(provider.slug());
+            let kind = provider.kind();
             if !provider.keeps_several() || provider.slug() != kind {
                 continue;
             }
             let free = self
                 .providers
                 .iter()
-                .any(|slot| music::credentials::kind(slot.slug()) == kind && !slot.stored());
+                .any(|slot| slot.kind() == kind && !slot.stored());
             if !free {
                 spares.extend(provider.spare());
             }
@@ -610,6 +737,10 @@ impl Session {
         else {
             return;
         };
+        if !self.admits(index) {
+            log::warn!("session: {slug} cannot carry the app, switch refused");
+            return;
+        }
         if self.active == Some(index) && matches!(self.state, SessionState::SignedIn(_)) {
             return;
         }
@@ -627,6 +758,28 @@ impl Session {
     pub fn provider_slug(&self) -> Option<&'static str> {
         let provider = &self.providers[self.active?];
         Some(provider.slug())
+    }
+
+    /// The public catalogs of the providers that offer one, each with the provider it belongs
+    /// to. Search asks them beside the signed-in account, leaving out the signed-in provider's
+    /// own, which its session already searches.
+    pub fn catalogs(&self) -> Vec<(Outside, Arc<dyn MusicApi>)> {
+        self.providers
+            .iter()
+            .filter_map(|provider| {
+                let outside = Outside {
+                    kind: provider.kind(),
+                    name: provider.name(),
+                };
+                Some((outside, provider.catalog()?))
+            })
+            .collect()
+    }
+
+    /// The provider the signed-in account belongs to, the same for each of its accounts.
+    pub fn provider_kind(&self) -> Option<&'static str> {
+        let provider = &self.providers[self.active?];
+        Some(provider.kind())
     }
 
     /// The scope that owns the saved play queue, including a local-only run.
@@ -685,17 +838,17 @@ impl Session {
         }
     }
 
-    /// The slug of the provider that owns `id`, an id of any kind in its text form. A station
-    /// belongs to none.
-    pub fn slug_for(&self, id: &str) -> Option<&'static str> {
-        if id.starts_with(music::STATION_PREFIX) {
-            return None;
+    /// The slug of the provider that owns the album, artist, playlist or genre `id`.
+    pub fn slug_for(&self, id: &ItemId) -> Option<&'static str> {
+        match Shelf::of(id) {
+            Shelf::Local => Some(self.local_provider.slug()),
+            Shelf::Streaming => self.streaming_slug(),
         }
-        let provider = match music::is_local_id(id) {
-            true => Some(self.local_provider.as_ref()),
-            false => self.active.map(|index| self.providers[index].as_ref()),
-        };
-        provider.map(|provider| provider.slug())
+    }
+
+    /// The slug of the signed-in streaming provider, or `None` while there is none.
+    pub fn streaming_slug(&self) -> Option<&'static str> {
+        self.active.map(|index| self.providers[index].slug())
     }
 
     /// The slug of the provider that owns the track `id`, or `None` for a station.
@@ -711,13 +864,27 @@ impl Session {
     }
 
     /// The provider an id belongs to, whichever shelf it sits on. A radio station belongs to
-    /// none, so its address never reaches a service that asks the provider of a track.
+    /// none, so its address never reaches a service that asks the provider of a track. Nor does
+    /// an outside song, which no session of this app holds.
     pub fn provider_for(&self, id: &TrackId) -> Option<&dyn MusicProvider> {
         match id {
             TrackId::Local(_) => Some(self.local_provider.as_ref()),
             TrackId::Provider(_) => self.active.map(|index| self.providers[index].as_ref()),
-            TrackId::Station(_) => None,
+            TrackId::Station(_) | TrackId::Outside(_) => None,
         }
+    }
+
+    /// The engine that plays the outside songs of the service of kind `service`, built from
+    /// its public catalog with no sign-in. `None` for a service with no public catalog.
+    pub fn outside_playback(&self, service: &str) -> Option<Arc<dyn PlaybackFactory>> {
+        let provider = self
+            .providers
+            .iter()
+            .find(|provider| provider.kind() == service)?;
+        Some(music::outside::route(
+            provider.kind(),
+            provider.catalog_playback()?,
+        ))
     }
 
     pub fn authenticated(&self) -> bool {
@@ -864,8 +1031,8 @@ impl Session {
     }
 
     /// Opens the active provider's stored sign-in. One that cannot be opened hands over to the
-    /// next provider with an account stored and then to a guest session, so the sign-in page
-    /// comes up only when there is nothing at all to carry on with.
+    /// next provider with an account stored, so the sign-in page comes up only when there is no
+    /// account at all to carry on with.
     pub fn restore(&mut self, cx: &mut Context<Self>) {
         if self.is_pending() {
             return;
@@ -899,7 +1066,7 @@ impl Session {
             let restored = join(io.spawn(async move { provider.restore().await })).await;
 
             this.update(cx, |this, cx| match restored {
-                Ok(Some(session)) => this.signed_in(session, index, cx),
+                Ok(Some(session)) => this.signed_in(session, index, true, cx),
                 Ok(None) => this.fall_back(index, None, cx),
                 // An account that is only out of reach is kept, and the app carries on offline.
                 Err(error) if Failure::new(&error).offline() && this.stored_active() => {
@@ -912,10 +1079,10 @@ impl Session {
     }
 
     /// Moves past a provider whose stored sign-in did not open, to the next provider with an
-    /// account stored, or failing that to a guest session. The provider keeps its error for the
-    /// settings page, and a toast says it could not sign back in, or that the provider invalidated
-    /// the session when it refused the stored sign-in outright. With nowhere to go the
-    /// session ends the way it always did, on the sign-in page.
+    /// account stored. The provider keeps its error for the settings page, and a toast says it
+    /// could not sign back in, or that the provider invalidated the session when it refused the
+    /// stored sign-in outright. With no account to go to, the session ends on Musicat's welcome
+    /// rather than in a guest session nobody asked for; guest mode stays one choice away there.
     fn fall_back(&mut self, failed: usize, error: Option<&Error>, cx: &mut Context<Self>) {
         let provider = self.providers[failed].clone();
         self.passed.push(failed);
@@ -923,22 +1090,11 @@ impl Session {
             .providers
             .iter()
             .enumerate()
-            .find(|(index, provider)| provider.stored() && !self.passed.contains(index))
-            .map(|(index, _)| index);
-        let guest = self
-            .providers
-            .iter()
-            .enumerate()
             .find(|(index, provider)| {
-                !self.passed.contains(index)
-                    && provider
-                        .sign_in_options()
-                        .iter()
-                        .any(|option| matches!(option, SignIn::Anonymous))
+                provider.stored() && !self.passed.contains(index) && self.admits(*index)
             })
-            .map(|(_, provider)| provider.slug());
-
-        if next.is_none() && guest.is_none() {
+            .map(|(index, _)| index);
+        let Some(next) = next else {
             match error {
                 Some(error) => self.failed(error, cx),
                 None => {
@@ -948,7 +1104,7 @@ impl Session {
                 }
             }
             return;
-        }
+        };
 
         match error {
             Some(error) => {
@@ -988,18 +1144,66 @@ impl Session {
         self.features = Features::default();
         cx.emit(SessionEvent::SignedOut);
 
-        if let Some(index) = next {
-            return self.restore_at(index, cx);
-        }
-        if let Some(slug) = guest {
-            // A sign-in only starts from a settled state, and nothing renders in between.
-            self.state = SessionState::SignedOut;
-            self.start_sign_in(slug, SignIn::Anonymous, SecretInput::Browser, cx);
-        }
+        self.restore_at(next, cx);
     }
 
     pub fn sign_in(&mut self, slug: &str, method: SignIn, cx: &mut Context<Self>) {
         self.start_sign_in(slug, method, SecretInput::Browser, cx);
+    }
+
+    /// Makes an account on the provider `slug` with `invite`, then signs in to it with the
+    /// invite's email and password. Once the account exists, a sign-in that fails leaves it
+    /// [`Self::invite_redeemed`], and the caller signs in rather than redeeming again.
+    pub fn redeem_invite(&mut self, slug: &str, invite: Invite, cx: &mut Context<Self>) {
+        if self.is_pending() {
+            return;
+        }
+        let Some(index) = self
+            .providers
+            .iter()
+            .position(|provider| provider.slug() == slug)
+        else {
+            return;
+        };
+        let Some(invites) = self.providers[index].invites() else {
+            return;
+        };
+        let slug = self.providers[index].slug();
+        self.resume = None;
+        self.error = None;
+        self.awaiting = Some(index);
+        self.state = SessionState::Authorizing(None);
+        cx.notify();
+
+        let request = self
+            .io
+            .spawn(async move { invites.redeem(&invite).await.map(|()| invite) });
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let redeemed = join(request).await;
+            this.update(cx, |this, cx| match redeemed {
+                Ok(invite) => {
+                    this.joined = Some(index);
+                    // a sign-in only starts from a settled state, and nothing renders in between
+                    this.awaiting = None;
+                    this.state = SessionState::SignedOut;
+                    let method = SignIn::Credentials {
+                        server: String::new(),
+                        username: invite.email.trim().to_owned(),
+                        password: invite.password,
+                    };
+                    this.start_sign_in(slug, method, SecretInput::Browser, cx);
+                }
+                Err(error) => this.failed(&error, cx),
+            })
+            .ok();
+        }));
+    }
+
+    /// Whether an invite already made the account on the provider `slug`, which has not signed
+    /// in to it yet.
+    pub fn invite_redeemed(&self, slug: &str) -> bool {
+        self.joined
+            .is_some_and(|index| self.providers[index].slug() == slug)
     }
 
     pub fn sign_in_with_cookies(&mut self, slug: &str, cx: &mut Context<Self>) {
@@ -1023,6 +1227,10 @@ impl Session {
         else {
             return;
         };
+        if !self.admits(index) {
+            log::warn!("session: {slug} cannot carry the app, sign-in refused");
+            return;
+        }
         self.resume = match &self.state {
             SessionState::SignedIn(profile) => self.active.map(|active| (active, profile.clone())),
             _ => None,
@@ -1081,7 +1289,7 @@ impl Session {
                 this.input = None;
                 this.window = None;
                 match authorized {
-                    Ok(session) => this.signed_in(session, index, cx),
+                    Ok(session) => this.signed_in(session, index, false, cx),
                     Err(error) => this.failed(&error, cx),
                 }
             })
@@ -1267,7 +1475,89 @@ impl Session {
         }
     }
 
+    /// Signs out here at once: the kept sign-in is forgotten before anything is sent, so the
+    /// sign-out is complete whether or not the service answers. An account that can end its
+    /// session on the service then asks it to, from the tokens it still holds, so its refresh token
+    /// stops working wherever it was copied. That request is best effort: when the service is out
+    /// of reach, takes longer than `REVOKE_WAIT`, or the app quits first, the session is left to
+    /// run out on the service by itself, and nothing here waits on it or tries it again.
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
+        let account = self
+            .active
+            .filter(|_| !self.local_only)
+            .and_then(|_| self.features.get::<dyn AccountSecurity>());
+        self.leave(cx);
+        let Some(account) = account else {
+            return;
+        };
+        // left to run on its own, so a sign-in that follows at once does not cancel it
+        drop(self.io.spawn(async move {
+            match tokio::time::timeout(REVOKE_WAIT, account.revoke()).await {
+                Ok(Ok(())) => log::info!("session: the service ended the session"),
+                Ok(Err(error)) => {
+                    log::warn!("session: the service did not end the session: {error:#}");
+                }
+                Err(_) => log::warn!("session: the service took too long to end the session"),
+            }
+        }));
+    }
+
+    /// The email the signed-in account signs in with, for an account that shows it.
+    pub fn account_email(&self) -> Option<String> {
+        let account = self.features.get::<dyn AccountSecurity>()?;
+        Some(account.email())
+    }
+
+    /// Whether the signed-in account can change its password from here.
+    pub fn changes_password(&self) -> bool {
+        self.features.has::<dyn AccountSecurity>()
+    }
+
+    pub fn password_change(&self) -> Option<&PasswordChange> {
+        self.password.as_ref()
+    }
+
+    /// Forgets why the last password change failed, as its dialog closes.
+    pub fn settle_password(&mut self, cx: &mut Context<Self>) {
+        if self.password_task.is_none() && self.password.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Changes the signed-in account's password. One that goes through says so on a toast; one
+    /// that does not leaves its reason in [`Self::password_change`].
+    pub fn change_password(&mut self, current: String, new: String, cx: &mut Context<Self>) {
+        if self.password_task.is_some() {
+            return;
+        }
+        let Some(account) = self.features.get::<dyn AccountSecurity>() else {
+            return;
+        };
+        self.password = Some(PasswordChange::Changing);
+        let request = self
+            .io
+            .spawn(async move { account.change_password(&current, &new).await });
+        self.password_task = Some(cx.spawn(async move |this, cx| {
+            let changed = join(request).await;
+            this.update(cx, |this, cx| {
+                this.password_task = None;
+                this.password = match changed {
+                    Ok(()) => {
+                        Toasts::show(Outcome::Done, "toast-password-changed", cx);
+                        None
+                    }
+                    Err(error) => Some(password_failure(&error)),
+                };
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        self.password = None;
+        self.password_task = None;
         if self.local_only {
             self.settings
                 .update(cx, |settings, cx| settings.set_provider("", cx));
@@ -1284,7 +1574,10 @@ impl Session {
         }
         self.release(cx);
         let remaining = self.providers.iter().enumerate().find(|(index, provider)| {
-            Some(*index) != target && Some(*index) != pending && provider.stored()
+            Some(*index) != target
+                && Some(*index) != pending
+                && provider.stored()
+                && self.admits(*index)
         });
         if let Some((index, _)) = remaining {
             self.active = Some(index);
@@ -1357,7 +1650,16 @@ impl Session {
         cx.emit(SessionEvent::SignedOut);
     }
 
-    fn signed_in(&mut self, session: ProviderSession, index: usize, cx: &mut Context<Self>) {
+    /// Takes up a session. `stored` says it reopened the sign-in this computer kept rather than
+    /// a new one.
+    fn signed_in(
+        &mut self,
+        session: ProviderSession,
+        index: usize,
+        stored: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.reopened = stored;
         let local = self.local_only;
         self.local_only = false;
         let replaced = self
@@ -1384,6 +1686,7 @@ impl Session {
         self.authenticated = session.authenticated;
         self.features = session.features;
         self.state = SessionState::SignedIn(session.profile);
+        self.joined = None;
         self.attempt = 0;
         self.start_heartbeat(cx);
         cx.notify();
@@ -1790,11 +2093,30 @@ impl Session {
 }
 
 /// The failure a session kept offline on purpose reports, which reads as a lost network.
+/// Why a password change did not go through, from what the account's service answered.
+fn password_failure(error: &Error) -> PasswordChange {
+    if let Some(declined) = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<Declined>())
+    {
+        return PasswordChange::Declined(declined.clone());
+    }
+    if error
+        .chain()
+        .any(|cause| cause.downcast_ref::<SignInFailure>().is_some())
+    {
+        return PasswordChange::Wrong;
+    }
+    log::warn!("session: cannot change the password: {error:#}");
+    PasswordChange::Failed
+}
+
 fn offline_mode() -> Failure {
     Failure {
         problem: Some(SignInProblem::Network),
         summary: "offline mode is on".to_owned(),
         detail: None,
+        declined: None,
     }
 }
 
@@ -1813,4 +2135,84 @@ fn overlaps(a: &Path, b: &Path) -> bool {
     let a = std::fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
     let b = std::fs::canonicalize(b).unwrap_or_else(|_| b.to_path_buf());
     a == b || a.starts_with(&b) || b.starts_with(&a)
+}
+
+/// The identity provider among account slots given as (kind, takes invites): the first that
+/// takes invites.
+fn identity_in(kinds: &[(&str, bool)]) -> Option<usize> {
+    kinds.iter().position(|(_, invites)| *invites)
+}
+
+/// Whether the slot at `index` may carry the app: of the identity provider's kind, or any slot
+/// when there is no identity provider.
+fn admitted_in(kinds: &[(&str, bool)], index: usize) -> bool {
+    match identity_in(kinds) {
+        Some(identity) => kinds[index].0 == kinds[identity].0,
+        None => true,
+    }
+}
+
+/// Whether a session on `active`, or a local-only run, is one the app may run on.
+fn runs_on(kinds: &[(&str, bool)], active: Option<usize>, local_only: bool) -> bool {
+    match identity_in(kinds) {
+        Some(_) => !local_only && active.is_some_and(|index| admitted_in(kinds, index)),
+        None => true,
+    }
+}
+
+/// The account a launch restores and whether it is local-only. With an identity provider, a
+/// remembered other provider or local-only run gives way to the identity provider; a remembered
+/// identity account, of any server, stays.
+fn launch_on(
+    kinds: &[(&str, bool)],
+    active: Option<usize>,
+    local_only: bool,
+) -> (Option<usize>, bool) {
+    match identity_in(kinds) {
+        Some(identity) if !runs_on(kinds, active, local_only) => (Some(identity), false),
+        _ => (active, local_only),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Musicat takes invites; Spotify and YouTube Music do not, and Musicat keeps a second slot.
+    const KINDS: [(&str, bool); 4] = [
+        ("youtube", false),
+        ("spotify", false),
+        ("musicat", true),
+        ("musicat", false),
+    ];
+
+    #[test]
+    fn a_launch_with_nothing_remembered_opens_on_musicat() {
+        assert_eq!(launch_on(&KINDS, None, false), (Some(2), false));
+    }
+
+    #[test]
+    fn a_remembered_musicat_account_is_restored_as_it_was() {
+        assert_eq!(launch_on(&KINDS, Some(2), false), (Some(2), false));
+        assert_eq!(launch_on(&KINDS, Some(3), false), (Some(3), false));
+        assert!(runs_on(&KINDS, Some(3), false));
+    }
+
+    #[test]
+    fn another_provider_or_local_music_never_carries_the_app() {
+        assert_eq!(launch_on(&KINDS, Some(1), false), (Some(2), false));
+        assert_eq!(launch_on(&KINDS, None, true), (Some(2), false));
+        assert!(!runs_on(&KINDS, Some(1), false));
+        assert!(!runs_on(&KINDS, Some(0), false));
+        assert!(!runs_on(&KINDS, None, true));
+        assert!(!admitted_in(&KINDS, 1));
+        assert!(admitted_in(&KINDS, 3));
+    }
+
+    #[test]
+    fn without_an_identity_provider_any_account_runs_the_app() {
+        let kinds = [("spotify", false), ("youtube", false)];
+        assert_eq!(launch_on(&kinds, Some(1), false), (Some(1), false));
+        assert!(runs_on(&kinds, None, true));
+    }
 }

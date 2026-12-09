@@ -84,6 +84,9 @@ fn main() -> ExitCode {
     if !matches!(command, Ok(CommandType::Launch(_))) {
         console::attach();
     }
+    // Which instance this is, before any folder or the instance pipe is touched. A name that is
+    // not valid stops the process here, so it can never fall back to the person's own data.
+    let instance = instance::Instance::current();
     let args = match command {
         Ok(CommandType::Launch(items)) => items,
         Ok(CommandType::Local(local)) => return cli::local(local),
@@ -96,6 +99,7 @@ fn main() -> ExitCode {
         Err(refusal) => return refusal.exit(),
     };
     logging::init();
+    log::info!("sonora: running as instance {}", instance.folder());
 
     let (sender, mut links) = tokio::sync::mpsc::unbounded_channel::<Vec<String>>();
     let (asked, mut commands) = tokio::sync::mpsc::unbounded_channel::<single::Asked>();
@@ -148,17 +152,17 @@ fn main() -> ExitCode {
             Arc::new(youtube::YouTubeProvider::new()),
             spotify.clone(),
             Arc::new(apple::AppleProvider::new()),
-            Arc::new(subsonic::SubsonicProvider::new()),
+            Arc::new(tidal::TidalProvider::new()),
+            Arc::new(deezer::DeezerProvider::new()),
             Arc::new(jellyfin::JellyfinProvider::new()),
             Arc::new(musicat::MusicatProvider::new()),
             Arc::new(plex::PlexProvider::new()),
-            Arc::new(deezer::DeezerProvider::new()),
-            Arc::new(tidal::TidalProvider::new()),
+            Arc::new(subsonic::SubsonicProvider::new()),
         ];
         let local_provider: Arc<dyn music::MusicProvider> = Arc::new(local::LocalProvider::new(
             dirs::cache_dir()
                 .unwrap_or_else(std::env::temp_dir)
-                .join("musicat-prototype"),
+                .join(instance::Instance::current().folder()),
             database.clone(),
             storage::Cache::standard(),
         ));
@@ -252,6 +256,8 @@ fn main() -> ExitCode {
                 control.update(cx, |control, cx| match asked {
                     single::Asked::Once(request, reply) => control.answer(request, reply, cx),
                     single::Asked::Watch(watch, sink) => control.watch(watch, sink, cx),
+                    // as the Quit action does, so the app saves its state on the way out
+                    single::Asked::Quit => cx.quit(),
                 });
             }
         })
@@ -429,7 +435,8 @@ fn open_window(cx: &mut App) {
         });
 
     let settings = Sonora::global(cx).settings.read(cx);
-    let saver = settings.saver();
+    let battery_saver = settings.battery_saver();
+    let frame_cap = settings.frame_cap();
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     let decorations = settings.window_decorations();
     #[cfg(target_os = "macos")]
@@ -445,11 +452,12 @@ fn open_window(cx: &mut App) {
             display_id,
             window_background: background,
             titlebar: Some(TitlebarOptions {
-                title: Some("Sonora".into()),
+                title: Some(state::APP_NAME.into()),
                 appears_transparent: true,
                 traffic_light_position: Some(traffic_lights),
             }),
-            inactive_frame_interval: saver.interval(),
+            frame_interval: frame_cap,
+            inactive_frame_interval: battery_saver,
             // Low Power Mode and power-saver profiles would otherwise cap every frame at 30 fps.
             low_power_frame_interval: None,
             is_movable: true,

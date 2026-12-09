@@ -337,6 +337,9 @@ fn describe(failure: &Failure) -> String {
         }
         Failure::NoAccount(name) => format!("{name} has no account to switch to; sign in first"),
         Failure::SignInFailed(name) => format!("{name} did not sign in"),
+        Failure::NotAdmitted(name) => {
+            format!("{name} cannot be switched to; Musicat runs only on a Musicat account")
+        }
         Failure::Busy => "Sonora is busy; try again in a moment".to_owned(),
         Failure::FavoriteUpdateFailed => {
             "could not update the current track's favorite state".to_owned()

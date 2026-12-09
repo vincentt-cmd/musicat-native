@@ -135,7 +135,7 @@ async fn main() -> Result<()> {
     let listed = api.playlists().await?;
     let row = listed
         .iter()
-        .find(|playlist| playlist.id == id)
+        .find(|playlist| playlist.id.as_str() == id)
         .context("the playlist is not listed")?;
     ensure!(
         row.name == "Prototype check, renamed" && row.track_count == 2,

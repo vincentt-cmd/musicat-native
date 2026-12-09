@@ -41,6 +41,7 @@ fn outside_calls(provider: &'static str) -> usize {
         artist: "Singer".to_owned(),
         track: Some(TrackKey {
             provider,
+            kind: provider,
             id: "00000000-0000-4000-8000-000000000000".to_owned(),
         }),
         ..LyricsQuery::default()
