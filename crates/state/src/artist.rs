@@ -40,6 +40,9 @@ pub struct ArtistDetail {
     /// The quiet reload of the page once the countdown of its upcoming release ends.
     release: Option<Task<()>>,
     release_request: Option<AbortHandle>,
+    /// What going offline cut short on a page whose overview had landed, so reconnecting asks
+    /// for exactly that again.
+    stopped: Stopped,
     /// The provider's own profile of the artist, for a provider that keeps one, filled in
     /// beside the overview and never holding it up.
     dossier: Option<Arc<ArtistDossier>>,
@@ -48,6 +51,13 @@ pub struct ArtistDetail {
     /// Profiles already read, by artist, and when, so going back to an artist shows its profile
     /// at once. Dropped whenever the account changes.
     dossiers: HashMap<ItemId, (Instant, Arc<ArtistDossier>)>,
+}
+
+/// The parts of a landed artist page whose asks going offline stopped.
+#[derive(Default)]
+struct Stopped {
+    fill: bool,
+    dossier: bool,
 }
 
 impl EventEmitter<ArtistDetailEvent> for ArtistDetail {}
@@ -74,15 +84,7 @@ impl ArtistDetail {
                     cx.notify();
                 }
             }
-            // A streaming page that offline stopped before its overview landed asks again.
-            SessionEvent::Reconnected => {
-                if let Some(id) = this.id.clone().filter(|id| !id.is_local())
-                    && this.artist.is_none()
-                    && !this.loading
-                {
-                    this.open(&id, cx);
-                }
-            }
+            SessionEvent::Reconnected => this.resume(cx),
             // Offline sends nothing, so every streaming ask still waiting stops while what is on
             // screen stays.
             SessionEvent::WentOffline => {
@@ -129,6 +131,7 @@ impl ArtistDetail {
             fill: None,
             filling_request: None,
             release_request: None,
+            stopped: Stopped::default(),
             release: None,
             dossier: None,
             dossier_task: None,
@@ -539,10 +542,15 @@ impl ArtistDetail {
     /// release reload and the profile, and keeps whatever already landed on screen. A local
     /// page reads no network and keeps loading.
     fn stop_streaming(&mut self) {
-        self.stop_dossier();
         if self.id.as_ref().is_none_or(ItemId::is_local) {
+            self.stop_dossier();
             return;
         }
+        self.stopped = Stopped {
+            fill: self.stopped.fill || self.filling,
+            dossier: self.stopped.dossier || self.dossier_task.is_some(),
+        };
+        self.stop_dossier();
         self.task = None;
         self.fill = None;
         self.release = None;
@@ -558,6 +566,28 @@ impl ArtistDetail {
         }
         self.loading = false;
         self.filling = false;
+    }
+
+    /// Asks again for what going offline cut short on a streaming page: the whole page when its
+    /// overview never landed, otherwise only its discography or profile, keeping what is shown.
+    fn resume(&mut self, cx: &mut Context<Self>) {
+        let stopped = std::mem::take(&mut self.stopped);
+        let Some(id) = self.id.clone().filter(|id| !id.is_local()) else {
+            return;
+        };
+        if self.artist.is_none() {
+            if !self.loading {
+                self.open(&id, cx);
+            }
+            return;
+        }
+        if stopped.fill {
+            self.fill(&id, cx);
+        }
+        if stopped.dossier {
+            self.enrich(&id, cx);
+        }
+        cx.notify();
     }
 
     fn clear(&mut self) {
@@ -582,6 +612,7 @@ impl ArtistDetail {
         self.appears_on.clear();
         self.loading = false;
         self.filling = false;
+        self.stopped = Stopped::default();
         self.error = None;
     }
 }
