@@ -509,12 +509,18 @@ impl ProfileDialog {
                     ),
             )
             .children(identity.bio.clone().map(|bio| {
-                div().w_full().line_clamp(2).child(
-                    Label::new(bio)
-                        .spoken("profile-bio")
-                        .text_color(theme.muted_foreground)
-                        .text_size(theme.text(Text::Small)),
-                )
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(
+                        Label::new(bio)
+                            .spoken("profile-bio")
+                            .text_color(theme.muted_foreground)
+                            .text_size(theme.text(Text::Small)),
+                    )
             }))
             .into_any_element()
     }
