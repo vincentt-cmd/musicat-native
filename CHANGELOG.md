@@ -71,6 +71,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Editing the tags of the playing song no longer makes it skip or blip.
 - Local releases sort by their full tagged date, not only the year.
 - On Windows, the top of Settings no longer shows faint lines across it.
 - Musicat albums, artists and playlists you don't own no longer show a heart or a Save button that did nothing, until Musicat can save them.
