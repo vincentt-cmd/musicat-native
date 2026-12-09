@@ -144,13 +144,19 @@ impl Render for SettingsModal {
                 .tooltip("settings-close")
                 .on_click(move |_, _, cx| dismiss(&view, &equalizer, cx))
         };
-        let pane = div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .child(page)
-            .child(div().absolute().top(pad).right(pad).child(close));
+        // the page stands inset on a surface of its own, the categories on the dialog itself
+        let pane = div().flex_1().min_w_0().h_full().p(pad).child(
+            div()
+                .relative()
+                .size_full()
+                .overflow_hidden()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.background)
+                .child(page)
+                .child(div().absolute().top(pad).right(pad).child(close)),
+        );
 
         let body: AnyElement = match layout.nav {
             Nav::Column => div()
@@ -165,8 +171,7 @@ impl Render for SettingsModal {
                         .flex_col()
                         .gap(pad * 2.)
                         .p(pad * 2.)
-                        .border_r_1()
-                        .border_color(theme.border)
+                        .pr(pad)
                         .child(search)
                         .child(list.flex_1()),
                 )
@@ -176,14 +181,7 @@ impl Render for SettingsModal {
                 .flex()
                 .flex_col()
                 .size_full()
-                .child(
-                    div()
-                        .flex_none()
-                        .p(pad * 2.)
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .child(search),
-                )
+                .child(div().flex_none().p(pad * 2.).pb(pad).child(search))
                 .child(
                     div()
                         .flex()
@@ -198,8 +196,6 @@ impl Render for SettingsModal {
                                 .flex_col()
                                 .items_center()
                                 .py(pad)
-                                .border_r_1()
-                                .border_color(theme.border)
                                 .child(list),
                         )
                         .child(pane),

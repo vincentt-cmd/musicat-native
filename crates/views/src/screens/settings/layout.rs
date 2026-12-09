@@ -12,7 +12,7 @@ use ui::{ActiveTheme as _, Button, Label, Room, Scrollbar, Scroller, effects};
 use crate::chrome::Chrome;
 
 /// How wide the content column grows at most.
-const COLUMN: Pixels = px(640.);
+const COLUMN: Pixels = px(760.);
 /// How far the rows dissolve as they scroll under the title row, which is also how far below it
 /// a revealed setting stops.
 const FADE_TAIL: Pixels = px(16.);
@@ -20,6 +20,8 @@ const FADE_TAIL: Pixels = px(16.);
 const DIALOG_WIDTH: f32 = 7.;
 /// How tall the dialog grows at most, in covers.
 const DIALOG_HEIGHT: f32 = 5.4;
+/// How wide the edge of the surface the page stands on is, its one-pixel border.
+const PANE_EDGE: Pixels = px(1.);
 /// How wide the column of categories beside the pages stands, in list rows.
 const NAV_COLUMN: f32 = 4.2;
 
@@ -66,7 +68,8 @@ impl Layout {
             true => (Nav::Column, metrics.list_row * NAV_COLUMN),
             false => (Nav::Rail, metrics.control + metrics.pad * 2.),
         };
-        let pane = (width - side).max(Pixels::ZERO);
+        // the page stands on a surface inset by the pad all round, inside its own edge
+        let pane = (width - side - metrics.pad * 2. - PANE_EDGE * 2.).max(Pixels::ZERO);
         let margin = match Room::of(pane) {
             Room::Tight | Room::Snug => metrics.pad * 2.,
             Room::Roomy | Room::Wide | Room::Vast | Room::Grand => metrics.inset,
@@ -141,10 +144,24 @@ fn title(
         ))
 }
 
-/// The title a later page of a tab opens on, as large as the tab's own, with `trailing` at its
-/// end.
+/// The title a later page of a tab opens on, a step smaller than the tab's own so the fixed
+/// title row stays the page's heading, with `trailing` at its end.
 pub(crate) fn section_title(page: SettingsPage, trailing: Option<AnyElement>, cx: &App) -> Div {
-    headline(i18n::lookup(page.key(), None), trailing, cx)
+    let label = i18n::lookup(page.key(), None);
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .min_h(cx.theme().metrics.control)
+        .child(
+            Label::new(label.clone())
+                .text_size(cx.theme().text(ui::Text::Large))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .heading(SharedString::from(format!("settings-title-{label}")), 1),
+        )
+        .children(trailing)
 }
 
 /// A page's large title, standing as tall as a field, and the top heading screen readers find on

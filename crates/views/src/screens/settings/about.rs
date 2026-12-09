@@ -358,7 +358,6 @@ impl SettingsView {
                 ),
         )
         .label(heading)
-        .indent(true)
     }
 }
 

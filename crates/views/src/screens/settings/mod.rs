@@ -20,8 +20,8 @@ use state::{
 use ui::FocusAfterFrame as _;
 use ui::{
     Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Input, Label, Lazy,
-    Popovers, Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Spin, Submit, Unfold,
-    Vacancy, ease_out_quad, paced, snapped,
+    Popovers, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Spin, Submit, Unfold, Vacancy,
+    ease_out_quad, paced, snapped,
 };
 
 use crate::chrome::{Chrome, OutputPicker};
@@ -57,10 +57,10 @@ pub(crate) use layout::{Layout, SettingsFrame};
 pub use modal::SettingsModal;
 pub(crate) use rows::Row;
 
-/// The space between two groups of a page.
-pub(super) const GROUPS: Pixels = px(40.);
-/// How wide the column of group names beside the groups stands, in list rows.
-const LABEL_COLUMN: f32 = 2.4;
+/// How much of the secondary colour fills the surface a group's rows stand on.
+const SURFACE: f32 = 0.45;
+/// The space between the parts of a page: its preview, its groups and the next section.
+pub(super) const GROUPS: Pixels = px(28.);
 /// How much a query found in a setting's title counts over one found in its detail.
 const TITLE_WEIGHT: u32 = 2;
 /// How many settings the panel under the search field suggests.
@@ -999,7 +999,7 @@ impl SettingsView {
                     this.team(cx).into_any_element()
                 })
                 .into_any_element(),
-                Beside::new(self.notice(cx)).indent(true).into_any_element(),
+                Beside::new(self.notice(cx)).into_any_element(),
             ],
             _ => Vec::new(),
         }
@@ -1553,17 +1553,10 @@ impl SettingsView {
         }
     }
 
-    /// One group: its name beside it, its option cards, then its rows, all on the page itself
-    /// with no surface around them and nothing between the rows. A group with no name leaves
-    /// the name's column empty while `indent`, so its rows line up with the named groups of
-    /// the page.
-    fn group(
-        &self,
-        group: Group,
-        indent: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// One group: its name over it, its option cards, then its rows together on a surface with a
+    /// hairline between each two, the way Liner groups a section's rows.
+    fn group(&self, group: Group, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
         let Group { title, cards, rows } = group;
         // a name wider than the column wraps onto more lines, since translations often run longer
         let heading = title.map(|key| {
@@ -1587,19 +1580,29 @@ impl SettingsView {
                 self.revealing(Reveal::Slot(slot), row, cx)
             })
             .collect::<Vec<_>>();
+        // the rows stand together on a surface of their own, a hairline between each two
         let rows = (!rows.is_empty()).then(|| {
             div()
                 .flex()
                 .flex_col()
                 .when(carded, |rows| rows.mt_3())
-                .children(rows)
+                .px(theme.metrics.pad * 2.)
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.secondary.opacity(SURFACE))
+                .children(rows.into_iter().enumerate().map(|(index, row)| {
+                    div()
+                        .when(index > 0, |row| {
+                            row.border_t_1().border_color(theme.table_row_border)
+                        })
+                        .child(row)
+                }))
         });
 
         let body = div().flex().flex_col().children(cards).children(rows);
         Beside::new(body)
             .when_some(heading, Beside::label)
-            .indent(indent)
-            .centred(!carded)
             .into_any_element()
     }
 
@@ -1703,6 +1706,7 @@ impl SettingsView {
         // a section's title stands as close over its groups as the page's own title does, and
         // only as far below the section above as the title's own size sets it apart
         let inset = cx.theme().metrics.inset;
+        let near = cx.theme().metrics.pad * 1.5;
         let pages = pages
             .into_iter()
             .zip(parts)
@@ -1712,7 +1716,7 @@ impl SettingsView {
                     let control = self.title_control(page, cx);
                     let title = section_title(page, control, cx).into_any_element();
                     div()
-                        .mb(inset)
+                        .mb(near)
                         .child(self.revealing(Reveal::Section(page), title, cx))
                 });
 
@@ -1769,12 +1773,11 @@ impl SettingsView {
         part
     }
 
-    /// The groups of `page` and what it shows under them, each set apart from the one above by a
-    /// line, as the page's part draws them.
+    /// The groups of `page` and what it shows under them, each set apart from the one above by
+    /// the inset, as the page's part draws them.
     fn sections(&self, page: SettingsPage, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let groups = self.groups(page, cx);
-        let indent = groups.iter().any(|group| group.title.is_some());
         let mut blocks = groups
             .into_iter()
             .enumerate()
@@ -1785,10 +1788,10 @@ impl SettingsView {
                     .reveal
                     .is_some_and(|reveal| group.slots().any(|slot| reveal == Reveal::Slot(slot)))
                 {
-                    true => self.group(group, indent, window, cx),
+                    true => self.group(group, window, cx),
                     false => self
                         .lazy((page.id(), index + 3), cx, move |this, window, cx| {
-                            this.group(group, indent, window, cx)
+                            this.group(group, window, cx)
                         })
                         .into_any_element(),
                 }
@@ -1800,12 +1803,7 @@ impl SettingsView {
             .enumerate()
             .map(|(index, shown)| {
                 div()
-                    .when(index > 0, |this| {
-                        this.mt(theme.metrics.pad)
-                            .pt(theme.metrics.pad)
-                            .border_t_1()
-                            .border_color(theme.border)
-                    })
+                    .when(index > 0, |this| this.mt(theme.metrics.inset))
                     .child(shown)
             })
             .collect::<Vec<_>>();
@@ -2140,14 +2138,11 @@ fn result_key(page: SettingsPage, slot: Slot) -> String {
     format!("settings-result-{}-{slot:?}", page.id())
 }
 
-/// A group's body laid out beside its label where the column has the room, and under it where
-/// it does not. With no label the body takes the whole width, unless `indent` keeps the label's
-/// column empty.
+/// A group's body under its heading, as Liner sets a section's name over its rows, so the body
+/// takes the column's whole width. With no label the body stands alone.
 #[derive(IntoElement)]
 pub(super) struct Beside {
     label: Option<AnyElement>,
-    indent: bool,
-    centred: bool,
     body: AnyElement,
 }
 
@@ -2155,8 +2150,6 @@ impl Beside {
     pub(super) fn new(body: impl IntoElement) -> Self {
         Self {
             label: None,
-            indent: false,
-            centred: false,
             body: body.into_any_element(),
         }
     }
@@ -2165,60 +2158,22 @@ impl Beside {
         self.label = Some(label.into_any_element());
         self
     }
-
-    /// Keeps the label's column empty when there is no label, so the body lines up with the
-    /// groups around it.
-    pub(super) fn indent(mut self, indent: bool) -> Self {
-        self.indent = indent;
-        self
-    }
-
-    /// Stands the label level with the body's first row rather than at its top, for a body
-    /// that opens with rows rather than cards.
-    pub(super) fn centred(mut self, centred: bool) -> Self {
-        self.centred = centred;
-        self
-    }
 }
 
 impl RenderOnce for Beside {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self {
-            label,
-            indent,
-            centred,
-            body,
-        } = self;
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { label, body } = self;
         let theme = cx.theme();
-        let side = Layout::of(window, cx).room().fits(Room::Roomy);
-        if !side {
-            return div()
-                .flex()
-                .flex_col()
-                .children(label.map(|label| div().mb(theme.metrics.pad).child(label)))
-                .child(body)
-                .into_any_element();
-        }
-        if label.is_none() && !indent {
-            return body;
-        }
-
         div()
             .flex()
-            .items_start()
-            .gap(theme.metrics.pad * 2.)
-            .child(
+            .flex_col()
+            .children(label.map(|label| {
                 div()
-                    .flex_none()
-                    .w(theme.metrics.list_row * LABEL_COLUMN)
-                    .flex()
-                    .map(|column| match centred {
-                        true => column.min_h(theme.metrics.list_row).items_center(),
-                        false => column.pt(theme.metrics.pad),
-                    })
-                    .children(label),
-            )
-            .child(div().flex_1().min_w_0().child(body))
+                    .px(theme.metrics.pad * 0.5)
+                    .mb(theme.metrics.pad)
+                    .child(label)
+            }))
+            .child(body)
             .into_any_element()
     }
 }
