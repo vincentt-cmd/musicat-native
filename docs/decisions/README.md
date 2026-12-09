@@ -20,7 +20,7 @@ new record that names the one it supersedes.
 | [0004](0004-library-search-engine.md) | Engine for searching Musicat's own library | Proposed |
 | [0005](0005-unified-search-across-providers.md) | One progressive search across Musicat and external providers | Proposed |
 | [0006](0006-backend-runtime.md) | Backend runtime: Supabase Edge Functions or a Fastify service | Deferred |
-| [0007](0007-background-workers.md) | Background workers backed by PostgreSQL | Deferred |
+| [0007](0007-background-workers.md) | Background workers backed by PostgreSQL | Queue accepted; worker host deferred |
 | [0008](0008-catalogue-sync-and-local-cache.md) | What clients hold locally, and how it stays in sync | Proposed |
 | [0009](0009-recording-identity.md) | What makes two rows the same recording | Proposed |
 

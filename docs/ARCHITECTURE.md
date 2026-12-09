@@ -8,6 +8,10 @@ right and this file needs a fix.
 > (see GitHub), so read this as a dated overview. Goals and priorities are in
 > [ROADMAP.md](ROADMAP.md); the December 7 roadmap and progress log of the architecture review are
 > archived in [research/](research/architecture-review-roadmap.md).
+> Later owner decisions (December 9) on unmerged pull requests: every
+> upload is shared with signed-in listeners (music-app #14, musicat-native #63), replacing "private
+> uploads stay private" below, and Musicat songs
+> are cached and downloaded on the device (musicat-native #64).
 
 ## What Musicat is
 

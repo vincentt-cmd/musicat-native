@@ -7,8 +7,9 @@ Status: Proposed. No engine is chosen. Recorded December 7, 2026.
 The long-term proposal names Meilisearch or Typesense as a dedicated search engine. The earlier
 research handoff proposed PostgreSQL first. Neither rests on a measurement.
 
-Measured December 7, 2026: the library is 340 tracks, all shared, 128 album artists, 4 accounts,
-no CJK metadata, no ISRCs. Read from code: no server-side search exists. Both clients download
+Measured December 7, 2026, by read-only counts on production
+([progress log](../research/architecture-review-progress.md#verified-and-how)): the library is
+340 tracks, all shared, 128 album artists, 4 accounts, no CJK metadata, no ISRCs. Read from code: no server-side search exists. Both clients download
 the listing and match it in memory.
 
 ## Options
@@ -47,6 +48,14 @@ server. Which placement applies is gate B ([0008](0008-catalogue-sync-and-local-
 Gate A does not wait for gate B, recording identity ([0009](0009-recording-identity.md)) or
 federated search ([0005](0005-unified-search-across-providers.md)). The frozen decision rule is
 unchanged.
+
+Not yet decided: how that rule yields a choice for each placement. Rule 4 orders every candidate
+in one line, client and server together, and requires the +0.05 margin over "the best simpler
+candidate". Read literally, a client candidate at 0.90 NDCG@10 beats PostgreSQL at 0.88, and
+the rule names no server choice. Applying it to the server candidates alone would be an
+amendment. Any such reading is recorded in the
+[freeze record](../research/search/benchmark-freeze.md#amendments), with when it was made
+relative to the results, before this record is accepted.
 
 ## Constraints on any outcome
 
