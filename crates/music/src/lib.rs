@@ -621,16 +621,24 @@ pub enum Quality {
     Low,
     Normal,
     High,
+    /// A lossy stream above `High`, such as Opus at 320 kbps. Never lossless.
+    VeryHigh,
     Lossless,
+    /// The file as it was uploaded, in whatever format that was, which can be lossy. It ranks
+    /// just below `HiRes` so the default level plays the upload on a service that offers it,
+    /// while a listener who asked for `Lossless` is never handed an upload that may be lossy.
+    Original,
     #[default]
     HiRes,
 }
 
 impl Quality {
     /// Every level, best first.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::HiRes,
+        Self::Original,
         Self::Lossless,
+        Self::VeryHigh,
         Self::High,
         Self::Normal,
         Self::Low,
@@ -640,7 +648,9 @@ impl Quality {
     pub fn id(self) -> &'static str {
         match self {
             Self::HiRes => "hi-res",
+            Self::Original => "original",
             Self::Lossless => "lossless",
+            Self::VeryHigh => "very-high",
             Self::High => "high",
             Self::Normal => "normal",
             Self::Low => "low",

@@ -29,8 +29,6 @@ const PAGE: usize = 1000;
 const LISTING_AGE: Duration = Duration::from_secs(60);
 /// How long before an access token runs out it is swapped for a fresh one.
 const TOKEN_MARGIN: i64 = 60;
-/// The quality that asks the media function for the upload itself rather than an Opus copy.
-const ORIGINAL: &str = "lossless";
 /// What an album or artist id starts with. Musicat keeps neither as a row, so both are made
 /// from the names its tracks carry.
 const ALBUM: &str = "al:";
@@ -95,18 +93,29 @@ pub(crate) struct Row {
 
 /// Where one track plays from, as the media function's `play-batch` answers. Both addresses are
 /// signed and stop working after six hours.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug)]
 pub(crate) struct Link {
     pub audio: String,
-    /// Whether `audio` is the upload itself rather than an Opus copy of it.
+    /// The bit rate of the Opus copy `audio` is, in kilobits a second, or `None` when `audio` is
+    /// the upload itself.
+    pub copy: Option<u32>,
+}
+
+/// One link as the media function writes it, checked into a [`Link`] by [`Client::link`].
+#[derive(Deserialize)]
+struct Served {
+    audio: String,
+    /// Whether `audio` is the upload rather than an Opus copy. The media function calls the
+    /// upload `lossless`, though it can be a lossy file.
+    lossless: bool,
     #[serde(default)]
-    pub lossless: bool,
+    kbps: Option<u32>,
 }
 
 #[derive(Deserialize)]
 struct Links {
     #[serde(default)]
-    links: HashMap<String, Link>,
+    links: HashMap<String, Served>,
 }
 
 /// What Supabase Auth answers a sign-in or a refresh with.
@@ -436,23 +445,35 @@ impl MusicatClient {
             .map_err(lost)
     }
 
-    /// Where the upload of track `id` plays from, signed for this account. The media function
-    /// leaves out a track the account may not see, which reads here as an error.
-    pub(crate) async fn link(&self, id: &str) -> Result<Link> {
+    /// Where track `id` plays from at `tier`, signed for this account: the Opus copy nearest
+    /// that tier's bit rate, or the upload for the original tier or a track with no copy. The
+    /// media function leaves out a track the account may not see, which reads here as an error.
+    pub(crate) async fn link(&self, id: &str, tier: &str) -> Result<Link> {
         let body = serde_json::json!({
             "action": "play-batch",
             "trackIds": [id],
-            "quality": ORIGINAL,
+            "quality": tier,
         });
         let response = checked(self.media(body).await?, "play-batch").await?;
         let mut answer: Links = response
             .json()
             .await
             .context("cannot read the musicat links")?;
-        answer
+        let served = answer
             .links
             .remove(id)
-            .with_context(|| format!("musicat has no track {id}, or it is not shared"))
+            .with_context(|| format!("musicat has no track {id}, or it is not shared"))?;
+        let copy = match (served.lossless, served.kbps) {
+            (true, _) => None,
+            (false, Some(kbps)) if kbps > 0 => Some(kbps),
+            (false, _) => {
+                anyhow::bail!("musicat served a copy of {id} at {tier} without its bit rate")
+            }
+        };
+        Ok(Link {
+            audio: served.audio,
+            copy,
+        })
     }
 
     /// Every track the account may see, in the order of their ids, read a page at a time.
