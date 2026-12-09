@@ -1347,6 +1347,12 @@ const SCRIPTS: [&str; 20] = [
     "Segoe UI Emoji",
 ];
 
+/// The font the window is set in, for a view drawn outside the root such as a dragged card.
+pub(crate) fn window_font(cx: &App) -> Font {
+    let chosen = Sonora::global(cx).settings.read(cx).font();
+    ui_font(chosen, i18n::language() == i18n::Language::Persian)
+}
+
 fn ui_font(chosen: &str, persian: bool) -> Font {
     match chosen == SYSTEM_FONT {
         true => Font {

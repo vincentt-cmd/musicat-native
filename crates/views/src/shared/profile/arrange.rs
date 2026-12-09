@@ -43,7 +43,12 @@ pub(super) struct Dragging {
     zones: HashMap<Over, Bounds<Pixels>>,
     /// The place the pointer rests over, and the wait before the layout makes room there.
     resting: Over,
+    /// Where the place the pointer rests over was drawn.
+    resting_at: Option<Bounds<Pixels>>,
     settle: Option<Task<()>>,
+    /// Where the last place the layout made room at was drawn. Cards of other heights shift
+    /// under a pointer that stays put, so nothing else counts until the pointer leaves it.
+    anchor: Option<Bounds<Pixels>>,
 }
 
 /// The card drawn under the pointer while it is dragged, lifted off the profile.
@@ -63,6 +68,8 @@ impl Render for Lifted {
             .ok();
         div()
             .w(self.width)
+            .font(crate::root::window_font(cx))
+            .text_color(theme.foreground)
             .rounded(theme.radius)
             .bg(theme.popover)
             .shadow_lg()
@@ -123,6 +130,7 @@ impl ProfileDialog {
                 split(&layout, false, frame.columns),
                 editable,
                 shown_width,
+                theme.metrics.pad,
                 cx,
             ),
         };
@@ -135,7 +143,13 @@ impl ProfileDialog {
                     t!("profile-hidden-empty"),
                     cx,
                 ),
-                _ => self.grid(split(&layout, true, frame.columns), true, hidden_width, cx),
+                _ => self.grid(
+                    split(&layout, true, frame.columns),
+                    true,
+                    hidden_width,
+                    theme.metrics.pad * 1.5,
+                    cx,
+                ),
             };
             div()
                 .id("profile-hidden")
@@ -145,6 +159,8 @@ impl ProfileDialog {
                 .flex_col()
                 .gap(theme.metrics.pad * 1.5)
                 .p(theme.metrics.pad * 1.5)
+                // the grid's room under its columns stands in for the padding at the foot
+                .when(count > 0, |this| this.pb_0())
                 .rounded(theme.radius)
                 .border_1()
                 .border_dashed()
@@ -173,7 +189,10 @@ impl ProfileDialog {
             .id("profile-arrangement")
             .flex()
             .flex_col()
-            .gap(theme.metrics.inset)
+            // the shown grid's room under its columns is the space above the Hidden section
+            .when(!editable || layout.nothing_shown(), |this| {
+                this.gap(theme.metrics.inset)
+            })
             .when(held, |this| this.cursor_grabbing())
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DraggedCard>, _, cx| {
@@ -186,17 +205,18 @@ impl ProfileDialog {
             .into_any_element()
     }
 
-    /// Columns of cards, each with the room under its last card a card can land in.
+    /// Columns of cards, each with the room under its last card a card can land in, at least
+    /// `foot` tall whether or not a card is held, so picking one up shifts nothing.
     fn grid(
         &mut self,
         columns: Vec<(Column, Vec<CardKind>)>,
         editable: bool,
         width: Pixels,
+        foot: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = *cx.theme();
         let gap = theme.metrics.pad * 2.;
-        let held = self.dragging.is_some();
         let mut built = Vec::new();
         for (column, kinds) in columns {
             let slots: Vec<AnyElement> = kinds
@@ -214,7 +234,7 @@ impl ProfileDialog {
                         column.index
                     )))
                     .flex_1()
-                    .when(held, |this| this.min_h(theme.metrics.list_row))
+                    .min_h(foot)
                     .on_drag_move(cx.listener(
                         move |this, event: &DragMoveEvent<DraggedCard>, _, _| {
                             this.track(Over::ColumnEnd(column), event.bounds)
@@ -350,7 +370,9 @@ impl ProfileDialog {
             layout: start,
             zones: HashMap::new(),
             resting: Over::Nothing,
+            resting_at: None,
             settle: None,
+            anchor: None,
         });
         self.popovers.close();
         self.choosing = false;
@@ -371,16 +393,26 @@ impl ProfileDialog {
         let Some(dragging) = self.dragging.as_mut() else {
             return;
         };
-        let over = dragging
+        let found = dragging
             .zones
             .iter()
             .find(|(_, bounds)| bounds.contains(&position))
-            .map(|(over, _)| *over)
-            .unwrap_or(Over::Nothing);
+            .map(|(over, bounds)| (*over, *bounds));
         // the places note themselves again after this, each as it is drawn now
         dragging.zones.clear();
-        if over != dragging.resting {
+        match dragging.anchor {
+            Some(anchor) if anchor.contains(&position) => {}
+            Some(_) => {
+                // out of the anchor, the place under the pointer counts afresh
+                dragging.anchor = None;
+                dragging.resting = Over::Nothing;
+            }
+            None => {}
+        }
+        let over = found.map(|(over, _)| over).unwrap_or(Over::Nothing);
+        if dragging.anchor.is_none() && over != dragging.resting {
             dragging.resting = over;
+            dragging.resting_at = found.map(|(_, bounds)| bounds);
             dragging.settle = dragging.drag.target(over).map(|_| {
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(REST).await;
@@ -418,6 +450,7 @@ impl ProfileDialog {
         }
         if let Some(layout) = dragging.drag.enter(over) {
             dragging.layout = layout;
+            dragging.anchor = dragging.resting_at;
             cx.notify();
         }
     }
