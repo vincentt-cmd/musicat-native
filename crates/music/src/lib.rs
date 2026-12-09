@@ -1472,9 +1472,9 @@ pub trait MusicProvider: Send + Sync {
         false
     }
     /// The id of the account whose sign-in is stored, the same id its profile carries once
-    /// signed in, read from what is stored with no network. A provider that answers keeps its
-    /// downloads list per account, and an offline run restores that account's own saved queue.
-    /// `None` keeps one downloads list for the provider, as before accounts were told apart.
+    /// signed in, read from what is stored with no network, so what is kept per account can be
+    /// found before the sign-in finishes or while it cannot. `None` when the provider cannot
+    /// tell.
     fn stored_account(&self) -> Option<String> {
         None
     }
