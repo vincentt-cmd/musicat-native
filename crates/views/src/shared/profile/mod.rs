@@ -540,72 +540,62 @@ impl ProfileDialog {
 
         let actions = div()
             .flex()
-            .flex_col()
+            .flex_wrap()
+            .flex_none()
             .gap_2()
-            .when(frame.columns, |this| this.items_end())
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        Button::new("profile-share")
-                            .outline()
-                            .small()
-                            .icon("icons/link.svg")
-                            .label(t!("profile-share"))
-                            .tooltip("profile-share-unavailable")
-                            .disabled(true),
-                    )
-                    .when(self.editing.is_none(), |row| {
-                        row.child(
-                            Button::new("profile-edit")
-                                .outline()
-                                .small()
-                                .icon("icons/pencil.svg")
-                                .label(t!("profile-edit"))
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.start_edit(window, cx)),
-                                ),
-                        )
-                    })
-                    .child(
-                        Button::new("profile-account-settings")
-                            .ghost()
-                            .small()
-                            .icon("icons/settings.svg")
-                            .label(t!("profile-account-settings"))
-                            .on_click(|_, window, cx| {
-                                let account = Destination::Settings(SettingsPage::Account);
-                                Self::leave_for(account, window, cx)
-                            }),
-                    ),
+                Button::new("profile-share")
+                    .outline()
+                    .small()
+                    .icon("icons/link.svg")
+                    .label(t!("profile-share"))
+                    .tooltip("profile-share-unavailable")
+                    .disabled(true),
+            )
+            .when(self.editing.is_none(), |row| {
+                row.child(
+                    Button::new("profile-edit")
+                        .outline()
+                        .small()
+                        .icon("icons/pencil.svg")
+                        .label(t!("profile-edit"))
+                        .on_click(cx.listener(|this, _, window, cx| this.start_edit(window, cx))),
+                )
+            })
+            .child(
+                Button::new("profile-account-settings")
+                    .ghost()
+                    .small()
+                    .icon("icons/settings.svg")
+                    .label(t!("profile-account-settings"))
+                    .on_click(|_, window, cx| {
+                        let account = Destination::Settings(SettingsPage::Account);
+                        Self::leave_for(account, window, cx)
+                    }),
+            );
+        let friends = div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap_2()
+            .child(
+                Label::new(t!("profile-friends-unavailable"))
+                    .spoken("profile-friends-unavailable")
+                    .text_color(theme.muted_foreground)
+                    .text_size(theme.text(Text::Small)),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        Label::new(t!("profile-friends-unavailable"))
-                            .spoken("profile-friends-unavailable")
-                            .text_color(theme.muted_foreground)
-                            .text_size(theme.text(Text::Small)),
-                    )
-                    .child(
-                        Button::new("profile-demo-open")
-                            .ghost()
-                            .small()
-                            .icon("icons/users-round-collaboration.svg")
-                            .label(t!("profile-demo-open"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.view = View::Demo(Friendship::None);
-                                this.popovers.close();
-                                this.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
-                                cx.notify();
-                            })),
-                    ),
+                Button::new("profile-demo-open")
+                    .ghost()
+                    .small()
+                    .icon("icons/users-round-collaboration.svg")
+                    .label(t!("profile-demo-open"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.view = View::Demo(Friendship::None);
+                        this.popovers.close();
+                        this.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
+                        cx.notify();
+                    })),
             );
 
         div()
@@ -625,6 +615,7 @@ impl ProfileDialog {
                     )
                     .child(actions),
             )
+            .child(friends)
             .children(provider.map(|provider| {
                 Label::new(t!("profile-account", provider = provider))
                     .spoken("profile-account")
