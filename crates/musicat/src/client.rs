@@ -560,8 +560,9 @@ impl MusicatClient {
     }
 
     /// The columns a track row is read with: [`COLUMNS`], and the artist credits when the
-    /// project keeps them. Whether it does is asked once a session; a project that refuses the
-    /// question has none, while an unreachable one is asked again next time.
+    /// project keeps them. Whether it does is asked once a session; a project without the table,
+    /// or one that forbids reading it, has none, while an unreachable or busy one is asked again
+    /// next time.
     pub(crate) async fn columns(&self) -> String {
         let kept = match self.0.credits.load(Ordering::Relaxed) {
             CREDITS_KEPT => true,
@@ -581,7 +582,10 @@ impl MusicatClient {
                         self.0.credits.store(CREDITS_KEPT, Ordering::Relaxed);
                         true
                     }
-                    Err(error) if error.downcast_ref::<Refused>().is_some() => {
+                    Err(error)
+                        if Refused::of(&error)
+                            .is_some_and(|refused| refused.missing() || refused.forbidden()) =>
+                    {
                         self.0.credits.store(CREDITS_NONE, Ordering::Relaxed);
                         false
                     }
