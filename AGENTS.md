@@ -266,8 +266,9 @@ Before Musicat product, backend or release work, read in this order and stop at 
    [outbound audit](docs/product/outbound-audit.md) for anything that sends data out (the artist
    profile versions are on musicat-native #52's branch until it merges);
    [docs/product/baseline.md](docs/product/baseline.md) for the installer and release baseline;
-   music-app's `AGENTS.md` and `docs/DEPLOYMENT.md` for the backend (`docs/DEPLOYMENT.md` is on
-   music-app #11's `artist-profiles` branch until it merges).
+   music-app's `AGENTS.md` and `docs/DEPLOYMENT.md` for the backend (on music-app `main` since
+   music-app #11 merged; its record of the later v2 deploy is on music-app #12's
+   `docs/artist-v2-deployment` branch until it merges).
 4. The [research index](docs/research/README.md), as dated history.
 
 Name a pull request with its repository (musicat-native #52, music-app #11), since both number

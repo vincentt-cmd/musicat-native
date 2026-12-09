@@ -29,7 +29,7 @@ what the environment and the available accounts allow.
 
 | # | Work | Done when | Status on December 9, 2026 |
 |---|---|---|---|
-| 1 | [Artist profiles](#artist-profiles) | Backend merged so music-app `main` matches production; native client merged; the signed-in flow run end to end; actual-app screenshots attached, or the gap accepted by the owner at merge | Backend deployed but not merged ([music-app #11](https://github.com/vincentt-cmd/music-app/pull/11)); native client a draft ([musicat-native #52](https://github.com/vincentt-cmd/musicat-native/pull/52)) |
+| 1 | [Artist profiles](#artist-profiles) | Backend merged so music-app `main` matches production; native client merged; the signed-in flow run end to end; actual-app screenshots attached, or the gap accepted by the owner at merge | Backend merged ([music-app #11](https://github.com/vincentt-cmd/music-app/pull/11), `45ce6ba`) and deployed from it; native client a draft ([musicat-native #52](https://github.com/vincentt-cmd/musicat-native/pull/52)) |
 | 2 | Other open native pull requests | Each reviewed, its required `ci passed` check green on its latest head, screenshots for visible changes, merged with approval | See [open pull requests](https://github.com/vincentt-cmd/musicat-native/pulls) |
 | 3 | Items deferred at the [stable baseline](product/baseline.md#deferred) | Closed by a later pull request, or still listed there | Unchanged unless a later pull request closed them |
 
@@ -56,15 +56,16 @@ reversible owner corrections.
 
 | Part | State on December 9, 2026 | Evidence | Next action |
 |---|---|---|---|
-| Backend (music-app #11) | Deployed to production from `2fe2071`; draft, **not merged** | [Deployment record](https://github.com/vincentt-cmd/music-app/pull/11#issuecomment-7541435160) | Review, then merge with owner approval |
-| Native client (musicat-native #52) | Draft, **not merged**, in no release; `main` merged into it, no conflicts (head `06941d17`); installed builds not checked | Pull request on GitHub; its own tests and workspace clippy reported passing (Claude report) | Review, wait for `ci passed` on this head, merge with owner approval |
-| Signed-in end to end | **Not run**: no user token was available | Database side checked as owner and listener (deployment record) | Run once a token is available |
+| Backend (music-app #11) | **Merged** as `45ce6ba` with owner approval. First deployed from `2fe2071` (v1); after the merge, the tentative-match and job-progress migrations were applied and the `artists` function redeployed from `45ce6ba` as v2, with `artist_guess` on. Library pass on since 06:49 UTC, with owner approval | [First deployment record](https://github.com/vincentt-cmd/music-app/pull/11#issuecomment-7541435160), [library pass record](https://github.com/vincentt-cmd/music-app/pull/11#issuecomment-7542967605), [merge and v2 deployment record](https://github.com/vincentt-cmd/music-app/pull/11#issuecomment-7544315915); runbook update in music-app [#12](https://github.com/vincentt-cmd/music-app/pull/12), unmerged | Review and merge music-app #12 with owner approval |
+| Native client (musicat-native #52) | Draft, **not merged**, in no release; `main` merged into it, no conflicts; head `8b64088b` after offline and link-identity review fixes; installed builds not checked. It does not read v2's `match`/`tentative` yet, so a best-guess link's facts would show unlabelled | Pull request on GitHub; its own tests and workspace clippy reported passing (Claude report) | Decide whether tentative guesses need a label before merge; review, wait for `ci passed` on the latest head, merge with owner approval |
+| Signed-in end to end | **Not run**: no user token was available, for v1 or v2 | Database side checked as owner and listener (first deployment record); v2 checked read-only and signed out | Run once a token is available |
 | Screenshots | **None**. The old "backend undeployed" blocker is resolved; no isolated signed-in capture route exists | None | Capture once a route exists, or leave the gap to the owner at merge |
 | Original title and right-click symptom | Not reproduced | None | Reproduce or close |
 
 The backend's operational detail (live migration versions, settings, how to stop enrichment and
-roll back) is in music-app's `AGENTS.md` and `docs/DEPLOYMENT.md`. `docs/DEPLOYMENT.md` exists only
-on music-app #11's branch until it merges. Do not reapply the artist migrations or the superseded
+roll back) is in music-app's `AGENTS.md` and `docs/DEPLOYMENT.md`, on music-app `main` since #11
+merged. The v2 live versions and its rollback are recorded in music-app #12 until it merges, and in
+the merge and v2 deployment record. Do not reapply the artist migrations or the superseded
 pre-deployment patch; that file says why.
 
 ### Not built
@@ -74,8 +75,9 @@ pre-deployment patch; that file says why.
 
 ### Optional
 
-- Turn on the library pass (`artist_library_pass(true)`) to enrich artists nobody has opened. Needs
-  owner approval.
+- The library pass (`artist_library_pass(true)`), which enriches artists nobody has opened, was
+  turned on at 06:49 UTC on December 9 with owner approval. Stopping it is
+  `artist_library_pass(false)`; see the library pass record.
 
 ## History
 
