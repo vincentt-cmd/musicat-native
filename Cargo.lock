@@ -3645,6 +3645,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "instance"
+version = "0.52.0"
+
+[[package]]
 name = "interpolate_name"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4141,6 +4145,7 @@ dependencies = [
  "dirs 7.0.0",
  "engine",
  "fastrand",
+ "instance",
  "libc",
  "lofty",
  "log",
@@ -4556,6 +4561,7 @@ dependencies = [
  "dirs 7.0.0",
  "futures",
  "image",
+ "instance",
  "jiff",
  "log",
  "percent-encoding",
@@ -7315,6 +7321,7 @@ dependencies = [
  "dirs 7.0.0",
  "flate2",
  "futures",
+ "instance",
  "libc",
  "log",
  "music",
@@ -7348,6 +7355,7 @@ dependencies = [
  "icons",
  "image",
  "input",
+ "instance",
  "interprocess",
  "jellyfin",
  "ksni",
@@ -7401,6 +7409,7 @@ dependencies = [
  "ctr",
  "dirs 7.0.0",
  "futures",
+ "instance",
  "jiff",
  "log",
  "objc2-core-audio",
@@ -7561,6 +7570,7 @@ dependencies = [
  "i18n",
  "icons",
  "image",
+ "instance",
  "jiff",
  "libc",
  "log",
@@ -7602,6 +7612,7 @@ version = "0.52.0"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
+ "instance",
  "log",
  "rusqlite",
 ]
@@ -9143,6 +9154,7 @@ dependencies = [
  "anyhow",
  "block2 0.6.2",
  "dirs 7.0.0",
+ "instance",
  "libc",
  "log",
  "objc2 0.6.5",
@@ -9409,6 +9421,7 @@ dependencies = [
  "cc",
  "dirs 7.0.0",
  "flate2",
+ "instance",
  "libc",
  "log",
  "objc2-app-kit 0.3.2",

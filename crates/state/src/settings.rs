@@ -3777,7 +3777,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn settings_path() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("musicat-prototype")
+        .join(instance::Instance::current().folder())
         .join("settings.json")
 }
 

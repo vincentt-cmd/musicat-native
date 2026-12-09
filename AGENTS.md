@@ -30,6 +30,7 @@ crates/
   artwork/    public cover lookup and upload for a track whose own art cannot be shared
   probe/      ignored live tests against real accounts, and the lyrics probing examples
   storage/    the state.sqlite and cache.sqlite paths, schema and connection setup
+  instance/   which Musicat this process is: the folder, instance pipe and keychain names
   ui/         design system: theme, metrics, layout ladder and reusable elements
   router/     Destination enum, navigation history, Link trait
   input/      text input element, global actions and keybindings
@@ -56,6 +57,7 @@ sonora → views → state → logic → lyrics → music → sound
          music → widevine
          all ui-side crates → ui, router, input → ui → gpui
          every ui-side crate → i18n, icons → gpui
+         every crate that names a folder, the pipe or the keychain → instance (no dependencies)
 ```
 
 - `state` and `views` see only the traits and models of `music`, never a provider crate, so a
@@ -181,6 +183,11 @@ cargo clippy --workspace --all-targets
 The devShell brings cargo, clippy and rustfmt of the pinned `rust-toolchain.toml`. The flake's
 default package compiles the working tree. CI caches the `stable` branch, the `nightly` branch and
 main on sonora.cachix.org.
+A debug build runs as the `dev` instance, with folders, an instance pipe and a vault keychain entry
+apart from the installed Musicat, so it starts signed out and never touches the person's own data.
+`MUSICAT_INSTANCE=<name>` picks another instance for any build, and `MUSICAT_INSTANCE=default` the
+person's own. Every folder, the pipe and the keychain entry come from `instance::Instance`; never
+spell the folder name anywhere else.
 `.cargo/config.toml` links with mold on `x86_64-unknown-linux-gnu`, so mold must be on PATH, or
 build with `RUSTFLAGS=""`. `crates/widevine` compiles C++, so a C++ compiler is needed too.
 `dx serve --hot-patch` patches a running debug build in about a second on every save. The first

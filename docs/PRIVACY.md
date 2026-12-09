@@ -6,7 +6,7 @@ to other services only as this page lists.
 
 Musicat does not send a listener's library, listening history or sign-in to any outside service
 without the listener choosing it. On its own the app reaches the Musicat server, YouTube Music for
-searches while that switch is on, and the lyrics sources of non-Musicat tracks. Everything else on
+searches, and the lyrics sources of non-Musicat tracks. Everything else on
 this page happens only after the listener does something that needs it.
 
 ## The Musicat server

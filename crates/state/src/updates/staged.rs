@@ -81,7 +81,11 @@ impl Staged {
 
 /// Where downloads and the staged update's manifest live.
 pub(super) fn folder() -> Option<PathBuf> {
-    Some(dirs::cache_dir()?.join("musicat-prototype").join("updates"))
+    Some(
+        dirs::cache_dir()?
+            .join(instance::Instance::current().folder())
+            .join("updates"),
+    )
 }
 
 /// Puts an update an earlier run staged in place and arranges for the new version to start once

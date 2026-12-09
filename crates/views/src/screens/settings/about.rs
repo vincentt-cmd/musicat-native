@@ -90,7 +90,7 @@ impl SettingsView {
         ]
     }
 
-    /// The version row: the build running, which for a nightly also names its commit, what
+    /// The version row: the build running, with its commit when the build knows it, what
     /// the last look for updates found, and the button that looks again now.
     pub(super) fn version_row(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let version: SharedString = match state::commit() {
