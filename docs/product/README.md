@@ -1,5 +1,14 @@
 # Musicat Native product docs
 
+> **Dated December 7, 2026; reconciled December 9.** These pages are the product assessment and
+> backlog of December 7. They are not the current plan: goals, priorities and done criteria are in
+> [docs/ROADMAP.md](../ROADMAP.md) (musicat-native #60). The assessment and the unbuilt backlog items
+> stay here as evidence and as a source for later work; an item that is picked up moves into the
+> roadmap rather than being tracked here.
+> GitHub state checked December 9, 2026: musicat-native #25 (merged December 8) consolidated the
+> pull requests this page plans or tracks (#6, #9, #11, #12, #15, #16, #17, #18 and #20), and those
+> originals were closed. Whether each backlog item is fully done was not rechecked item by item.
+
 December 7, 2026. What the native client does for a Musicat listener today, what to build next and
 in what order. Engineering decisions live in the architecture review (pull request #8); these
 pages cover the product.
@@ -9,7 +18,10 @@ pages cover the product.
 | [Assessment](assessment.md) | Area by area: what Sonora already does, what Musicat added, what is incomplete, broken or missing, and how it compares |
 | [Backlog](backlog.md) | Every improvement, ranked by what a listener notices, with evidence and size |
 | [Milestone 1](milestone-1.md) | The first milestone: a build a friend can use without surprises |
-| [Progress](progress.md) | What has been done, how it was checked, and what is still owed |
+| [Progress](progress.md) | Archived December 7 log: what was done, how it was checked, and what was still owed |
+| [Stable baseline](baseline.md) | The installer and production backend kept as the baseline, December 7–8 |
+| [Outbound audit](outbound-audit.md) | What the app and the server send to outside services |
+| [Playlist external tracks migration](playlist-external-tracks-migration.md) | Review and December 8 rollout of the migration that lets playlists hold YouTube Music songs beside uploads |
 
 ## How this was assessed
 

@@ -2,9 +2,11 @@
 //! lyrics, and streams fetched with the proof-of-origin token `music::potoken` hands over.
 
 mod accounts;
+mod ai;
 mod auth;
 mod cast;
 mod client;
+mod credits;
 mod genres;
 mod googlecast;
 mod links;
@@ -25,13 +27,13 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    CollectionRadio, Downloads, Keeps, PlaylistArrival, PlaylistCovers, PlaylistVisibility,
-    Qualities, Radio, SkipSegments, SongArrival,
+    AiMarks, CollectionRadio, Downloads, Keeps, PlaylistArrival, PlaylistCovers, PlaylistOrder,
+    PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds, SkipSegments, SongArrival,
 };
 use music::{
-    AccountChoices, AccountKind, Arrival, Features, InputSource, MusicProvider, PlaybackFactory,
-    PromptSink, ProviderSession, RadioSeed, Shape, SignIn, SignInFailure, SignInProblem,
-    SignInPrompt, UserProfile, WebSignIn, credentials,
+    AccountChoices, AccountKind, Arrival, Features, InputSource, MusicApi, MusicProvider,
+    PlaybackFactory, PromptSink, ProviderSession, RadioSeed, Shape, SignIn, SignInFailure,
+    SignInProblem, SignInPrompt, UserProfile, WebSignIn, credentials,
 };
 use serde::{Deserialize, Serialize};
 use ytmusic::YtMusic;
@@ -195,6 +197,7 @@ impl YouTubeProvider {
             // otherwise.
             features: features(&client)
                 .with::<dyn PlaylistCovers>(client.clone())
+                .with::<dyn PlaylistOrder>(client.clone())
                 .fact(PlaylistArrival(Arrival::OldestFirst)),
             api: client,
         }
@@ -340,10 +343,15 @@ fn features(client: &Arc<YouTubeClient>) -> Features {
         .with::<dyn CollectionRadio>(client.clone())
         .with::<dyn PlaylistVisibility>(client.clone())
         .with::<dyn SkipSegments>(client.clone())
+        .with::<dyn AiMarks>(Arc::new(ai::Marks::default()))
         .fact(Keeps)
         .fact(Downloads)
         .fact(Qualities(playback::QUALITIES))
         .fact(SongArrival(Arrival::NewestFirst))
+        .fact(PublicService {
+            domain: "music.youtube.com",
+            ids: ServiceIds::YouTube,
+        })
 }
 
 /// Rotates the session cookies every `ROTATION` of wall-clock time, counted from `since`, for as
@@ -420,6 +428,19 @@ impl MusicProvider for YouTubeProvider {
 
     fn sign_in_options(&self) -> Vec<SignIn> {
         vec![SignIn::Anonymous, SignIn::Secret]
+    }
+
+    /// A guest client over the public catalog. It stores no guest session and starts no cast
+    /// remote, so asking it leaves the signed-in account and the stored sign-ins alone.
+    fn catalog(&self) -> Option<Arc<dyn MusicApi>> {
+        Some(Arc::new(YouTubeClient::new(self.guest_client())))
+    }
+
+    /// The guest engine over the public catalog, the one guest mode plays through. Like
+    /// `catalog`, it stores no guest session, so the signed-in account and the stored sign-ins
+    /// stay as they are.
+    fn catalog_playback(&self) -> Option<Arc<dyn PlaybackFactory>> {
+        Some(playback::factory(self.guest_client()))
     }
 
     fn stored(&self) -> bool {

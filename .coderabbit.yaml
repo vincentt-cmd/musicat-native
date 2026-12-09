@@ -1,0 +1,142 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reviews every pull request alongside CI. Its review is advice: it never requests
+# changes, blocks a merge or approves one. Findings are weighed like any other reviewer's.
+language: en-US
+tone_instructions: >-
+  Be brief and concrete. Lead with the failure scenario: what input or state goes wrong and how.
+  Skip praise, restating the diff and style that rustfmt or clippy already settle.
+
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  # The summary goes in the walkthrough comment, so the pull request body keeps AGENTS.md's format.
+  high_level_summary: true
+  high_level_summary_in_walkthrough: true
+  poem: false
+  in_progress_fortune: false
+  suggested_reviewers: false
+  sequence_diagrams: false
+  review_status: true
+  collapse_walkthrough: true
+  # A rate-limited or failed review never turns the pull request red.
+  fail_commit_status: false
+
+  auto_review:
+    enabled: true
+    # Most work here is opened as a draft and stacked on another branch, so both are reviewed.
+    drafts: true
+    base_branches: [".*"]
+    # Upstream Sonora merges are reviewed too, for the Musicat side only: see the "**" instructions.
+    ignore_title_keywords: ["wip"]
+
+  pre_merge_checks:
+    title:
+      mode: "off"
+    description:
+      mode: "off"
+    issue_assessment:
+      mode: "off"
+
+  finishing_touches:
+    unit_tests:
+      enabled: false
+
+  # Generated, vendored or binary content, and dated research kept unchanged on purpose.
+  path_filters:
+    - "!Cargo.lock"
+    - "!flake.lock"
+    - "!docs/THIRD-PARTY.md"
+    - "!docs/research/**"
+    - "!assets/icons/**"
+    - "!assets/fonts/**"
+    - "!assets/linux/icons/**"
+    - "!.github/screenshots/**"
+    - "!**/*.{png,jpg,jpeg,gif,ico,icns,webp,ttf,otf,woff,woff2}"
+
+  path_instructions:
+    - path: "**"
+      instructions: |
+        Review for, in this order: correctness, security, reliability, data integrity,
+        performance, and the architectural boundaries in AGENTS.md (crate dependency direction,
+        no provider-to-provider edges, `music` and `logic` free of gpui, playback only through
+        `state::Playback`, network work on tokio through `Io::global`).
+        Report a finding only with a concrete scenario in which it goes wrong.
+        Do not comment on: file or function length, the presence or wording of useful comments,
+        formatting, naming preferences, or refactors that change no behaviour. Do not suggest
+        adding tests in general; do point out a correctness or security fix that has no test
+        covering the case it fixes.
+        Musicat is a fork of Sonora. Code outside `crates/musicat` is mostly upstream Sonora:
+        review what the pull request changes, not upstream code it merely touches.
+        A pull request that merges upstream Sonora (its title says so, e.g. "merge sonora main at
+        <sha>") brings in a large amount of upstream code that Sonora has already reviewed. On such a
+        pull request, comment only on:
+        - conflict resolutions: the files its description lists as resolved, and any hunk where
+          Musicat's side and upstream's side were combined;
+        - Musicat's own code and adaptations: `crates/musicat/**`, Musicat's gating in `.github/`,
+          and anything named `musicat` elsewhere;
+        - places where an upstream change silently breaks a Musicat assumption, such as a renamed
+          trait method a Musicat provider implements, a moved registration, a changed default that
+          re-enables a Sonora service Musicat turned off (updater, install counter, hosted
+          sessions), or a dropped Fluent key Musicat uses.
+        Do not comment on upstream code that arrives unchanged by Musicat. Summarise the merge in
+        the walkthrough instead of reviewing each upstream file.
+    - path: "crates/musicat/**"
+      instructions: |
+        Musicat's own provider: Supabase auth, the library and collection calls, playback through
+        short-lived signed storage URLs, and lyrics.
+        - Tokens, refresh tokens, signed URLs and passwords never reach logs, errors shown to the
+          user, panics or anything persisted outside the vault.
+        - Every account-scoped read or write stays scoped to the signed-in account; a sign-out or
+          account switch leaves nothing of the previous account usable.
+        - A signed URL can expire mid-track or mid-queue: playback must ask for a fresh one rather
+          than fail silently or retry forever.
+        - Never substitute a different source or recording for the one the listener chose.
+        - Server answers are untrusted input: an unexpected status or missing field is an error
+          with context, never a panic or a silently empty result.
+    - path: "crates/{storage,state}/**"
+      instructions: |
+        Local data: state.sqlite, cache.sqlite and the vault. Check that writes that must happen
+        together happen in one transaction, that schema changes keep existing databases readable,
+        and that cached data is keyed by account and cleared on `SessionEvent::SignedOut`.
+    - path: "crates/{sound,engine}/**"
+      instructions: |
+        The real-time sound path. Flag allocation, locking or blocking I/O on the output callback,
+        unbounded buffers, and any change that loses or repeats samples on seek or track change.
+    - path: "crates/{views,ui}/**"
+      instructions: |
+        Every user-facing string comes from Fluent (`assets/i18n/en-US/`) and is resolved in
+        `render`. Every interactive element has `.id()`, `.role()` and an `aria_label`, with ids
+        stable across frames; a new primitive extends `crates/ui/tests/a11y_tree.rs`. Colours, radii
+        and sizes come from the theme.
+    - path: ".github/**"
+      instructions: |
+        CI for a public repository. Third-party actions are pinned to a full commit SHA with the
+        version in a comment, and `permissions` stay minimal. Secrets are never exposed to
+        `pull_request` runs from forks. Sonora's release, nightly and bot workflows stay gated
+        behind `MUSICAT_*` repository variables. Keep the existing caching (rust-cache, sccache,
+        Dev Drive) unless the change is about it.
+        `ci passed` in ci.yml is the one check main's ruleset requires. It must fail when any job
+        it needs fails or is cancelled. The `changes` job that lets a pull request skip the builds
+        must fail closed: a failed diff fails the job, a rename counts both paths, and a release
+        branch skips only a version-only bump. Flag a new job that `ci passed` does not need, or a
+        path ignored on push but not in the `changes` classifier, or the reverse.
+        Routine Dependabot version updates were removed on purpose (16fbd8ce): do not suggest
+        adding them back.
+
+  tools:
+    # CI runs clippy with -D warnings and rustfmt on the pinned toolchain.
+    clippy:
+      enabled: false
+    markdownlint:
+      enabled: false
+    languagetool:
+      enabled: false
+
+chat:
+  auto_reply: true
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"

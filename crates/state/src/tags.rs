@@ -143,7 +143,7 @@ impl Tags {
     /// and an error that its provider cannot edit tags.
     fn editor(&self, id: &TrackId, cx: &App) -> Option<Result<Arc<dyn TagEditing>>> {
         let session = self.session.read(cx);
-        let shelf = Shelf::of_track(id);
+        let shelf = Shelf::of_track(id)?;
         session.client_of(shelf)?;
         Some(
             session

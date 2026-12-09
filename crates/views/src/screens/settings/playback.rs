@@ -2,20 +2,19 @@ use std::time::Duration;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Div, MouseUpEvent, SharedString, Window, div, relative};
+use gpui::{AnyElement, App, Context, MouseUpEvent, SharedString, div};
 use i18n::t;
 use music::drm::Origin;
-use music::features::{SkipSegments, Transcodes};
+use music::features::{AiMarks, SkipSegments, Transcodes};
 use music::{Codec, Encoding, Offer, Quality, Transcode};
 use state::{CdmState, Shelf, Sleep, SoloistState};
-use ui::{ActiveTheme as _, Button, MenuItem, OptionCard, Picker, Scrubber, Switch, Text};
+use ui::{ActiveTheme as _, Button, Label, MenuItem, Picker, Scrubber, Switch, Text};
 
-use super::rows::{Announced as _, grid, segmented};
+use super::Row;
 use super::{Group, SettingsView, Slot};
 use crate::shared::confirm::{Confirm, Kind};
 
-/// How many quality cards a row is laid out for, however few levels a service has.
-const QUALITY_COLUMNS: usize = 4;
+const STREAM_QUALITY: &str = "stream-quality";
 const STREAM_BITRATES: &str = "stream-bitrates";
 /// How wide the sleep slider and the time beside it stand, in covers.
 const SLEEP_WIDTH: f32 = 1.;
@@ -39,13 +38,19 @@ impl SettingsView {
         if features.has::<dyn SkipSegments>() {
             playing.push(Slot::SponsorBlock);
         }
+        if features.has::<dyn AiMarks>() {
+            playing.push(Slot::SkipAiMusic);
+        }
         playing.extend([Slot::Sleep, Slot::StayAwake]);
+        // one level is nothing to choose between, so it is stated in a group of its own rather
+        // than offered in a picker among the other playing settings
+        let levels = session.qualities().len();
+        if levels > 1 {
+            playing.push(Slot::StreamQuality);
+        }
         let mut groups = vec![Group::new("settings-group-playing").rows(playing)];
-        // one level is nothing to choose between, so it is stated in a row rather than offered
-        match session.qualities().len() {
-            0 => {}
-            1 => groups.push(Group::new("settings-stream-quality").rows([Slot::StreamQuality])),
-            _ => groups.push(Group::new("settings-stream-quality").cards(Slot::StreamQuality)),
+        if levels == 1 {
+            groups.push(Group::new("settings-stream-quality").rows([Slot::StreamQuality]));
         }
         if features.has::<Transcodes>() {
             groups.push(
@@ -73,45 +78,51 @@ impl SettingsView {
     pub(super) fn playback_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.playback.read(cx).normalisation();
 
-        self.row(
+        Row::switch(
             t!("settings-normalisation"),
-            Switch::new("normalisation", on)
-                .name(t!("settings-normalisation"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.playback
-                        .update(cx, |playback, cx| playback.set_normalisation(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("normalisation", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.playback
+                    .update(cx, |playback, cx| playback.set_normalisation(!on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     pub(super) fn gapless_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.playback.read(cx).gapless();
 
-        self.row(
+        Row::switch(
             t!("settings-gapless"),
-            Switch::new("gapless", on)
-                .name(t!("settings-gapless"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.playback
-                        .update(cx, |playback, cx| playback.set_gapless(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("gapless", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.playback
+                    .update(cx, |playback, cx| playback.set_gapless(!on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     pub(super) fn sponsorblock_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).sponsorblock();
-        self.row(
+        Row::switch(
             t!("settings-sponsorblock"),
-            Switch::new("sponsorblock", on)
-                .name(t!("settings-sponsorblock"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_sponsorblock(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("sponsorblock", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_sponsorblock(!on, cx));
+            })),
         )
+        .into_any_element()
+    }
+
+    pub(super) fn skip_ai_music_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).skip_ai_music();
+        Row::switch(
+            t!("settings-skip-ai-music"),
+            Switch::new("skip-ai-music", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_skip_ai_music(!on, cx));
+            })),
+        )
+        .into_any_element()
     }
 
     /// The switch that keeps played tracks on disk. Soloist streams every track and keeps its
@@ -120,18 +131,17 @@ impl SettingsView {
         let on = self.playback.read(cx).keep_tracks();
         let unavailable = self.soloist_plays(cx);
 
-        self.soloist_row_for(
+        Row::switch(
             t!("settings-keep-tracks"),
             Switch::new("keep-tracks", on)
-                .name(t!("settings-keep-tracks"))
                 .disabled(unavailable)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.playback
                         .update(cx, |playback, cx| playback.set_keep_tracks(!on, cx));
-                }))
-                .into_any_element(),
-            unavailable,
+                })),
         )
+        .taken_by_soloist(unavailable)
+        .into_any_element()
     }
 
     /// How many gigabytes the cache of played tracks may take, as a slider with the size before
@@ -149,7 +159,8 @@ impl SettingsView {
             .items_center()
             .gap_3()
             .child(
-                ui::spoken("settings-cache-size-value", t!("unit-gb", value = current))
+                Label::new(t!("unit-gb", value = current))
+                    .spoken("settings-cache-size-value")
                     .flex_none()
                     .w(theme.metrics.cover * SLEEP_LABEL)
                     .whitespace_nowrap()
@@ -186,11 +197,13 @@ impl SettingsView {
                     ),
             );
 
-        self.row(t!("settings-cache-size"), control.into_any_element())
+        Row::new(t!("settings-cache-size"), control).into_any_element()
     }
 
-    /// The stream level of a service that streams every track at one level, stated rather than
-    /// offered since there is nothing to choose between.
+    /// The stream level. A service with several levels offers them in a picker, lowest first,
+    /// each saying what it streams as, with the chosen one's format under the title and what
+    /// plays when a track lacks it behind the info mark. A service with one level states it, and
+    /// a saved level the service lacks shows as the one it plays instead.
     pub(super) fn stream_quality_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let offers = self.session.read(cx).qualities();
@@ -201,53 +214,53 @@ impl SettingsView {
             .map(encoding_label)
             .unwrap_or_default();
 
-        self.row(
-            i18n::lookup(quality_key(current), None),
-            ui::spoken("settings-stream-quality-encoding", encoding)
-                .text_color(theme.muted_foreground)
-                .text_size(theme.text(Text::Label))
-                .into_any_element(),
-        )
-    }
+        if offers.len() < 2 {
+            return Row::new(
+                i18n::lookup(quality_key(current), None),
+                Label::new(encoding)
+                    .spoken("settings-stream-quality-encoding")
+                    .text_color(theme.muted_foreground)
+                    .text_size(theme.text(Text::Label)),
+            )
+            .into_any_element();
+        }
 
-    /// One card per level the signed-in service streams at, lowest first, each saying what it
-    /// streams as. A saved level the service lacks shows as the one it plays instead.
-    pub(super) fn quality_cards(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let offers = self.session.read(cx).qualities();
-        let current = self.playback.read(cx).quality().within(offers);
         let mut ladder = offers.to_vec();
         ladder.sort_by_key(|offer| offer.quality);
-        let steps = ladder.len();
+        let picker = Picker::new(
+            STREAM_QUALITY,
+            &self.popovers,
+            i18n::lookup(quality_key(current), None),
+        )
+        .width(Picker::REGULAR)
+        .items(ladder.into_iter().map(|offer| {
+            let quality = offer.quality;
+            MenuItem::new(quality.id(), i18n::lookup(quality_key(quality), None))
+                .selected(quality == current)
+                .description(encoding_label(&offer))
+                .detail(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .text_size(theme.text(Text::Small))
+                        .child(encoding_label(&offer)),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.playback
+                        .update(cx, |playback, cx| playback.set_quality(quality, cx));
+                    cx.notify();
+                }))
+        }));
 
-        // a short ladder keeps the width of a longer one rather than stretching across
-        grid(steps.max(QUALITY_COLUMNS) as u16, window, cx)
-            .children(ladder.into_iter().enumerate().map(|(rank, offer)| {
-                let quality = offer.quality;
-                OptionCard::new(quality.id())
-                    .choice(
-                        i18n::lookup(quality_key(quality), None),
-                        quality == current,
-                        rank,
-                        steps,
-                    )
-                    .aria_description(encoding_label(&offer))
-                    .thumb(signal(rank, steps, cx))
-                    .label(i18n::lookup(quality_key(quality), None))
-                    .detail(encoding_label(&offer))
-                    .selected(quality == current)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.playback
-                            .update(cx, |playback, cx| playback.set_quality(quality, cx));
-                        cx.notify();
-                    }))
-            }))
+        Row::picker(t!("settings-stream-quality"), picker)
+            .status(encoding)
+            .detail(t!("settings-stream-quality-detail"))
             .into_any_element()
     }
 
     pub(super) fn stream_format_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let transcode = self.playback.read(cx).transcode();
 
-        let formats = segmented(
+        let formats = ui::TabBar::segmented(
             "stream-formats",
             std::iter::once(None)
                 .chain(Codec::ALL.map(Some))
@@ -260,14 +273,10 @@ impl SettingsView {
                 });
                 cx.notify();
             }),
-        );
-
-        self.row(
-            t!("settings-stream-format"),
-            formats
-                .name(t!("settings-stream-format"))
-                .into_any_element(),
         )
+        .flex_none();
+
+        Row::tabs(t!("settings-stream-format"), formats).into_any_element()
     }
 
     pub(super) fn stream_bitrate_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -308,27 +317,20 @@ impl SettingsView {
                 }),
         );
 
-        self.row(
-            t!("settings-stream-bitrate"),
-            picker
-                .name(t!("settings-stream-bitrate"))
-                .into_any_element(),
-        )
+        Row::picker(t!("settings-stream-bitrate"), picker).into_any_element()
     }
 
     pub(super) fn stay_awake_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).stay_awake();
 
-        self.row(
+        Row::switch(
             t!("settings-stay-awake"),
-            Switch::new("stay-awake", on)
-                .name(t!("settings-stay-awake"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_stay_awake(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("stay-awake", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_stay_awake(!on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     /// The sleep timer as a slider in its row with the time it is set to before it: off at the
@@ -345,7 +347,8 @@ impl SettingsView {
             .items_center()
             .gap_3()
             .child(
-                ui::spoken("settings-sleep-value", sleep_label(current))
+                Label::new(sleep_label(current))
+                    .spoken("settings-sleep-value")
                     .flex_none()
                     .w(theme.metrics.cover * SLEEP_LABEL)
                     .whitespace_nowrap()
@@ -384,7 +387,7 @@ impl SettingsView {
                     ),
             );
 
-        self.row(t!("settings-sleep"), control.into_any_element())
+        Row::new(t!("settings-sleep"), control).into_any_element()
     }
 
     /// The Widevine module row, which only appears while the current provider is one whose
@@ -412,10 +415,7 @@ impl SettingsView {
             .gap_2()
             .text_color(theme.muted_foreground)
             .text_size(theme.text(Text::Label))
-            .child(ui::spoken(
-                "settings-widevine-note",
-                i18n::lookup(note, None),
-            ))
+            .child(Label::new(i18n::lookup(note, None)).spoken("settings-widevine-note"))
             .when(offerable, |row| {
                 row.child(
                     Button::new("fetch-widevine")
@@ -486,7 +486,7 @@ impl SettingsView {
             .gap_2()
             .text_color(theme.muted_foreground)
             .text_size(theme.text(Text::Label))
-            .child(ui::spoken("settings-soloist-note", note))
+            .child(Label::new(note).spoken("settings-soloist-note"))
             .when(state == SoloistState::Off, |row| {
                 row.child(
                     Button::new("setup-soloist")
@@ -615,7 +615,9 @@ fn sleep_label(sleep: Option<Sleep>) -> SharedString {
 pub(super) fn quality_key(quality: Quality) -> &'static str {
     match quality {
         Quality::HiRes => "settings-stream-quality-hi-res",
+        Quality::Original => "settings-stream-quality-original",
         Quality::Lossless => "settings-stream-quality-lossless",
+        Quality::VeryHigh => "settings-stream-quality-very-high",
         Quality::High => "settings-stream-quality-high",
         Quality::Normal => "settings-stream-quality-normal",
         Quality::Low => "settings-stream-quality-low",
@@ -636,6 +638,10 @@ pub(super) fn encoding_label(offer: &Offer) -> SharedString {
             kbps = i64::from(kbps)
         ),
     };
+    // the upload itself comes in whatever format it was uploaded in, so it names no codec
+    if offer.quality == Quality::Original {
+        return t!("settings-stream-quality-as-uploaded");
+    }
     match offer.encoding {
         Encoding::Flac { depth, rate } => {
             // 44100 reads as 44.1 and 192000 as 192
@@ -693,28 +699,4 @@ pub(super) fn bitrate_detail(bitrate: Option<u32>) -> SharedString {
         ),
         None => t!("settings-stream-bitrate-unlimited-detail"),
     }
-}
-
-/// A rising row of `steps` bars with the first `rank + 1` lit, the way a quality card shows how
-/// far up the ladder its level stands.
-fn signal(rank: usize, steps: usize, cx: &App) -> Div {
-    let theme = cx.theme();
-
-    div()
-        .size_full()
-        .flex()
-        .items_end()
-        .justify_center()
-        .gap(theme.metrics.pad / 2.)
-        .pb(theme.metrics.pad * 1.5)
-        .children((0..steps).map(|step| {
-            div()
-                .w(theme.metrics.pad)
-                .h(relative(0.2 + 0.5 * (step + 1) as f32 / steps as f32))
-                .rounded(theme.metrics.pad / 4.)
-                .bg(match step <= rank {
-                    true => theme.foreground,
-                    false => theme.muted,
-                })
-        }))
 }

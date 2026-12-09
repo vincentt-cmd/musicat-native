@@ -463,8 +463,12 @@ impl ToastStack {
         match toast.action.clone() {
             Some(action) => card.action(i18n::lookup(&action.key, None), move |_, _, cx| {
                 action.run(cx);
-                if let Some(target) = action.target.clone() {
-                    navigate(destination(target), cx);
+                match action.target.clone() {
+                    Some(Target::Search(query)) => {
+                        crate::shared::powerbar::Powerbar::search_for(query.to_string(), cx);
+                    }
+                    Some(target) => navigate(destination(target), cx),
+                    None => {}
                 }
                 if let Some(url) = &action.url {
                     cx.open_url(url);
@@ -703,5 +707,6 @@ fn destination(target: Target) -> Destination {
         Target::PlaybackSettings => Destination::Settings(SettingsPage::Playback),
         Target::ProviderSettings => Destination::Settings(SettingsPage::Accounts),
         Target::MusicFolders => Destination::Settings(SettingsPage::MusicFolders),
+        Target::Search(_) => Destination::Search,
     }
 }

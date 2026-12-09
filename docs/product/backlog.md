@@ -1,5 +1,16 @@
 # Product backlog
 
+> **Dated December 7, 2026; reconciled December 9.** Not the current plan: goals, priorities and
+> done criteria are in [docs/ROADMAP.md](../ROADMAP.md) (musicat-native #60). Kept because many P1,
+> P2 and parked items below are not built; one that is picked up moves into the roadmap.
+> GitHub state checked December 9, 2026: musicat-native #25 (merged December 8) consolidated the
+> pull requests this page plans or tracks (#6, #9, #11, #12, #15, #16, #17, #18 and #20), and those
+> originals were closed. Whether each backlog item is fully done was not rechecked item by item.
+> Superseded since: the YouTube Music search switch (decision 3, item 3). Since musicat-native
+> `2c7facfa` guest search is always on with no switch, and a saved `false` is ignored; what it sends
+> is disclosed in [PRIVACY.md](../PRIVACY.md). Owner cloud uploads were built in musicat-native #20
+> and #29.
+
 December 7, 2026. Ranked by what a listener notices and how much it costs them, not by how easy
 it is. Evidence for each item is in the [assessment](assessment.md).
 
@@ -14,13 +25,18 @@ Status: **Broken**, **Incomplete**, **Missing** or **Wrong for Musicat**, as in 
 - YouTube Music search stays on by default, with a clear disclosure that queries leave Musicat
   and a toggle that persists.
 - Private library metadata is never sent to an outside service without the listener's permission.
-- Sonora's Discord links go. Listener-facing Sonora branding becomes Musicat. Upstream
-  attribution and license notices stay.
+- Musicat is the sole product name across the native app and its distribution. Replace inherited
+  Sonora branding in the interface, operating-system surfaces, installers and packages, release and
+  support materials, and Discord presence. Keep upstream attribution and license notices in About,
+  credits, and legal materials.
 - Album, artist and shared-playlist hearts are hidden until they work.
 - Actionable failure toasts stay until dismissed, resolved or no longer relevant.
 - LRCLIB may become a lyrics fallback when Musicat has no suitable lyrics, subject to recording
   verification, privacy requirements and the lyrics research.
 - Related fixes are grouped into reviewable pull requests rather than one per fix.
+- Prioritize owner cloud uploads in Native before further search-ranking work. Reuse the
+  existing Musicat cloud upload flow. Validate one FLAC album on a local or staging stack, then
+  exercise interruption and resume before the roughly 9,000-file import.
 - After P0: Home, a basic client-side radio over the existing library (no permanent
   recommendation architecture), queue management and saving queues, a Musicat account section,
   then Desktop parity.
@@ -47,11 +63,11 @@ Where every session starts and what keeps the music going.
 | # | Item | Status | Size | Notes |
 |---|---|---|---|---|
 | 8 | Musicat Home: Continue listening, recently played (local history), recently added, albums, library mixes. Stop retrying an empty feed | Incomplete | L | Port Desktop's on-device Home (`src/widgets/musicat-home/`). "Recently added" needs a date-added column in the listing. Check that `tracks` has one; reading an existing column is not a schema change. |
-| 9 | A basic radio and autoplay for Musicat tracks, built in the client from the library listing (same artist, album, era, likes), with no permanent recommendation architecture | Missing | M | Implement `music::features::Radio` in `crates/musicat`. Lights up "Start radio", the queue toggle and similar shelves with no backend work. Taken December 7 by the architecture/benchmark session, on its own branch from `musicat-search` (#9). |
+| 9 | A basic radio and autoplay for Musicat tracks, built in the client from the library listing (same artist, album, era, likes), with no permanent recommendation architecture | Missing | M | Implement `music::features::Radio` in `crates/musicat`. Lights up "Start radio", the queue toggle and similar shelves with no backend work. Taken December 7 by the architecture/benchmark session, on its own branch from `musicat-search` (#9); open as draft #18. |
 | 10 | Save the queue as a playlist | Missing | S | Queue header in `chrome/aside.rs:1202-1262`. Uses `create_playlist` and `add_track_to_playlist`. |
 | 11 | A Musicat account section: who is signed in, invite a friend, sign out (revoking the session), change password. Musicat's own card and sign-in on Accounts | Incomplete | M | `screens/settings/accounts.rs`, `crates/musicat/src/lib.rs:55-61,136-139`. |
 | 12 | Hide settings that never apply to a Musicat-only listener: Sessions, the Discord "Get Sonora" row, update rows, outside lyrics sources, offline and downloads, music folders, radio stations | Wrong for Musicat | M | Gate on the active provider rather than delete, so Sonora's own code stays mergeable. |
-| 13 | Rename the remaining Sonora strings, About page and links | Wrong for Musicat | M | 81 occurrences in `assets/i18n/en-US/*.ftl`, `screens/settings/about.rs`. |
+| 13 | Complete the Musicat rebrand across the native app and distribution | Wrong for Musicat | M | Audit all locales, About and help links, OS integration, Discord presence, installer and package display names, and release and support materials. Verify a packaged build presents Musicat as the product name on every surface. Audit inherited bundle IDs, protocol handlers and profile paths for migration impact before changing them. Preserve upstream credits and license notices. |
 | 14 | A Musicat theme in charcoal and lavender, used by default | Missing | M | `assets/themes`, default at `state/src/settings.rs:1177`. |
 | 15 | Search polish: version label and album on the best match | Incomplete | S | `screens/search.rs:1150-1158`. |
 | 16 | Artist links go to the track's own artist; artists who only feature appear in Artists | Broken | M | `client.rs:472-476,731`. Grouping in the client listing; it does not touch recording identity. |
@@ -81,7 +97,9 @@ Where every session starts and what keeps the music going.
 
 Added December 7, 2026 at the owner's request, from the investigation in
 [`docs/research/musicat-audio-cache.md`](https://github.com/vincentt-cmd/musicat-native/blob/docs/architecture-synthesis/docs/research/musicat-audio-cache.md)
-(PR #13). Two separate items. Neither is scheduled.
+(PR #13). Two separate items. Neither is scheduled. Checked December 9, 2026: neither is built on `main`;
+the Musicat provider streams each play through `music::vault::Recording::through` without keeping
+it in a vault shelf (`crates/musicat/src/playback.rs`). Both remain proposals, not roadmap items.
 
 | # | Item | Status | Size | Notes |
 |---|---|---|---|---|
@@ -99,7 +117,7 @@ Added December 7, 2026 at the owner's request, from the investigation in
 | Server-side search, artist and playlist search tabs | The search benchmark and decisions 0004 and 0005 |
 | Lyrics fallback to LRCLIB for Musicat tracks with no suitable lyrics | Allowed by the owner, subject to recording verification, privacy requirements and the lyrics research |
 | Downloads and offline play | Now proposed as item 34 (30-day provisional authorization decided) |
-| Owner tools (uploads, songs table, health, backups, and viewing and retrying parked lyrics jobs) in native | After the listener path reaches parity |
+| Remaining owner tools (songs table, health, backups, and viewing and retrying parked lyrics jobs) in native | After the listener path reaches parity |
 
 ## Not planned
 

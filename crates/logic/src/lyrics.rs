@@ -256,6 +256,7 @@ mod tests {
             artist: "Singer".to_owned(),
             track: Some(TrackKey {
                 provider,
+                kind: provider,
                 id: "1".to_owned(),
             }),
             ..LyricsQuery::default()

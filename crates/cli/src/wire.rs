@@ -370,6 +370,8 @@ pub enum Failure {
     NoAccount(String),
     /// The provider, by name, did not sign in after the switch.
     SignInFailed(String),
+    /// The provider, by name, cannot carry the app, which runs only on a Musicat account.
+    NotAdmitted(String),
     /// A conflicting operation is still in progress.
     Busy,
     /// The provider refused a favorite update.
@@ -653,5 +655,64 @@ mod tests {
         let printed = serde_json::to_string(&queue).unwrap();
         assert!(printed.contains("\"kind\":\"queued\""), "{printed}");
         assert!(printed.contains("\"kind\":\"suggested\""), "{printed}");
+    }
+
+    /// scripts/windows-gui/MusicatGuiTest.psm1 writes these lines to the instance pipe itself, so
+    /// it can check the server's pid on the same connection, and reads these replies.
+    #[test]
+    fn the_windows_test_helper_lines_hold() {
+        use crate::commands::{Level, PlaybackCommand, Switch};
+
+        let line = |request: Request| {
+            serde_json::to_string(&Envelope {
+                v: VERSION,
+                body: request,
+            })
+            .unwrap()
+        };
+        let playback = |command| line(Request::Playback(command));
+        assert_eq!(VERSION, 2);
+        assert_eq!(
+            playback(PlaybackCommand::CurrentTrack),
+            r#"{"v":2,"body":{"playback":"current-track"}}"#
+        );
+        assert_eq!(
+            playback(PlaybackCommand::Previous),
+            r#"{"v":2,"body":{"playback":"previous"}}"#
+        );
+        assert_eq!(
+            playback(PlaybackCommand::Seek(50)),
+            r#"{"v":2,"body":{"playback":{"seek":50}}}"#
+        );
+        assert_eq!(
+            playback(PlaybackCommand::Volume(None)),
+            r#"{"v":2,"body":{"playback":{"volume":null}}}"#
+        );
+        assert_eq!(
+            playback(PlaybackCommand::Volume(Some(Level::To(33)))),
+            r#"{"v":2,"body":{"playback":{"volume":{"to":33}}}}"#
+        );
+        assert_eq!(
+            playback(PlaybackCommand::Volume(Some(Level::By(-5)))),
+            r#"{"v":2,"body":{"playback":{"volume":{"by":-5}}}}"#
+        );
+        assert_eq!(
+            playback(PlaybackCommand::Shuffle(Some(Switch::Toggle))),
+            r#"{"v":2,"body":{"playback":{"shuffle":"toggle"}}}"#
+        );
+        assert_eq!(
+            playback(PlaybackCommand::Repeat(Some(Repeat::One))),
+            r#"{"v":2,"body":{"playback":{"repeat":"one"}}}"#
+        );
+        assert_eq!(line(Request::Quit), r#"{"v":2,"body":"quit"}"#);
+        assert_eq!(serde_json::to_string(&Reply::Done).unwrap(), r#""done""#);
+        assert_eq!(
+            serde_json::to_string(&Reply::Value(Value::Volume(33))).unwrap(),
+            r#"{"value":{"volume":33}}"#
+        );
+        // The line the helper writes before closing a connection it refuses: never a request, so
+        // the server answers a version failure instead of taking the close for a launch handover.
+        let abandon = receive::<Request>(&mut r#"{"v":0,"body":null}"#.as_bytes());
+        assert!(matches!(abandon, Err(Error::Version(0))), "{abandon:?}");
     }
 }

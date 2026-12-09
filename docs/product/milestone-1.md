@@ -1,5 +1,10 @@
 # Milestone 1: a build a friend can use without surprises
 
+> **Dated December 7, 2026; reconciled December 9.** Its pull requests (#11 release safety, #12
+> functional reliability) were closed after musicat-native #25 (merged December 8) consolidated
+> them. Kept as the milestone's plan and acceptance criteria; current priorities are in
+> [docs/ROADMAP.md](../ROADMAP.md).
+
 December 7, 2026. Approved by the owner on December 7, with the decisions recorded in the
 [backlog](backlog.md#owner-decisions-december-7-2026). In progress; see [progress](progress.md).
 

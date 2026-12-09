@@ -6,9 +6,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::{
-    Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, MediaKind, MusicApi, Playlist,
-    PlaylistDetail, ReleaseDate, SavedArtist, SignInFailure, SignInProblem, Track, TrackId,
-    UserProfile,
+    Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, HomeFeed, ItemId, MediaKind, MusicApi,
+    Playlist, PlaylistDetail, ReleaseDate, SavedArtist, SignInFailure, SignInProblem, Track,
+    TrackId, UserProfile,
 };
 use reqwest::header::AUTHORIZATION;
 use reqwest::{Method, StatusCode};
@@ -18,19 +18,17 @@ use serde::de::DeserializeOwned;
 use crate::auth::{self, Credentials};
 
 /// The header a Supabase project reads the publishable key from.
-const APIKEY: &str = "apikey";
+pub(crate) const APIKEY: &str = "apikey";
 /// The columns Musicat Desktop lists a track with, which row-level security lets any signed-in
 /// account read for the tracks it may see.
 pub(crate) const COLUMNS: &str = "id,title,artist,album_artist,album,track_no,disc_no,duration,format,\
-                       lossless,sample_rate,bit_depth,bitrate,explicit,year";
+                       lossless,sample_rate,bit_depth,bitrate,explicit,year,created_at";
 /// How many rows one listing request asks for, the page Musicat Desktop reads by.
 const PAGE: usize = 1000;
 /// How long a listing is reused before the project is asked again.
 const LISTING_AGE: Duration = Duration::from_secs(60);
 /// How long before an access token runs out it is swapped for a fresh one.
 const TOKEN_MARGIN: i64 = 60;
-/// The quality that asks the media function for the upload itself rather than an Opus copy.
-const ORIGINAL: &str = "lossless";
 /// What an album or artist id starts with. Musicat keeps neither as a row, so both are made
 /// from the names its tracks carry.
 const ALBUM: &str = "al:";
@@ -54,6 +52,7 @@ struct Shared {
     server: String,
     key: String,
     user_id: String,
+    email: String,
     /// The sign-in as it is kept, tokens included. Held across a refresh so only one runs.
     kept: tokio::sync::Mutex<Credentials>,
     /// The last listing of every track the account may see, and when it was read.
@@ -64,6 +63,9 @@ struct Shared {
     /// Set once the project has answered that it keeps no songs of other services in
     /// playlists, so they are not asked for again.
     no_externals: AtomicBool,
+    /// Whether the profile last read says this account is the library's owner. Only decides
+    /// what is offered: the project checks the owner again on every change.
+    owner: AtomicBool,
 }
 
 /// One row of `tracks`. Duration is in seconds and bitrate in kilobits a second.
@@ -85,22 +87,35 @@ pub(crate) struct Row {
     pub bitrate: Option<f64>,
     explicit: Option<bool>,
     year: Option<f64>,
+    /// When the song was uploaded, as Supabase writes the time.
+    pub created_at: Option<String>,
 }
 
 /// Where one track plays from, as the media function's `play-batch` answers. Both addresses are
 /// signed and stop working after six hours.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug)]
 pub(crate) struct Link {
     pub audio: String,
-    /// Whether `audio` is the upload itself rather than an Opus copy of it.
+    /// The bit rate of the Opus copy `audio` is, in kilobits a second, or `None` when `audio` is
+    /// the upload itself.
+    pub copy: Option<u32>,
+}
+
+/// One link as the media function writes it, checked into a [`Link`] by [`Client::link`].
+#[derive(Deserialize)]
+struct Served {
+    audio: String,
+    /// Whether `audio` is the upload rather than an Opus copy. The media function calls the
+    /// upload `lossless`, though it can be a lossy file.
+    lossless: bool,
     #[serde(default)]
-    pub lossless: bool,
+    kbps: Option<u32>,
 }
 
 #[derive(Deserialize)]
 struct Links {
     #[serde(default)]
-    links: HashMap<String, Link>,
+    links: HashMap<String, Served>,
 }
 
 /// What Supabase Auth answers a sign-in or a refresh with.
@@ -126,6 +141,8 @@ struct GrantedUser {
 struct ProfileRow {
     #[serde(default)]
     display_name: Option<String>,
+    #[serde(default)]
+    role: Option<String>,
 }
 
 /// Signs in with an email and password by `POST /auth/v1/token?grant_type=password`, the call
@@ -198,10 +215,12 @@ impl MusicatClient {
             server: credentials.server.clone(),
             key: credentials.key.clone(),
             user_id: credentials.user_id.clone(),
+            email: credentials.email.clone(),
             kept: tokio::sync::Mutex::new(credentials.clone()),
             listing: Mutex::new(None),
             no_item_call: AtomicBool::new(false),
             no_externals: AtomicBool::new(false),
+            owner: AtomicBool::new(false),
         }));
         open.retain(|(held, _)| held != slug);
         open.push((slug.to_owned(), client.clone()));
@@ -237,9 +256,30 @@ impl MusicatClient {
     }
 
     /// An access token that still works, bought with the refresh token when the one held is
-    /// about to run out. The fresh pair is written to disk before it is used, since the old
-    /// refresh token is spent.
+    /// about to run out. A refresh runs on a task of its own, so a caller that stops waiting,
+    /// such as an upload the queue halts, never cuts one short after the service spent the old
+    /// refresh token.
     async fn token(&self) -> Result<String> {
+        {
+            let kept = self.0.kept.lock().await;
+            if kept.expires_at - now() > TOKEN_MARGIN {
+                return Ok(kept.access_token.clone());
+            }
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return self.refreshed().await;
+        };
+        let this = self.clone();
+        runtime
+            .spawn(async move { this.refreshed().await })
+            .await
+            .context("the musicat token refresh stopped")?
+    }
+
+    /// The access token after a refresh, unless another caller refreshed it while this one
+    /// waited. The fresh pair is written to disk before it is used, since the old refresh token
+    /// is spent.
+    async fn refreshed(&self) -> Result<String> {
         let mut kept = self.0.kept.lock().await;
         if kept.expires_at - now() > TOKEN_MARGIN {
             return Ok(kept.access_token.clone());
@@ -275,10 +315,10 @@ impl MusicatClient {
             .json()
             .await
             .context("the musicat token refresh answered something other than a session")?;
+        let replaced = std::mem::replace(&mut kept.refresh_token, granted.refresh_token);
         kept.expires_at = now() + granted.expires_in;
         kept.access_token = granted.access_token;
-        kept.refresh_token = granted.refresh_token;
-        if let Err(error) = auth::store(&self.0.slug, &kept) {
+        if let Err(error) = auth::store_after(&self.0.slug, &replaced, &kept) {
             log::warn!("musicat: cannot keep the refreshed session: {error:#}");
         }
         Ok(kept.access_token.clone())
@@ -345,9 +385,44 @@ impl MusicatClient {
         &self.0.no_externals
     }
 
+    /// Whether the account is the library's owner, as its profile said when last read.
+    pub(crate) fn owner(&self) -> bool {
+        self.0.owner.load(Ordering::Relaxed)
+    }
+
     /// The id of the signed-in account.
     pub(crate) fn user_id(&self) -> &str {
         &self.0.user_id
+    }
+
+    /// The email the account signs in with.
+    pub(crate) fn email(&self) -> &str {
+        &self.0.email
+    }
+
+    pub(crate) fn server(&self) -> &str {
+        &self.0.server
+    }
+
+    pub(crate) fn key(&self) -> &str {
+        &self.0.key
+    }
+
+    /// An access token that still works, bought with the refresh token when needed.
+    pub(crate) async fn access_token(&self) -> Result<String> {
+        self.token().await
+    }
+
+    /// Takes the tokens of a fresh sign-in of the same account as the ones to use from now on,
+    /// and keeps them on disk while this session is still the one kept there.
+    pub(crate) async fn adopt(&self, fresh: Credentials) {
+        let mut kept = self.0.kept.lock().await;
+        let replaced = std::mem::replace(&mut kept.refresh_token, fresh.refresh_token);
+        kept.access_token = fresh.access_token;
+        kept.expires_at = fresh.expires_at;
+        if let Err(error) = auth::store_after(&self.0.slug, &replaced, &kept) {
+            log::warn!("musicat: cannot keep the new session: {error:#}");
+        }
     }
 
     /// What the account is called where a name is shown.
@@ -370,27 +445,39 @@ impl MusicatClient {
             .map_err(lost)
     }
 
-    /// Where the upload of track `id` plays from, signed for this account. The media function
-    /// leaves out a track the account may not see, which reads here as an error.
-    pub(crate) async fn link(&self, id: &str) -> Result<Link> {
+    /// Where track `id` plays from at `tier`, signed for this account: the Opus copy nearest
+    /// that tier's bit rate, or the upload for the original tier or a track with no copy. The
+    /// media function leaves out a track the account may not see, which reads here as an error.
+    pub(crate) async fn link(&self, id: &str, tier: &str) -> Result<Link> {
         let body = serde_json::json!({
             "action": "play-batch",
             "trackIds": [id],
-            "quality": ORIGINAL,
+            "quality": tier,
         });
         let response = checked(self.media(body).await?, "play-batch").await?;
         let mut answer: Links = response
             .json()
             .await
             .context("cannot read the musicat links")?;
-        answer
+        let served = answer
             .links
             .remove(id)
-            .with_context(|| format!("musicat has no track {id}, or it is not shared"))
+            .with_context(|| format!("musicat has no track {id}, or it is not shared"))?;
+        let copy = match (served.lossless, served.kbps) {
+            (true, _) => None,
+            (false, Some(kbps)) if kbps > 0 => Some(kbps),
+            (false, _) => {
+                anyhow::bail!("musicat served a copy of {id} at {tier} without its bit rate")
+            }
+        };
+        Ok(Link {
+            audio: served.audio,
+            copy,
+        })
     }
 
     /// Every track the account may see, in the order of their ids, read a page at a time.
-    async fn listing(&self) -> Result<Arc<Vec<Row>>> {
+    pub(crate) async fn listing(&self) -> Result<Arc<Vec<Row>>> {
         let held = self
             .0
             .listing
@@ -432,6 +519,15 @@ impl MusicatClient {
         Ok(rows)
     }
 
+    /// Drops the last listing, so the next one reads a song added since.
+    pub(crate) fn forget_listing(&self) {
+        *self
+            .0
+            .listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
     /// The row of track `id`, from the listing when it is there and from the project otherwise.
     pub(crate) async fn row(&self, id: &str) -> Result<Row> {
         let held = self
@@ -471,14 +567,15 @@ impl MusicatClient {
             playable: true,
             artist_refs: vec![ArtistRef {
                 name: artist.clone(),
-                id: Some(format!("{ARTIST}{album_artist}")),
+                id: Some(ItemId::provider(format!("{ARTIST}{album_artist}"))),
                 channel: false,
-            }],
-            artists: artist,
-            album: row.album.clone().unwrap_or_default(),
-            album_id: Some(row.album_id()),
-            album_artist,
-            cover: Some(self.cover(&row.id)),
+            }]
+            .into(),
+            artists: artist.into(),
+            album: row.album.clone().unwrap_or_default().into(),
+            album_id: Some(ItemId::provider(row.album_id())),
+            album_artist: album_artist.into(),
+            cover: Some(self.cover(&row.id).into()),
             duration: row.length().unwrap_or_default(),
             release_date: row.year(),
             explicit: row.explicit.unwrap_or(false),
@@ -490,10 +587,10 @@ impl MusicatClient {
 
     /// The albums the rows make, grouped by album artist and album name the way Musicat Desktop
     /// builds them, in the order of those names.
-    fn albums_of(&self, rows: &[Row]) -> Vec<Album> {
+    pub(crate) fn albums_of(&self, rows: &[Row]) -> Vec<Album> {
         let mut albums: Vec<Album> = Vec::new();
         for row in rows {
-            let id = row.album_id();
+            let id = ItemId::provider(row.album_id());
             match albums.iter_mut().find(|album| album.id == id) {
                 Some(album) => album.track_count += 1,
                 None => {
@@ -503,7 +600,7 @@ impl MusicatClient {
                         name: row.album.clone().unwrap_or_default(),
                         artist_refs: vec![ArtistRef {
                             name: artist.clone(),
-                            id: Some(format!("{ARTIST}{artist}")),
+                            id: Some(ItemId::provider(format!("{ARTIST}{artist}"))),
                             channel: false,
                         }],
                         artists: artist,
@@ -565,12 +662,16 @@ impl Row {
             .and_then(|year| ReleaseDate::from_parts(year as i32, 0, 0))
     }
 
-    /// Whether any of the names the row carries holds `needle`, which is already lowercase.
+    /// Whether every word of `needle`, which is already lowercase, is in one of the names the
+    /// row carries, as Musicat Desktop matches: `coffee beabadoobee` finds the song by its title
+    /// and its artist together.
     fn mentions(&self, needle: &str) -> bool {
-        [&self.title, &self.artist, &self.album, &self.album_artist]
+        let names: Vec<String> = [&self.title, &self.artist, &self.album, &self.album_artist]
             .into_iter()
             .flatten()
-            .any(|text| text.to_lowercase().contains(needle))
+            .map(|text| text.to_lowercase())
+            .collect();
+        every_word(needle, &names)
     }
 }
 
@@ -583,23 +684,35 @@ impl MusicApi for MusicatClient {
         matches!(kind, MediaKind::Track).then(|| format!("{}{id}", crate::TRACK_LINK))
     }
 
+    /// Musicat keeps no credits beyond a track's artist yet.
+    async fn credits(&self, _track_id: &str) -> Result<Vec<music::Credit>> {
+        Ok(Vec::new())
+    }
+
     /// The account's profile row, which also proves the kept session still works.
+    async fn home(&self) -> Result<HomeFeed> {
+        self.home_feed().await
+    }
+
     async fn profile(&self) -> Result<UserProfile> {
         let rows: Vec<ProfileRow> = self
             .rows(
                 "profiles",
                 &[
-                    ("select", "display_name".to_owned()),
+                    ("select", "display_name,role".to_owned()),
                     ("id", format!("eq.{}", self.0.user_id)),
                 ],
             )
             .await
             .context("cannot reach the musicat account")?;
         let mut kept = self.0.kept.lock().await;
-        let named = rows.into_iter().next().and_then(|row| row.display_name);
+        let row = rows.into_iter().next();
+        let owner = row.as_ref().and_then(|row| row.role.as_deref()) == Some("owner");
+        self.0.owner.store(owner, Ordering::Relaxed);
+        let named = row.and_then(|row| row.display_name);
         if named.is_some() && named != kept.name {
             kept.name = named;
-            if let Err(error) = auth::store(&self.0.slug, &kept) {
+            if let Err(error) = auth::store_after(&self.0.slug, &kept.refresh_token, &kept) {
                 log::warn!("musicat: cannot keep the account's name: {error:#}");
             }
         }
@@ -672,6 +785,11 @@ impl MusicApi for MusicatClient {
         self.new_playlist(name).await
     }
 
+    /// `playlist_tracks` is keyed by the playlist and the track, so a track is in a playlist once.
+    fn playlist_repeats(&self) -> bool {
+        false
+    }
+
     async fn rename_playlist(&self, playlist_id: &str, name: &str) -> Result<()> {
         self.name_playlist(playlist_id, name).await
     }
@@ -723,7 +841,7 @@ impl MusicApi for MusicatClient {
                 continue;
             }
             artists.push(SavedArtist {
-                id: format!("{ARTIST}{name}"),
+                id: ItemId::provider(format!("{ARTIST}{name}")),
                 name,
                 cover: Some(self.cover(&row.id)),
                 added_at: None,
@@ -742,7 +860,7 @@ impl MusicApi for MusicatClient {
         let album = self
             .albums_of(&rows)
             .into_iter()
-            .find(|album| album.id == album_id)
+            .find(|album| album.id.as_str() == album_id)
             .with_context(|| format!("musicat has no album {album_id}"))?;
         Ok(AlbumDetail {
             tracks: self.album_songs(&rows, album_id),
@@ -788,12 +906,17 @@ impl MusicApi for MusicatClient {
             .albums_of(&rows)
             .into_iter()
             .filter(|album| {
-                !needle.is_empty()
-                    && (album.name.to_lowercase().contains(&needle)
-                        || album.artists.to_lowercase().contains(&needle))
+                let names = [album.name.to_lowercase(), album.artists.to_lowercase()];
+                every_word(&needle, &names)
             })
             .collect())
     }
+}
+
+/// Whether `needle` has a word and each of its words is in one of `names`. Both are lowercase.
+fn every_word(needle: &str, names: &[String]) -> bool {
+    let mut words = needle.split_whitespace().peekable();
+    words.peek().is_some() && words.all(|word| names.iter().any(|name| name.contains(word)))
 }
 
 /// Unix seconds now.
@@ -882,4 +1005,28 @@ impl std::error::Error for Refused {}
 /// A request that never got an answer, without the address it went to.
 pub(crate) fn lost(error: reqwest::Error) -> anyhow::Error {
     anyhow::Error::new(error.without_url()).context("could not reach musicat")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(title: &str, artist: &str, album: &str) -> Row {
+        Row {
+            title: Some(title.to_owned()),
+            artist: Some(artist.to_owned()),
+            album: Some(album.to_owned()),
+            ..Row::default()
+        }
+    }
+
+    #[test]
+    fn every_word_may_come_from_a_different_name() {
+        let coffee = row("Coffee (Live in London)", "beabadoobee", "Live in London");
+        assert!(coffee.mentions("coffee beabadoobee"));
+        assert!(coffee.mentions("beabadoobee london coffee"));
+        assert!(coffee.mentions("coffee (live"));
+        assert!(!coffee.mentions("coffee george"));
+        assert!(!coffee.mentions("   "));
+    }
 }

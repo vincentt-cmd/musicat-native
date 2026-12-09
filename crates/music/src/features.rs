@@ -10,16 +10,21 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
 use jiff::civil::Date;
 
+use crate::uploads::{
+    Committed, LibrarySong, SendFailure, UploadCommit, UploadFile, UploadGrant, UploadPart,
+};
 use crate::{
-    Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, PinOutcome, PinTarget,
-    PinTargetKind, RadioSeed, RadioStation, SkipSegment, SmartPlaylist, SmartPlaylistUpdate,
-    SmartRules, StationDraft, Track, TrackTags,
+    Arrival, ArtistCatalogue, Filed, GenreDetail, ImportedPlaylist, Invite, ItemId, MediaKind,
+    MusicApi, Offer, OutlineEntry, PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation,
+    RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft,
+    Track, TrackId, TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -110,20 +115,38 @@ pub trait NewReleases: Send + Sync {
     ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>>;
 }
 
+/// The provider's editors keep a page of what is new: their picks, then shelves of fresh
+/// releases and updated playlists. It is what Editors' Picks opens.
+#[async_trait]
+pub trait EditorsPicks: Send + Sync {
+    /// The page as it stands now. Its name is left empty, since the app names the page itself.
+    async fn editors_picks(&self) -> Result<GenreDetail>;
+}
+
+/// The provider shows a shelf of its home feed in full on a page of its own. Such a shelf names
+/// that page in [`crate::GenreSection::more`], as a [`crate::SectionLink::Shelf`].
+#[async_trait]
+pub trait ShelfPages: Send + Sync {
+    /// Everything the home shelf with the provider's id `shelf` holds, named the way the shelf
+    /// is. The id is whatever the home feed last gave, and a provider may stop knowing it.
+    async fn shelf_page(&self, shelf: &str) -> Result<GenreDetail>;
+}
+
 /// The provider keeps sidebar pins of its own. Without it a pin lives in Sonora's settings alone.
 #[async_trait]
 pub trait Pins: Send + Sync {
-    /// Changes the provider's own pin for `uri`, one of the uris `pin_targets` lists or
-    /// `pin_uri` builds.
-    async fn set_pinned(&self, uri: &str, pinned: bool) -> Result<PinOutcome>;
+    /// Changes the provider's own pin for the item of `kind` with the provider's `id`, listed by
+    /// `pin_targets` or not. An item the provider cannot pin answers `PinOutcome::Outside`, so
+    /// Sonora keeps the pin itself.
+    async fn set_pinned(&self, kind: PinTargetKind, id: &str, pinned: bool) -> Result<PinOutcome>;
 
     /// What the provider can pin, each saying whether it is pinned now. A provider may list
-    /// only its pinned items and answer `pin_uri` for the rest.
+    /// only its pinned items.
     async fn pin_targets(&self) -> Result<Vec<PinTarget>>;
 
-    /// The uri `set_pinned` takes for an item `pin_targets` does not list. `None` means only a
-    /// listed item can be pinned on the provider's side.
-    fn pin_uri(&self, kind: PinTargetKind, id: &str) -> Option<String>;
+    /// Whether the provider can pin the item of `kind` with the provider's `id`, so Sonora keeps
+    /// any other pin to itself without asking.
+    fn pins(&self, kind: PinTargetKind, id: &str) -> bool;
 }
 
 /// The listener can give an owned playlist a cover of their own and take it off again.
@@ -165,10 +188,59 @@ pub trait PlaylistOrder: Send + Sync {
     ) -> Result<()>;
 }
 
+/// The account's playlists hold songs of an outside service's public catalog beside its own.
+/// The account cannot look an outside song up, so each is kept by the service's own id with
+/// what the listener saw of it when they added it, and it plays through the service's guest
+/// engine. Removing one and moving it go through [`MusicApi`] and [`PlaylistOrder`] by its id.
+#[async_trait]
+pub trait OutsideInPlaylists: Send + Sync {
+    /// Whether outside songs of the service of kind `service` can go in a playlist.
+    fn takes(&self, service: &str) -> bool;
+
+    /// Adds `tracks` to the end of a playlist in order, songs of the account and outside songs
+    /// alike, each keeping its exact id. It stops at the first one refused, leaving the ones
+    /// before it in.
+    async fn add_songs(&self, playlist_id: &str, tracks: &[Track]) -> Result<()>;
+}
+
 /// A playlist can be made public or private.
 #[async_trait]
 pub trait PlaylistVisibility: Send + Sync {
     async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()>;
+}
+
+/// The listener files playlists into folders, which may nest, as on Spotify.
+#[async_trait]
+pub trait PlaylistFolders: Send + Sync {
+    /// The library's folders and playlists as ids, in the provider's order. A playlist the
+    /// library lists but this leaves out sits at the top level.
+    async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>>;
+}
+
+/// The listener makes, renames and deletes playlist folders and moves playlists and folders
+/// between them. Every change is made on the account at once.
+#[async_trait]
+pub trait FolderEdits: Send + Sync {
+    /// Makes an empty folder called `name` inside `parent`, or at the top level, and answers
+    /// its id.
+    async fn create_folder(&self, name: &str, parent: Option<&ItemId>) -> Result<ItemId>;
+
+    async fn rename_folder(&self, folder: &ItemId, name: &str) -> Result<()>;
+
+    /// Deletes `folder`. A provider may delete whatever still sits inside along with it, so the
+    /// caller moves that out first.
+    async fn delete_folder(&self, folder: &ItemId) -> Result<()>;
+
+    /// Moves `entry` to the end of `folder`, or to the top level when `folder` is `None`. A
+    /// folder never moves into itself or a folder inside it, which the caller rules out.
+    async fn move_to_folder(&self, entry: &Filed, folder: Option<&ItemId>) -> Result<()>;
+
+    /// Whether `entry` can go into a folder at all. Most can, but a provider may list things
+    /// beside its playlists that it never files, such as a Tidal mix.
+    fn files(&self, entry: &Filed) -> bool {
+        let _ = entry;
+        true
+    }
 }
 
 /// The listener can create a smart playlist and change an owned one's rules.
@@ -187,6 +259,11 @@ pub trait SmartPlaylists: Send + Sync {
         playlist_id: &str,
         update: SmartPlaylistUpdate,
     ) -> Result<SmartPlaylist>;
+
+    /// The fields and operators the provider's rules take.
+    fn vocabulary(&self) -> RuleVocabulary {
+        RuleVocabulary::NAVIDROME
+    }
 }
 
 /// The account keeps internet radio stations on its server. Stations of Sonora's own play with
@@ -250,6 +327,80 @@ pub trait SkipSegments: Send + Sync {
     async fn skip_segments(&self, track_id: &str) -> Result<Vec<SkipSegment>>;
 }
 
+/// The owner uploads files into the provider's own cloud library. Only an account the provider
+/// lets upload is offered this, and the service checks it again on every request.
+#[async_trait]
+pub trait LibraryUploads: Send + Sync {
+    /// The account and project uploads go to. A saved queue resumes only where this matches.
+    fn destination(&self) -> String;
+
+    /// Reads the file at `path`: its tags, sound and checksum, with its cover copied into
+    /// `covers` to show and upload. Blocks on the disk, so a caller runs it off the main thread.
+    fn read_file(&self, path: &Path, covers: &Path) -> Result<UploadFile>;
+
+    /// Every song already in the library, private ones included, for the duplicate checks.
+    async fn library_songs(&self) -> Result<Vec<LibrarySong>>;
+
+    /// Where to put one file of an upload. `again` is the key an earlier try was given, which
+    /// gets a new link for the same key and says what storage or the library already holds.
+    /// A service that cannot resume answers a new key instead.
+    async fn grant(&self, part: UploadPart, ext: &str, again: Option<&str>) -> Result<UploadGrant>;
+
+    /// Sends the file at `path`, `size` bytes, to a link [`Self::grant`] answered, calling
+    /// `sent` with the bytes sent so far. Blocks until storage answers or `cancelled` is set,
+    /// so a caller runs it off the main thread.
+    fn send(
+        &self,
+        url: &str,
+        path: &Path,
+        size: u64,
+        content_type: &str,
+        sent: Arc<dyn Fn(u64) + Send + Sync>,
+        cancelled: Arc<AtomicBool>,
+    ) -> std::result::Result<(), SendFailure>;
+
+    /// The library row an earlier try already wrote for the file under `audio_key`.
+    async fn committed(&self, audio_key: &str) -> Result<Option<String>>;
+
+    /// Writes the library row once the files are in storage. Safe to repeat: a row already
+    /// written for `audio_key` is answered instead of a second one.
+    async fn commit(&self, commit: UploadCommit<'_>) -> Result<Committed>;
+}
+
+/// The owner's private songs, the ones only the owner can see and play, as counted at one
+/// moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrivateSongs {
+    pub count: u64,
+    /// When the newest of them reached the library. A share goes no further than this, so a
+    /// song uploaded after the count stays as it is. `None` when there are none.
+    pub newest: Option<jiff::Timestamp>,
+}
+
+/// The owner shares the songs only they can play with every other account signed in to the
+/// library, never with anyone signed out. Only the owner is offered this, and the service
+/// checks it again on every request.
+#[async_trait]
+pub trait LibrarySharing: Send + Sync {
+    /// How many of the owner's songs are private now, read from the service rather than from
+    /// any list kept here.
+    async fn private_songs(&self) -> Result<PrivateSongs>;
+
+    /// Shares, in one change, every private song that reached the library by `through`, and
+    /// answers how many the service says it changed. A song made private since the count is
+    /// shared with them, and one uploaded since is left private.
+    async fn share_private_songs(&self, through: jiff::Timestamp) -> Result<u64>;
+}
+
+/// The service marks songs made by AI, so the queue can leave them out when the listener asks
+/// for that.
+#[async_trait]
+pub trait AiMarks: Send + Sync {
+    /// The ids of those `tracks` the service marks as made by AI. Every track is this
+    /// provider's. A track the service says nothing about counts as made by people.
+    async fn made_by_ai(&self, tracks: &[Track]) -> Result<Vec<TrackId>>;
+}
+
 /// Tracks carry a play count worth a column of its own.
 pub struct Playcounts;
 
@@ -284,13 +435,63 @@ pub struct SongArrival(pub Arrival);
 /// playlist keeps the order its curator gave it.
 pub struct PlaylistArrival(pub Arrival);
 
+/// Someone without an account can make one with an invite code. Unlike the other features it is
+/// offered before any sign-in, through [`crate::MusicProvider::invites`].
+#[async_trait]
+pub trait Invites: Send + Sync {
+    /// Makes the account `invite` asks for. Once this answers `Ok`, the account signs in with the
+    /// invite's email and password. A refusal the service explains is a [`crate::Declined`] in
+    /// the error's chain.
+    async fn redeem(&self, invite: &Invite) -> Result<()>;
+}
+
+/// The signed-in account's own sign-in, which settings shows, changes and ends.
+#[async_trait]
+pub trait AccountSecurity: Send + Sync {
+    /// The email the account signs in with.
+    fn email(&self) -> String;
+    /// Sets `new` as the account's password once `current` proves it is the account's owner.
+    /// A wrong `current` is a [`crate::SignInFailure`] in the error's chain, and a new password
+    /// the service turns down is a [`crate::Declined`].
+    async fn change_password(&self, current: &str, new: &str) -> Result<()>;
+    /// Ends this sign-in on the service, so its tokens stop working wherever they are kept.
+    async fn revoke(&self) -> Result<()>;
+}
+
+/// The provider is a public streaming service, so a scrobbled listen can name the service and
+/// link to the track's page. A library of the listener's own, on disk or on their own server,
+/// leaves it out, since ListenBrainz asks that such a listen name no service.
+pub struct PublicService {
+    /// The service's canonical domain, the way ListenBrainz names services, such as
+    /// `spotify.com`.
+    pub domain: &'static str,
+    /// Which of the service's own ids a listen carries beside the track's page.
+    pub ids: ServiceIds,
+}
+
+/// The ids of a [`PublicService`] that ListenBrainz keeps apart from the page of a listen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceIds {
+    /// Only the page.
+    Page,
+    /// Spotify's links to the track, its album and its artists.
+    Spotify,
+    /// The YouTube video id, which is the track's own id.
+    YouTube,
+}
+
 impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}
+impl Feature for dyn EditorsPicks {}
+impl Feature for dyn ShelfPages {}
 impl Feature for dyn Pins {}
 impl Feature for dyn PlaylistCovers {}
 impl Feature for dyn PlaylistOrder {}
+impl Feature for dyn OutsideInPlaylists {}
 impl Feature for dyn PlaylistVisibility {}
+impl Feature for dyn PlaylistFolders {}
+impl Feature for dyn FolderEdits {}
 impl Feature for dyn SmartPlaylists {}
 impl Feature for dyn RadioStations {}
 impl Feature for dyn ServerShares {}
@@ -299,6 +500,11 @@ impl Feature for dyn TagEditing {}
 impl Feature for dyn FileDeletion {}
 impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
+impl Feature for dyn LibraryUploads {}
+impl Feature for dyn LibrarySharing {}
+impl Feature for dyn AiMarks {}
+impl Feature for dyn Invites {}
+impl Feature for dyn AccountSecurity {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}
@@ -308,3 +514,4 @@ impl Feature for Qualities {}
 impl Feature for DownloadGap {}
 impl Feature for SongArrival {}
 impl Feature for PlaylistArrival {}
+impl Feature for PublicService {}

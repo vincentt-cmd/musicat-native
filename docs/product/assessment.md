@@ -1,5 +1,8 @@
 # Assessment: Musicat Native as a listener meets it
 
+> **Dated December 7, 2026**, on `musicat-search` at `66489e3`, before musicat-native #25 and the
+> later merges. Code locations and findings may no longer hold on `main`; check the code first.
+
 December 7, 2026, on `musicat-search` at `66489e3`. See the [README](README.md) for method and
 limits.
 
