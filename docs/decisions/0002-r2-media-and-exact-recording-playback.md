@@ -30,4 +30,6 @@ title.
 - Search authorisation and playback authorisation stay separate. A search result is not
   permission to play.
 - Cross-provider links between recordings are added only with verified evidence. ISRC and
-  duration are evidence, not proof. Measured December 7, 2026: no upload has an ISRC yet.
+  duration are evidence, not proof. Measured December 7, 2026, by read-only counts on
+  production ([progress log](../research/architecture-review-progress.md#verified-and-how)):
+  no upload has an ISRC yet.

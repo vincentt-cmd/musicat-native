@@ -14,8 +14,10 @@ data. Any index, cache or search engine is derived from it and can be rebuilt fr
   database for every client. Desktop, the Tauri app and the native client all rely on it.
 - Three clients already speak to this backend, and invites, Listen Together, requests and the
   inbox are built on its roles.
-- Measured December 7, 2026: 340 tracks, 4 accounts, a 1.5 MB tracks table. Nothing about the
-  load argues for a different store.
+- Measured December 7, 2026: 340 tracks and 4 accounts, by read-only counts on production
+  ([progress log](../research/architecture-review-progress.md#verified-and-how)), and a 1.5 MB
+  tracks table, whose query and size definition were not recorded. Nothing about the load
+  argues for a different store.
 
 ## Alternatives considered
 

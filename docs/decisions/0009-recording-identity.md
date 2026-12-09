@@ -72,6 +72,9 @@ must-have items only:
 - precision and recall at each level, with the wrong-recording merge rate (target 0) and the
   wrong-version merge rate reported separately;
 - an "ISRC only" matcher as a negative control;
+- not yet reconciled: the plan's matchers add the version-word rule last, after release and
+  track position, while options A–D above include it from A. Before the evaluation runs, either
+  the plan also runs A–D with the rule or these options are restated; which is not decided;
 - a person checks a sample of 100 group members first.
 
 Timeline compatibility is out of scope for this gate (see the
