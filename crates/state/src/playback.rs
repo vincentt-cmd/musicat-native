@@ -2567,10 +2567,25 @@ impl Playback {
     /// Removes `ids` from the queue. When the current track goes, the next one takes its place,
     /// playing only if the removed one was meant to be.
     pub fn remove_from_queue(&mut self, ids: &[TrackId], cx: &mut Context<Self>) {
+        let next_left = self
+            .queue
+            .read(cx)
+            .upcoming()
+            .next()
+            .and_then(|track| track.id.as_ref())
+            .is_some_and(|id| ids.contains(id));
         let current_removed = self
             .queue
             .update(cx, |queue, cx| queue.remove_tracks(ids, cx));
         if !current_removed {
+            // a removed track the engine lined up to join gaplessly is taken back, so it never starts
+            let lined_up = self
+                .preloaded
+                .as_ref()
+                .is_some_and(|held| ids.contains(&held.id));
+            if next_left || lined_up {
+                self.unline();
+            }
             return;
         }
         let paused = self.intent == Intent::Pause;
