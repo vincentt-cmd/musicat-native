@@ -358,6 +358,8 @@ function ConvertTo-MusicatRequest {
     param([Parameter(Mandatory)][string]$Command, [string[]]$Arguments = @())
     $arg = if ($Arguments.Count) { $Arguments[0] } else { $null }
     if ($Arguments.Count -gt 1) { return $null }
+    # quit closes the instance the way its own Quit does, so it saves the queue and settings
+    if ($Command -eq 'quit') { if ($null -eq $arg) { return [pscustomobject]@{ Body = '"quit"'; Changes = $true } } else { return $null } }
     $onOff = { param($v) if ($v -in 'on', 'off', 'toggle') { '"' + $v + '"' } }
     $body = switch ($Command) {
         'current' { if ($null -eq $arg) { '"current-track"' } }
@@ -443,6 +445,7 @@ function Invoke-MusicatCli {
     if (-not $request) { return & $out 'Blocked' "'$label' is not a command the pid-checked pipe client speaks; nothing sent" $null 0 }
     if ($request.Changes -and -not $Verify) { throw "'$label' changes app state; pass -Verify to check the result." }
     if (-not $PipeName) { $PipeName = $Test.PipeName }
+    if ($Command -eq 'quit' -and $PipeName -eq (Get-MusicatPipeName -Instance default)) { return & $out 'Blocked' "quit is only sent to a named test instance, never to the person's own Musicat; nothing sent" $null 0 }
     Assert-NotForeground $Test "before $label"
     $sent = Send-MusicatPipeRequest -PipeName $PipeName -ExpectedPid $Test.ProcessId -Body $request.Body
     if ($sent.Status -ne 'Sent') { return & $out $sent.Status $sent.Detail $null $sent.ServerPid }

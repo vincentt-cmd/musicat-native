@@ -256,6 +256,8 @@ fn main() -> ExitCode {
                 control.update(cx, |control, cx| match asked {
                     single::Asked::Once(request, reply) => control.answer(request, reply, cx),
                     single::Asked::Watch(watch, sink) => control.watch(watch, sink, cx),
+                    // as the Quit action does, so the app saves its state on the way out
+                    single::Asked::Quit => cx.quit(),
                 });
             }
         })
