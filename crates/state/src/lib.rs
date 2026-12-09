@@ -1,5 +1,6 @@
 mod ai_filter;
 mod artist;
+mod artist_cache;
 mod autostart;
 mod catalog;
 mod contributors;

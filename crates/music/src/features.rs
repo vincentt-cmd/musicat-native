@@ -16,6 +16,7 @@ use std::time::Duration;
 use anyhow::Result;
 use async_trait::async_trait;
 use jiff::civil::Date;
+use serde::{Deserialize, Serialize};
 
 use crate::uploads::{
     Committed, LibrarySong, SendFailure, UploadCommit, UploadFile, UploadGrant, UploadPart,
@@ -492,7 +493,7 @@ pub trait ArtistProfiles: Send + Sync {
 
 /// An artist of an outside service's public catalog: the service's kind, the same for each of
 /// its accounts, and the service's own id for the artist.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct OutsideArtist {
     pub service: String,
     pub id: String,
@@ -500,7 +501,8 @@ pub struct OutsideArtist {
 
 /// What a provider knows about one artist beyond its songs. Every piece names where it came
 /// from, so a page can credit it the way its licence asks.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ArtistDossier {
     /// The provider's stable id of the artist, which outlives renames and corrections.
     pub id: String,
@@ -528,7 +530,8 @@ pub struct ArtistDossier {
 }
 
 /// A text or address from a named source, with what the source asks a page to show beside it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Attributed {
     pub value: String,
     /// The source's name as shown, such as `Wikipedia`.
@@ -546,14 +549,15 @@ pub struct Attributed {
 }
 
 /// A page about the artist elsewhere. `kind` is the source's word for it, such as `official`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ArtistLink {
     pub kind: String,
     pub url: String,
 }
 
 /// How far a provider got filling in a profile.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Enrichment {
     /// Nothing has been asked yet, or the provider does not say.
     #[default]

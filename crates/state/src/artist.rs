@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Entity, EventEmitter, Task};
 use music::features::{ArtistDossier, ArtistProfiles, Attributed, OutsideArtist};
 use music::link::{self, Linked};
 use music::{Album, Artist, ArtistCatalogue, ItemId, Track};
+use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
+
+use crate::artist_cache::{self, Entry, FRESH_SECS, Scope};
 
 use crate::catalog::album_release_ended;
 use crate::search::outside_song;
@@ -14,10 +16,8 @@ use crate::{
     Io, Library, LibraryEvent, Network, Outcome, Session, SessionEvent, Shelf, Sonora, Toasts, join,
 };
 
-/// How long a kept artist profile, or an artist's page on their own service, is shown without
-/// asking again. Both are kept only while the app runs.
-const DOSSIER_FRESH: Duration = Duration::from_secs(10 * 60);
-/// How many artists' profiles, and pages on their own services, are kept for going back to them.
+/// How many artists' profiles, and pages on their own services, are kept in memory for going
+/// back to them. More are kept on disk by `artist_cache`.
 const DOSSIERS_KEPT: usize = 64;
 
 /// Where the open artist's public profile stands, so the page can say why it shows none.
@@ -38,6 +38,8 @@ pub enum ProfileCheck {
 /// account: the description and picture it shows, credited to the service, and its popular
 /// songs as outside songs. Albums are left out, since their ids name pages of that service and
 /// not of the account.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct OutsidePage {
     pub biography: Option<Attributed>,
     pub portrait: Option<Attributed>,
@@ -81,7 +83,7 @@ pub struct ArtistDetail {
     dossier_request: Option<AbortHandle>,
     /// Profiles already read, by artist, and when, so going back to an artist shows its profile
     /// at once. Dropped whenever the account changes.
-    dossiers: HashMap<ItemId, (Instant, Arc<ArtistDossier>)>,
+    dossiers: HashMap<ItemId, (i64, Arc<ArtistDossier>)>,
     /// Whether the last ask for the profile failed.
     failed: bool,
     /// Whether the last ask for the artist's own page failed.
@@ -95,9 +97,12 @@ pub struct ArtistDetail {
     outside_request: Option<AbortHandle>,
     /// Pages already read on outside services, by artist there, and when, kept like `dossiers`
     /// and shown again when a later ask fails.
-    outsides: HashMap<OutsideArtist, (Instant, Arc<OutsidePage>)>,
+    outsides: HashMap<OutsideArtist, (i64, Arc<OutsidePage>)>,
     /// The owner's link of the open artist to an artist of another service, while it is saved.
     linking: Option<Task<()>>,
+    /// The account the pages kept on disk were last filed under, remembered so signing out
+    /// drops that account's pages after the session has already forgotten it.
+    scope: Option<Scope>,
 }
 
 /// The parts of a landed artist page whose asks going offline stopped.
@@ -121,6 +126,7 @@ impl ArtistDetail {
             SessionEvent::SignedIn => {
                 this.dossiers.clear();
                 this.outsides.clear();
+                this.scope = this.current_scope(cx);
                 if let Some(id) = this.id.clone().filter(|id| !id.is_local()) {
                     this.clear();
                     this.open(&id, cx);
@@ -129,6 +135,9 @@ impl ArtistDetail {
             SessionEvent::SignedOut => {
                 this.dossiers.clear();
                 this.outsides.clear();
+                if let Some(scope) = this.scope.take() {
+                    drop(this.io.spawn_blocking(artist_cache::forget(Some(scope))));
+                }
                 if !this.id.as_ref().is_some_and(ItemId::is_local) {
                     this.clear();
                     cx.notify();
@@ -167,7 +176,7 @@ impl ArtistDetail {
         })
         .detach();
 
-        Self {
+        let mut this = Self {
             id: None,
             opened_as: None,
             artist: None,
@@ -196,7 +205,10 @@ impl ArtistDetail {
             outside_request: None,
             outsides: HashMap::new(),
             linking: None,
-        }
+            scope: None,
+        };
+        this.scope = this.current_scope(cx);
+        this
     }
 
     /// The provider's own profile of the open artist, once it has answered.
@@ -375,13 +387,63 @@ impl ArtistDetail {
         let Some(profiles) = self.profiles(id, cx) else {
             return;
         };
+        if self.dossier_request.is_some() {
+            return;
+        }
         if let Some((read, kept)) = self.dossiers.get(id) {
             self.dossier = Some(kept.clone());
-            if read.elapsed() < DOSSIER_FRESH {
+            if !stale(*read) {
                 return;
             }
+            self.refresh_dossier(id.clone(), profiles, cx);
+            return;
         }
-        self.ask_dossier(id.clone(), profiles, cx);
+        let Some(entry) = self.entry(cx, |scope| scope.profile(id)) else {
+            self.ask_dossier(id.clone(), profiles, cx);
+            return;
+        };
+        let read = self
+            .io
+            .spawn_blocking(move || entry.read::<ArtistDossier>());
+        self.dossier_request = Some(read.abort_handle());
+        let id = id.clone();
+        self.dossier_task = Some(cx.spawn(async move |this, cx| {
+            let kept = read.await.ok().flatten();
+            this.update(cx, |this, cx| {
+                if !this.answers(&id) {
+                    return;
+                }
+                this.dossier_request = None;
+                let Some((read, dossier)) = kept else {
+                    this.ask_dossier(id, profiles, cx);
+                    return;
+                };
+                let dossier = Arc::new(dossier);
+                keep(&mut this.dossiers, id.clone(), read, dossier.clone());
+                this.dossier = Some(dossier.clone());
+                this.ask_outside(&id, false, cx);
+                this.settle(&id, &dossier, cx);
+                if stale(read) {
+                    this.refresh_dossier(id, profiles, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Asks again for a kept profile that has grown old, while it stays on screen. Offline,
+    /// nothing is asked until the network is back.
+    fn refresh_dossier(
+        &mut self,
+        id: ItemId,
+        profiles: Arc<dyn ArtistProfiles>,
+        cx: &mut Context<Self>,
+    ) {
+        match Network::lost(cx) {
+            true => self.stopped.dossier = true,
+            false => self.ask_dossier(id, profiles, cx),
+        }
     }
 
     /// Asks for the profile. A failed ask keeps whatever profile is already on screen.
@@ -391,7 +453,9 @@ impl ArtistDetail {
         profiles: Arc<dyn ArtistProfiles>,
         cx: &mut Context<Self>,
     ) {
+        self.stop_dossier();
         self.failed = false;
+        let entry = self.entry(cx, |scope| scope.profile(&id));
         let request = self.io.spawn({
             let id = id.clone();
             async move { profiles.artist_dossier(id.as_str()).await }
@@ -408,12 +472,34 @@ impl ArtistDetail {
                 match answered {
                     Ok(Some(dossier)) => {
                         let dossier = Arc::new(dossier);
-                        keep(&mut this.dossiers, id.clone(), dossier.clone());
+                        let read = artist_cache::now();
+                        keep(&mut this.dossiers, id.clone(), read, dossier.clone());
+                        // Kept under the profile's own page too, so opening it there after a
+                        // restart shows it at once.
+                        let page = dossier.page.clone().filter(|page| *page != id);
+                        let entries = [
+                            entry,
+                            page.and_then(|page| this.entry(cx, |scope| scope.profile(&page))),
+                        ];
+                        let kept = dossier.clone();
+                        drop(this.io.spawn_blocking(move || {
+                            for entry in entries.into_iter().flatten() {
+                                entry.keep(read, &*kept);
+                            }
+                        }));
                         this.dossier = Some(dossier.clone());
                         this.ask_outside(&id, false, cx);
                         this.settle(&id, &dossier, cx);
                     }
-                    Ok(None) => this.dossier = None,
+                    // The provider says there is no profile, so a kept one is dropped rather
+                    // than shown again after a restart.
+                    Ok(None) => {
+                        this.dossier = None;
+                        this.dossiers.remove(&id);
+                        if let Some(entry) = entry {
+                            drop(this.io.spawn_blocking(move || entry.forget()));
+                        }
+                    }
                     Err(error) => {
                         log::warn!("artist: cannot read the artist's profile: {error:#}");
                         this.failed = true;
@@ -523,6 +609,19 @@ impl ArtistDetail {
                     Ok(()) => {
                         Toasts::show(Outcome::Done, "toast-artist-linked", cx);
                         this.dossiers.remove(&id);
+                        let mut dropped = vec![this.entry(cx, |scope| scope.profile(&id))];
+                        if this.answers(&id)
+                            && let Some(old) = this.source.clone()
+                        {
+                            this.outsides.remove(&old);
+                            dropped.push(this.entry(cx, |scope| scope.outside(&old)));
+                        }
+                        drop(this.io.spawn_blocking(move || {
+                            dropped
+                                .into_iter()
+                                .flatten()
+                                .for_each(|entry| entry.forget())
+                        }));
                         if this.answers(&id) {
                             this.source = None;
                             this.outside = None;
@@ -551,7 +650,9 @@ impl ArtistDetail {
         self.clear();
         self.dossiers.remove(&id);
         self.id = Some(id.clone());
-        self.enrich(&id, cx);
+        if let Some(profiles) = self.profiles(&id, cx) {
+            self.ask_dossier(id.clone(), profiles, cx);
+        }
         self.ask_outside(&id, true, cx);
         self.load(id, true, cx);
     }
@@ -779,17 +880,71 @@ impl ArtistDetail {
             return;
         }
         self.source = Some(source.clone());
-        if let Some((read, kept)) = self.outsides.get(&source) {
-            self.outside = Some(kept.clone());
-            if !fresh && read.elapsed() < DOSSIER_FRESH {
+        {
+            let session = self.session.read(cx);
+            let public = session
+                .catalogs()
+                .iter()
+                .any(|(outside, _)| outside.kind == source.service);
+            if !public
+                || session.local_only()
+                || session.provider_kind() == Some(source.service.as_str())
+            {
                 return;
             }
         }
-        let session = self.session.read(cx);
-        if session.local_only() || session.provider_kind() == Some(source.service.as_str()) {
+        if let Some((read, kept)) = self.outsides.get(&source) {
+            self.outside = Some(kept.clone());
+            if fresh || stale(*read) {
+                self.fetch_outside(id.clone(), source, profiles, cx);
+            }
             return;
         }
-        let Some((outside, catalog)) = session
+        let Some(entry) = self
+            .entry(cx, |scope| scope.outside(&source))
+            .filter(|_| !fresh)
+        else {
+            self.fetch_outside(id.clone(), source, profiles, cx);
+            return;
+        };
+        let read = self.io.spawn_blocking(move || entry.read::<OutsidePage>());
+        self.outside_request = Some(read.abort_handle());
+        let id = id.clone();
+        self.outside_task = Some(cx.spawn(async move |this, cx| {
+            let kept = read.await.ok().flatten();
+            this.update(cx, |this, cx| {
+                if !this.answers(&id) || this.source.as_ref() != Some(&source) {
+                    return;
+                }
+                this.outside_request = None;
+                if let Some((read, page)) = kept {
+                    let page = Arc::new(page);
+                    keep(&mut this.outsides, source.clone(), read, page.clone());
+                    this.outside = Some(page);
+                    if !stale(read) {
+                        cx.notify();
+                        return;
+                    }
+                }
+                this.fetch_outside(id, source, profiles, cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Asks the outside service for the artist's own page, keeping what is shown until it
+    /// answers. Nothing is asked offline or when the listener keeps outside catalogs off.
+    fn fetch_outside(
+        &mut self,
+        id: ItemId,
+        source: OutsideArtist,
+        profiles: Option<Arc<dyn ArtistProfiles>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((outside, catalog)) = self
+            .session
+            .read(cx)
             .catalogs()
             .into_iter()
             .find(|(outside, _)| outside.kind == source.service)
@@ -801,12 +956,12 @@ impl ArtistDetail {
             return;
         }
         self.outside_failed = false;
+        let entry = self.entry(cx, |scope| scope.outside(&source));
         let request = self.io.spawn({
             let artist = source.id.clone();
             async move { catalog.artist(&artist).await }
         });
         self.outside_request = Some(request.abort_handle());
-        let id = id.clone();
         self.outside_task = Some(cx.spawn(async move |this, cx| {
             let answered = join(request).await;
 
@@ -837,7 +992,12 @@ impl ArtistDetail {
                                 })
                                 .collect(),
                         });
-                        keep(&mut this.outsides, source, page.clone());
+                        let read = artist_cache::now();
+                        keep(&mut this.outsides, source, read, page.clone());
+                        if let Some(entry) = entry {
+                            let page = page.clone();
+                            drop(this.io.spawn_blocking(move || entry.keep(read, &*page)));
+                        }
                         this.outside = Some(page);
                     }
                     Err(error) => {
@@ -861,14 +1021,32 @@ impl ArtistDetail {
         if self.id.as_ref() != Some(id) || self.opened_as.is_some() {
             return;
         }
-        self.dossiers
-            .insert(page.clone(), (Instant::now(), dossier.clone()));
+        let read = self
+            .dossiers
+            .get(id)
+            .map_or_else(artist_cache::now, |(read, _)| *read);
+        self.dossiers.insert(page.clone(), (read, dossier.clone()));
         self.opened_as = Some(id.clone());
         self.id = Some(page.clone());
         cx.emit(ArtistDetailEvent::Moved {
             from: id.clone(),
             to: page,
         });
+    }
+
+    /// The account kept pages are filed under now, once the session knows it.
+    fn current_scope(&self, cx: &App) -> Option<Scope> {
+        let session = self.session.read(cx);
+        Some(Scope::of(session.provider_slug()?, session.account_id()?))
+    }
+
+    /// Where `at` keeps an entry for the signed-in account, remembering the account so signing
+    /// out drops its pages. Nothing is kept before the account is known.
+    fn entry(&mut self, cx: &App, at: impl FnOnce(&Scope) -> Entry) -> Option<Entry> {
+        let scope = self.current_scope(cx)?;
+        let entry = at(&scope);
+        self.scope = Some(scope);
+        Some(entry)
     }
 
     /// Whether an answer asked for as `id` is still the open page's.
@@ -994,9 +1172,19 @@ fn prefer<'a>(
     }
 }
 
+/// Whether something read at `read`, in unix seconds, is old enough to ask for again.
+fn stale(read: i64) -> bool {
+    artist_cache::now().saturating_sub(read) >= FRESH_SECS
+}
+
 /// Keeps `value` under `key` with the time it was read, making room by dropping the one read
 /// longest ago once `DOSSIERS_KEPT` are kept.
-fn keep<K: Clone + Eq + std::hash::Hash, V>(kept: &mut HashMap<K, (Instant, V)>, key: K, value: V) {
+fn keep<K: Clone + Eq + std::hash::Hash, V>(
+    kept: &mut HashMap<K, (i64, V)>,
+    key: K,
+    read: i64,
+    value: V,
+) {
     if kept.len() >= DOSSIERS_KEPT
         && !kept.contains_key(&key)
         && let Some(oldest) = kept
@@ -1006,7 +1194,7 @@ fn keep<K: Clone + Eq + std::hash::Hash, V>(kept: &mut HashMap<K, (Instant, V)>,
     {
         kept.remove(&oldest);
     }
-    kept.insert(key, (Instant::now(), value));
+    kept.insert(key, (read, value));
 }
 
 #[cfg(test)]

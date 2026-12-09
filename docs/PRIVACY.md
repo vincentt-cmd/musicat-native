@@ -51,8 +51,14 @@ Such a profile never shows which library songs credit the artist. The same page 
 Music, as a guest without any account, for that artist's own page by YouTube's id for the artist,
 and shows the description, picture and popular songs YouTube gives, credited to YouTube Music. A
 library artist's page asks YouTube Music the same way only when its profile is linked for sure to
-a YouTube artist. What YouTube Music answers is kept in memory only while the app runs, so
-going back to the artist shows it at once and nothing of it is written to disk. When the library
+a YouTube artist. The profile and what YouTube Music answers are kept as text in the app's
+cache file on this device, filed under the signed-in account, so going back to the artist, even
+after a restart, shows it at once: the description, the picture's address, the popular songs'
+titles, ids and cover addresses, the credits, YouTube's id for the artist and when it was read.
+No audio, picture or address that expires is kept, so a kept picture still needs the network to
+show. At most 500 artists and 20 MiB are kept, an artist nobody opens for 30 days is dropped, and
+one read more than a day ago is asked for again in the background while it shows, never in
+offline mode. Signing out drops that account's kept artists, and Clear cache drops them all. When the library
 owner links an artist to a YouTube Music page by pasting its link, the app sends the Musicat server
 the artist's profile id and YouTube's id for the artist, and a short link is first fetched from its
 host to see where it points. An
