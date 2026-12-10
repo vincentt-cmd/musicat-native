@@ -46,7 +46,10 @@ pub struct Client {
 
 impl Client {
     pub fn new(handle: Handle) -> Self {
-        let root = dirs::cache_dir().map(|root| root.join("musicat-prototype").join("images"));
+        let root = dirs::cache_dir().map(|root| {
+            root.join(instance::Instance::current().folder())
+                .join("images")
+        });
         Self::with_cache(handle, root)
     }
 

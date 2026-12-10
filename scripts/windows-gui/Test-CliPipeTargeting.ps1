@@ -109,6 +109,12 @@ Add-Result 'Invoke-MusicatCli command outside the pipe client: Blocked, not sent
 $refused = try { Invoke-MusicatCli -Test (New-FakeTest $PID) -Command volume -Arguments '33' -PipeName 'unused'; 'ran' } catch { 'refused' }
 Add-Result 'Invoke-MusicatCli change without -Verify: refused' ($refused -eq 'refused') $refused
 
+# 7. quit: the line it writes, and never to the person's own Musicat.
+$q = ConvertTo-MusicatRequest -Command quit
+Add-Result 'quit is the bare "quit" body and changes state' ($q.Body -eq '"quit"' -and $q.Changes) "$($q.Body) changes=$($q.Changes)"
+$r = Invoke-MusicatCli -Test (New-FakeTest $PID) -Command quit -PipeName (Get-MusicatPipeName -Instance default) -Verify { $true }
+Add-Result "quit to the person's own pipe: Blocked, not sent" ($r.Status -eq 'Blocked' -and $r.ServerPid -eq 0) $r.Detail
+
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 220
 $results | ConvertTo-Json | Set-Content (Join-Path $OutDir 'results.json')
 if ($results.Status -contains 'Failed') { exit 1 }

@@ -6,7 +6,7 @@ to other services only as this page lists.
 
 Musicat does not send a listener's library, listening history or sign-in to any outside service
 without the listener choosing it. On its own the app reaches the Musicat server, YouTube Music for
-searches while that switch is on, and the lyrics sources of non-Musicat tracks. Everything else on
+searches, and the lyrics sources of non-Musicat tracks. Everything else on
 this page happens only after the listener does something that needs it.
 
 ## The Musicat server
@@ -154,6 +154,8 @@ Credentials are sent only to the relevant third-party service when required for 
 Musicat stores application data locally on the user's device, including settings, playback state, provider credentials, local-library information, and other application state required for the application to function correctly.
 
 By default, Musicat keeps the tracks you play on disk, so playing them again downloads nothing. This cache takes up to 2 GB, which can be changed in the settings, and Spotify keeps up to 1 GB more of its own files. Tracks you download are kept until you remove them. Played and downloaded tracks are encrypted with a key held in the operating system's keychain, or in a key file only the user can read when no keychain is available. Downloads from Subsonic, Jellyfin and Plex servers are the exception and are kept as ordinary audio files. Spotify's files stay encrypted under Spotify's own key. Turning off "Keep played tracks" deletes the played tracks and leaves downloads alone.
+
+Musicat songs are kept under the account that played them and play offline from this computer without asking Musicat's servers first. While online, Musicat checks behind a kept song as it plays: a cached copy is deleted when the song was removed or its file replaced, and a download is fetched again when its file was replaced. Each time it syncs online, at sign-in, on reconnecting and hourly, Musicat also asks for every downloaded song and deletes the downloads of songs that were removed. A copy stays on this computer until then, however long it was offline. Nothing is asked while Musicat plays offline, offline mode included. Signing out of Musicat deletes the songs that account kept in the cache and no other account's. Downloaded Musicat songs stay, encrypted, until you remove them, and are listed and opened only for the account that downloaded them. Removing a download moves the song, still encrypted, into the cache, where it is deleted when the cache needs room or the account signs out.
 
 ## Logs
 

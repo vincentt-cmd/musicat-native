@@ -19,11 +19,12 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 use music::features::{
-    AccountSecurity, Invites, LibrarySharing, LibraryUploads, OutsideInPlaylists, PlaylistOrder,
+    AccountSecurity, Downloads, Invites, LibrarySharing, LibraryUploads, OutsideInPlaylists,
+    PlaylistOrder, WholeAnswers,
 };
 use music::{
-    Catalog, Features, MediaKind, MusicApi as _, MusicProvider, PromptSink, ProviderSession, Shape,
-    SignIn, SignInFailure, SignInProblem,
+    Catalog, Features, MediaKind, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
+    ProviderSession, Shape, SignIn, SignInFailure, SignInProblem,
 };
 
 pub use client::MusicatClient;
@@ -83,6 +84,11 @@ impl MusicProvider for MusicatProvider {
         Some(Arc::new(invite::MusicatInvites))
     }
 
+    /// The account of the stored sign-in, which is its profile id once signed in.
+    fn stored_account(&self) -> Option<String> {
+        auth::load(SLUG).map(|credentials| credentials.user_id)
+    }
+
     fn account_name(&self) -> Option<String> {
         auth::load(SLUG).map(|credentials| credentials.label())
     }
@@ -100,6 +106,12 @@ impl MusicProvider for MusicatProvider {
     fn link(&self, link: &str) -> Option<music::link::Linked> {
         let id = link.trim().strip_prefix(TRACK_LINK)?;
         (!id.is_empty()).then(|| music::link::Linked::Track(id.to_owned()))
+    }
+
+    /// Plays the kept songs of the account whose sign-in is stored, and no other account's,
+    /// while the project is out of reach.
+    fn offline_playback(&self) -> Option<Arc<dyn PlaybackFactory>> {
+        MusicatClient::kept(SLUG).map(|client| playback::factory(client, false))
     }
 
     /// Opens the kept sign-in. A project that is only out of reach keeps the account, and one
@@ -150,7 +162,7 @@ impl MusicProvider for MusicatProvider {
     /// Forgets the sign-in on this computer. The session is ended on the project afterwards,
     /// through [`AccountSecurity::revoke`], from the tokens the open client still holds.
     fn sign_out(&self) {
-        MusicatClient::close(SLUG);
+        MusicatClient::sign_out(SLUG);
         auth::forget(SLUG);
     }
 }
@@ -169,9 +181,11 @@ fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSessio
             .with::<dyn music::features::Radio>(Arc::new(radio::MusicatRadio::new(client.clone())))
             .with_if::<dyn LibraryUploads>(client.owner(), || Arc::new(uploads))
             .with_if::<dyn LibrarySharing>(client.owner(), || Arc::new(sharing))
-            .fact(music::features::Qualities(playback::QUALITIES)),
+            .fact(music::features::Qualities(playback::QUALITIES))
+            .fact(Downloads)
+            .fact(WholeAnswers),
         api: Arc::new(client.clone()),
-        playback: playback::factory(client),
+        playback: playback::factory(client, true),
         shape: Shape::Catalog(Catalog::Fixed),
         authenticated: true,
     }

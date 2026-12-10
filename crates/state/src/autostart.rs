@@ -52,8 +52,12 @@ impl Autostart {
 
     /// Hands the setting to the system when it differs from the last value handed over. Nothing
     /// changes while `settings.json` is broken, since the default would remove an entry the user
-    /// turned on.
+    /// turned on, nor from a test instance, whose executable must never become the one Windows
+    /// or the desktop launches at login.
     fn apply(&mut self, cx: &mut Context<Self>) {
+        if !instance::Instance::current().is_own() {
+            return;
+        }
         let settings = self.settings.read(cx);
         if !settings.writable() {
             return;
@@ -156,7 +160,10 @@ fn entry(on: bool) -> Result<()> {
     let path = dirs::config_dir()
         .context("no config folder")?
         .join("autostart")
-        .join("musicat-prototype.desktop");
+        .join(format!(
+            "{}.desktop",
+            instance::Instance::current().folder()
+        ));
     if !on {
         return remove_ours(&path);
     }

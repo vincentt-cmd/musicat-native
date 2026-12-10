@@ -11,7 +11,7 @@ A build only knows which Musicat project to sign in to if these two variables ar
 | `MUSICAT_SUPABASE_URL` | the project address, `https://<project-ref>.supabase.co` |
 | `MUSICAT_SUPABASE_KEY` | the project's **publishable** key, `sb_publishable_…` (Supabase dashboard > Project Settings > API Keys) |
 
-Without them, a session saved by another build still opens, but **a new sign-in fails** with "MUSICAT_SUPABASE_URL is not set". Setting them only when the installer is packaged, or when the app is launched, is too late.
+Without them, a session saved by another build still opens, but **a new sign-in fails** with "MUSICAT_SUPABASE_URL is not set". Setting them only when the installer is packaged, or when the app is launched, is too late. `build-installer.ps1` refuses an executable that has no project or publishable key compiled in, or has a secret key.
 
 Only the publishable key may go in. It is public by design: every request names itself with it, and row-level security decides what it can reach. Never put the service-role key (`sb_secret_…` or a `service_role` JWT), a database password or connection string, or any account's email, password or tokens into the environment of a build. The app refuses an `sb_secret_` key. At run time, the same two variables in the environment override what was compiled in, for example to point a run at the local stack.
 

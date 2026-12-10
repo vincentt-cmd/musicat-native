@@ -1539,7 +1539,7 @@ fn fresh_id() -> String {
 fn covers_dir() -> PathBuf {
     dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("musicat-prototype")
+        .join(instance::Instance::current().folder())
         .join("upload-covers")
 }
 

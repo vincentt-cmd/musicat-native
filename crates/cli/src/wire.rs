@@ -704,6 +704,7 @@ mod tests {
             playback(PlaybackCommand::Repeat(Some(Repeat::One))),
             r#"{"v":2,"body":{"playback":{"repeat":"one"}}}"#
         );
+        assert_eq!(line(Request::Quit), r#"{"v":2,"body":"quit"}"#);
         assert_eq!(serde_json::to_string(&Reply::Done).unwrap(), r#""done""#);
         assert_eq!(
             serde_json::to_string(&Reply::Value(Value::Volume(33))).unwrap(),

@@ -36,6 +36,11 @@ use sound::spectrum::Spectrum;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
+/// Names the cache entry a track is kept under at an ask, see [`Fetch::variant`].
+type VariantOf = Arc<dyn Fn(Ask) -> Option<String> + Send + Sync>;
+/// Names the cache entry a kept copy belongs under by its facts, see [`Fetch::kept_variant`].
+type KeptVariant = Arc<dyn Fn(&[u8]) -> Option<String> + Send + Sync>;
+
 /// How often a download reports how far it has got.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 /// How many frames the decoder hands over at a time. Small enough that a skip is heard at once,
@@ -95,6 +100,25 @@ pub trait Fetch: Send + Sync + 'static {
     /// play says no, and its downloads only save the fetch.
     fn plays_offline(&self) -> bool {
         true
+    }
+
+    /// What a track fetched at `ask` is cached under, when a whole cached copy plays with no
+    /// network the way a download does. The default keeps the cache out of offline play.
+    fn variant(&self, _ask: Ask) -> Option<String> {
+        None
+    }
+
+    /// Every variant a cached copy of a track may be kept under, so a track the provider no
+    /// longer serves leaves none behind. The default names none.
+    fn variants(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// What a kept copy with `facts` is cached under, the way [`variant`](Self::variant) names
+    /// the copy a fetch makes. A removed download is then moved to the cache rather than
+    /// deleted. The default deletes it.
+    fn kept_variant(&self, _facts: &[u8]) -> Option<String> {
+        None
     }
 
     /// Fetches a track at `ask`: enough of it to start decoding, not all of it.
@@ -218,9 +242,20 @@ pub fn start<F: Fetch>(
     let name = fetch.name();
     let shelf = fetch.shelf().cloned();
     let offline = fetch.plays_offline();
+    let ask = Mutex::new(config.tuning.ask);
+    let fetch = Arc::new(fetch);
+    let variant: VariantOf = {
+        let fetch = fetch.clone();
+        Arc::new(move |ask| fetch.variant(ask))
+    };
+    let kept_variant: KeptVariant = {
+        let fetch = fetch.clone();
+        Arc::new(move |facts| fetch.kept_variant(facts))
+    };
+    let variants = fetch.variants();
     let spawned = std::thread::Builder::new()
         .name(format!("{name}-playback"))
-        .spawn(move || run(Arc::new(fetch), config, command_rx, events, engine_spectrum));
+        .spawn(move || run(fetch, config, command_rx, events, engine_spectrum));
     if let Err(error) = spawned {
         log::error!("playback: cannot spawn the {name} engine thread: {error}");
     }
@@ -230,6 +265,10 @@ pub fn start<F: Fetch>(
             spectrum,
             shelf,
             offline,
+            ask,
+            variant,
+            kept_variant,
+            variants,
         }),
         Box::new(Events(event_rx)),
     )
@@ -324,6 +363,13 @@ struct Handle {
     shelf: Option<Shelf>,
     /// Whether what is on the shelf plays with no network, as [`Fetch::plays_offline`] said.
     offline: bool,
+    /// What tracks are fetched at, as last retuned, which picks the cached copy a track would
+    /// play from.
+    ask: Mutex<Ask>,
+    variant: VariantOf,
+    kept_variant: KeptVariant,
+    /// Every variant a cached copy may be kept under, as [`Fetch::variants`] named them.
+    variants: Vec<String>,
 }
 
 impl Player for Handle {
@@ -387,6 +433,7 @@ impl Player for Handle {
     }
 
     fn retune(&self, tuning: Tuning) -> bool {
+        *self.ask.lock().unwrap_or_else(PoisonError::into_inner) = tuning.ask;
         self.commands.send(Command::Retune(tuning)).is_ok()
     }
 
@@ -434,18 +481,48 @@ impl Player for Handle {
         })
     }
 
+    /// A download plays offline, and so does a whole cached copy at the level tracks are
+    /// fetched at, for a provider that names one by [`Fetch::variant`].
     fn plays_offline(&self, track_id: &TrackId) -> bool {
-        self.offline
-            && self
-                .shelf
-                .as_ref()
-                .is_some_and(|shelf| shelf.may_hold(&track_id.to_string()))
+        let Some(shelf) = self.shelf.as_ref().filter(|_| self.offline) else {
+            return false;
+        };
+        let id = track_id.to_string();
+        let ask = *self.ask.lock().unwrap_or_else(PoisonError::into_inner);
+        shelf.may_hold(&id)
+            || (self.variant)(ask).is_some_and(|variant| shelf.caches(&id, &variant))
     }
 
+    /// Removes the download of a track. For a provider whose cached copies play offline, the
+    /// bytes move to the cache instead, off this thread, since that rewrites the whole track.
     fn discard(&self, track_id: &TrackId) {
-        if let Some(shelf) = &self.shelf {
-            shelf.discard(&track_id.to_string());
+        let Some(shelf) = self.shelf.clone() else {
+            return;
+        };
+        let id = track_id.to_string();
+        let ask = *self.ask.lock().unwrap_or_else(PoisonError::into_inner);
+        if (self.variant)(ask).is_none() {
+            return shelf.discard(&id);
         }
+        let kept_variant = self.kept_variant.clone();
+        // asked for here, so a download asked for next keeps the file and a sign-out since
+        // takes the move's copy away
+        let demotion = shelf.demotion(&id);
+        let moving = std::thread::Builder::new()
+            .name("vault-demote".into())
+            .spawn(move || shelf.demote(demotion, |facts| kept_variant(facts)));
+        if let Err(error) = moving {
+            log::warn!("playback: cannot move a download to the cache: {error}");
+        }
+    }
+
+    /// Removes the download of a track no longer served and its cached copies at every
+    /// variant the provider caches under.
+    fn revoke(&self, track_id: &TrackId) {
+        let Some(shelf) = self.shelf.clone() else {
+            return;
+        };
+        shelf.revoke(&track_id.to_string(), &self.variants);
     }
 }
 
@@ -1727,7 +1804,8 @@ async fn download<F: Fetch>(fetch: &F, id: &TrackId, ask: Ask, progress: &Fracti
     // the shelf files a track under the text of its id
     let kept = id.to_string();
     shelf.settle().await;
-    if shelf.holds(&kept) {
+    // a removal of this download still moving it into the cache leaves it in place now
+    if shelf.claim(&kept) {
         return Ok(());
     }
     let label = match shelf.keeps_plain() {
