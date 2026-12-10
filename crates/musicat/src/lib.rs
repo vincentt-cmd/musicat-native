@@ -174,7 +174,13 @@ fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSessio
             .with::<dyn music::features::Radio>(Arc::new(radio::MusicatRadio::new(client.clone())))
             .with_if::<dyn LibraryUploads>(client.owner(), || Arc::new(uploads))
             .with_if::<dyn LibrarySharing>(client.owner(), || Arc::new(sharing))
-            .fact(music::features::Qualities(playback::QUALITIES)),
+            .fact(music::features::Qualities(playback::QUALITIES))
+            // an album is a cut of the listing and a playlist three plain reads; an artist is
+            // left out, since opening one asks the `artists` function, which queues enrichment
+            .fact(music::features::ReadsAhead(&[
+                MediaKind::Album,
+                MediaKind::Playlist,
+            ])),
         api: Arc::new(client.clone()),
         playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),

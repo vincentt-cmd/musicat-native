@@ -193,6 +193,7 @@ enum Slot {
     Motion,
     Pace,
     AdaptiveMenu,
+    ReadAhead,
     Version,
     Updates,
     AutoUpdate,
@@ -1215,6 +1216,7 @@ impl SettingsView {
                 t!("settings-adaptive-menu"),
                 t!("settings-adaptive-menu-detail"),
             ),
+            Slot::ReadAhead => (t!("settings-read-ahead"), t!("settings-read-ahead-detail")),
             Slot::Normalisation => (
                 t!("settings-normalisation"),
                 t!("settings-normalisation-detail"),
@@ -1451,6 +1453,7 @@ impl SettingsView {
             #[cfg(not(target_os = "macos"))]
             Slot::Side => self.side_row(window, cx),
             Slot::AdaptiveMenu => self.adaptive_menu_row(cx),
+            Slot::ReadAhead => self.read_ahead_row(cx),
             Slot::Normalisation => self.playback_row(cx),
             Slot::Gapless => self.gapless_row(cx),
             Slot::SponsorBlock => self.sponsorblock_row(cx),

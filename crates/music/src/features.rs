@@ -422,6 +422,19 @@ pub struct PlainDownloads;
 /// between, so the setting stays hidden.
 pub struct Qualities(pub &'static [Offer]);
 
+/// The kinds of page the provider lets the app read while the pointer only rests on a link to
+/// one. A provider registers it only for pages it reads plainly: no request per row, no burst a
+/// service bans a network for, and nothing it starts or writes on its side. Without it nothing
+/// is read ahead.
+pub struct ReadsAhead(pub &'static [crate::MediaKind]);
+
+impl ReadsAhead {
+    /// Whether a page of `kind` may be read ahead.
+    pub fn covers(&self, kind: crate::MediaKind) -> bool {
+        self.0.contains(&kind)
+    }
+}
+
 /// The initial interval between starting downloads, adjusted according to provider responses.
 /// A nonzero interval limits downloads to one at a time.
 pub struct DownloadGap(pub Duration);
@@ -515,3 +528,4 @@ impl Feature for DownloadGap {}
 impl Feature for SongArrival {}
 impl Feature for PlaylistArrival {}
 impl Feature for PublicService {}
+impl Feature for ReadsAhead {}

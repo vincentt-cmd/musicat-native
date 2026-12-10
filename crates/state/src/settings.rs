@@ -584,6 +584,9 @@ struct Values {
     fullscreen_lyrics_scale: f32,
     romanization_scripts: RomanizationScripts,
     adaptive_menu: bool,
+    /// Whether an album or playlist is read while the pointer rests on a link to it, so a press
+    /// opens it at once.
+    read_ahead: bool,
     /// What an earlier build kept for whether a search also asks YouTube Music. YouTube Music is
     /// now always on, so a saved `false` is read and ignored.
     outside_search: bool,
@@ -960,6 +963,7 @@ impl Default for Values {
             fullscreen_lyrics_scale: DEFAULT_LYRICS_SCALE,
             romanization_scripts: RomanizationScripts::default(),
             adaptive_menu: false,
+            read_ahead: true,
             outside_search: true,
             sources: BTreeMap::new(),
             check_updates: cfg!(target_os = "windows") || updates_itself(),
@@ -2408,6 +2412,16 @@ impl AppSettings {
         self.values
             .romanization_scripts
             .set(writing_system, enabled);
+        self.schedule_save(cx);
+    }
+
+    /// Whether pages are read while the pointer rests on a link to them.
+    pub fn read_ahead(&self) -> bool {
+        self.values.read_ahead
+    }
+
+    pub fn set_read_ahead(&mut self, read_ahead: bool, cx: &mut Context<Self>) {
+        self.values.read_ahead = read_ahead;
         self.schedule_save(cx);
     }
 

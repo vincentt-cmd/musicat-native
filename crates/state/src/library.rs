@@ -4051,6 +4051,9 @@ impl Library {
         wanted: Vec<TrackId>,
         cx: &mut Context<Self>,
     ) {
+        if let Some(catalog) = self.session.read(cx).catalog(Shelf::of(&playlist_id)) {
+            catalog.forget_ahead(&playlist_id);
+        }
         self.reorders
             .entry(playlist_id)
             .and_modify(|pending| pending.wanted.clone_from(&wanted))
@@ -4690,9 +4693,23 @@ impl Library {
             on_result(self, Err(()), cx);
             return false;
         };
+        // A read ahead of a press that lands while the change runs holds the rows from before
+        // it, so the reads are fenced off as it starts and again once the provider answered.
+        let catalog = self.session.read(cx).catalog(shelf);
+        if let Some(catalog) = &catalog {
+            invalidated.iter().for_each(|id| catalog.forget_ahead(id));
+        }
+        let stale = invalidated.clone();
         let io = self.io.clone();
         self.playlist_task = Some(cx.spawn(async move |this, cx| {
-            let result = join(io.spawn(async move { mutation(client).await })).await;
+            let result = join(io.spawn(async move {
+                let result = mutation(client).await;
+                if let Some(catalog) = catalog {
+                    stale.iter().for_each(|id| catalog.forget_ahead(id));
+                }
+                result
+            }))
+            .await;
             this.update(cx, |this, cx| {
                 this.playlist_task = None;
                 match result {

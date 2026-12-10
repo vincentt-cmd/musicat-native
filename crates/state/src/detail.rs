@@ -889,6 +889,9 @@ impl Detail {
         if let Some(kept) = Kept::playlist(session, id) {
             drop(self.io.spawn_blocking(kept.forget()));
         }
+        if let Some(catalog) = session.catalog(Shelf::of(id)) {
+            catalog.forget_ahead(id);
+        }
         // the open page is read through a handle made after the drop, and kept again once a load
         // started after it is whole
         if self.id.as_ref() == Some(id) && self.kept.is_some() {
@@ -949,6 +952,12 @@ impl Detail {
                             .map(Some)
                     }
                     Collection::Playlist => {
+                        // a read made while the pointer rested on the link stands in for this
+                        // one, unless the listener asked for the playlist afresh
+                        if let Some(detail) = catalog.take_ahead(&id).filter(|_| !fresh) {
+                            log::debug!("ahead: opened {id:?} from its read ahead");
+                            return Ok(Some(Loaded::Playlist(detail)));
+                        }
                         let detail = match preview {
                             Some(out) => catalog.playlist_with_preview(id.as_str(), out).await?,
                             None => catalog.playlist(id.as_str()).await?,
