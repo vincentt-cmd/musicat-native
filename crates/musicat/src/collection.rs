@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use music::features::{OutsideInPlaylists, PlaylistOrder};
+use music::features::{OutsideInPlaylists, PlaylistAhead, PlaylistOrder};
 use music::{ItemId, Playlist, PlaylistDetail, Track, TrackId};
 use reqwest::Method;
 use serde::Deserialize;
@@ -169,6 +169,25 @@ struct Placed {
     position: i64,
 }
 
+/// How a read made ahead of a press is held back: to at most `most` rows, every one asked for
+/// with `token`, the access token held as the read started, so the read fails rather than
+/// renews the sign-in.
+#[derive(Clone, Copy)]
+struct Bound<'a> {
+    most: usize,
+    token: &'a str,
+}
+
+impl Bound<'_> {
+    /// The bound left once `taken` rows are read, at most `most` of them.
+    fn less(self, taken: usize) -> Self {
+        Self {
+            most: self.most - taken,
+            ..self
+        }
+    }
+}
+
 impl MusicatClient {
     /// Reads every row a query answers, a page at a time.
     pub(crate) async fn every<T: DeserializeOwned>(
@@ -176,16 +195,32 @@ impl MusicatClient {
         table: &str,
         query: &[(&str, String)],
     ) -> Result<Vec<T>> {
+        Ok(self.within(table, query, None).await?.unwrap_or_default())
+    }
+
+    /// Reads every row a query answers, a page at a time, or with a `bound` `None` as soon as
+    /// it answers more than the bound allows, asking for no more than one row past it.
+    async fn within<T: DeserializeOwned>(
+        &self,
+        table: &str,
+        query: &[(&str, String)],
+        bound: Option<Bound<'_>>,
+    ) -> Result<Option<Vec<T>>> {
         let mut rows: Vec<T> = Vec::new();
         loop {
+            let limit = bound.map_or(PAGE, |bound| PAGE.min(bound.most + 1 - rows.len()));
             let mut paged = query.to_vec();
             paged.push(("offset", rows.len().to_string()));
-            paged.push(("limit", PAGE.to_string()));
-            let page: Vec<T> = self.rows(table, &paged).await?;
-            let last = page.len() < PAGE;
+            paged.push(("limit", limit.to_string()));
+            let token = bound.map(|bound| bound.token);
+            let page: Vec<T> = self.rows_as(table, &paged, token).await?;
+            let last = page.len() < limit;
             rows.extend(page);
+            if bound.is_some_and(|bound| rows.len() > bound.most) {
+                return Ok(None);
+            }
             if last {
-                return Ok(rows);
+                return Ok(Some(rows));
             }
         }
     }
@@ -304,19 +339,30 @@ impl MusicatClient {
 
     /// The uploads of a playlist in order.
     async fn entries(&self, playlist_id: &str) -> Result<Vec<Entry>> {
-        self.every(
+        Ok(self
+            .entries_within(playlist_id, None)
+            .await?
+            .unwrap_or_default())
+    }
+
+    /// The uploads of a playlist in order, or `None` when there are more than `bound` allows.
+    async fn entries_within(
+        &self,
+        playlist_id: &str,
+        bound: Option<Bound<'_>>,
+    ) -> Result<Option<Vec<Entry>>> {
+        let columns = self.columns_as(bound.map(|bound| bound.token)).await;
+        self.within(
             "playlist_tracks",
             &[
                 (
                     "select",
-                    format!(
-                        "track_id,position,added_at,tracks({})",
-                        self.columns().await
-                    ),
+                    format!("track_id,position,added_at,tracks({columns})"),
                 ),
                 ("playlist_id", format!("eq.{playlist_id}")),
                 ("order", "position.asc,track_id.asc".to_owned()),
             ],
+            bound,
         )
         .await
     }
@@ -324,23 +370,37 @@ impl MusicatClient {
     /// The songs of other services in a playlist, in order, or none on a project without
     /// Musicat's playlist update.
     async fn externals(&self, playlist_id: &str) -> Result<Vec<External>> {
+        Ok(self
+            .externals_within(playlist_id, None)
+            .await?
+            .unwrap_or_default())
+    }
+
+    /// The songs of other services in a playlist, in order, or `None` when there are more than
+    /// `bound` allows.
+    async fn externals_within(
+        &self,
+        playlist_id: &str,
+        bound: Option<Bound<'_>>,
+    ) -> Result<Option<Vec<External>>> {
         if !self.has_externals() {
-            return Ok(Vec::new());
+            return Ok(Some(Vec::new()));
         }
         let read = self
-            .every(
+            .within(
                 "playlist_external_tracks",
                 &[
                     ("select", EXTERNAL.to_owned()),
                     ("playlist_id", format!("eq.{playlist_id}")),
                     ("order", "position.asc,external_track_id.asc".to_owned()),
                 ],
+                bound,
             )
             .await;
         match read {
             Err(error) if Refused::of(&error).is_some_and(Refused::missing) => {
                 self.externals_missing().store(true, Ordering::Relaxed);
-                Ok(Vec::new())
+                Ok(Some(Vec::new()))
             }
             answer => answer,
         }
@@ -350,13 +410,26 @@ impl MusicatClient {
     /// the list as a row that does not play, for its owner to remove, and so does a song of
     /// another service.
     pub(crate) async fn opened_playlist(&self, playlist_id: &str) -> Result<PlaylistDetail> {
+        self.playlist_within(playlist_id, None)
+            .await?
+            .with_context(|| format!("musicat answered no songs for playlist {playlist_id}"))
+    }
+
+    /// The playlist as [`Self::opened_playlist`] reads it, or `None` once it shows more songs,
+    /// uploads and songs of other services together, than `bound` allows.
+    async fn playlist_within(
+        &self,
+        playlist_id: &str,
+        bound: Option<Bound<'_>>,
+    ) -> Result<Option<PlaylistDetail>> {
         let head: Vec<PlaylistRow> = self
-            .rows(
+            .rows_as(
                 "playlists",
                 &[
                     ("select", PLAYLIST.to_owned()),
                     ("id", format!("eq.{playlist_id}")),
                 ],
+                bound.map(|bound| bound.token),
             )
             .await
             .context("cannot load the musicat playlist")?;
@@ -367,10 +440,38 @@ impl MusicatClient {
             .next()
             .ok_or(music::Gone)
             .with_context(|| format!("musicat has no playlist {playlist_id}"))?;
-        let (entries, externals) =
-            tokio::join!(self.entries(playlist_id), self.externals(playlist_id));
-        let entries = entries.context("cannot load the musicat playlist's tracks")?;
-        let externals = externals.context("cannot load the musicat playlist's other songs")?;
+        let (entries, externals) = match bound {
+            // the two collections are read side by side when nothing bounds them
+            None => {
+                let (entries, externals) = tokio::join!(
+                    self.entries_within(playlist_id, None),
+                    self.externals_within(playlist_id, None)
+                );
+                let entries = entries.context("cannot load the musicat playlist's tracks")?;
+                let externals =
+                    externals.context("cannot load the musicat playlist's other songs")?;
+                (entries.unwrap_or_default(), externals.unwrap_or_default())
+            }
+            // a bounded read takes the other songs only within what the uploads left of it, so
+            // the two together never ask for more than one row past the bound
+            Some(bound) => {
+                let Some(entries) = self
+                    .entries_within(playlist_id, Some(bound))
+                    .await
+                    .context("cannot load the musicat playlist's tracks")?
+                else {
+                    return Ok(None);
+                };
+                let Some(externals) = self
+                    .externals_within(playlist_id, Some(bound.less(entries.len())))
+                    .await
+                    .context("cannot load the musicat playlist's other songs")?
+                else {
+                    return Ok(None);
+                };
+                (entries, externals)
+            }
+        };
         let tracks: Vec<Track> = self
             .ordered(entries, externals)
             .into_iter()
@@ -378,11 +479,11 @@ impl MusicatClient {
             .collect();
         let label = self.label().await;
         let count = u32::try_from(tracks.len()).unwrap_or(u32::MAX);
-        Ok(PlaylistDetail {
+        Ok(Some(PlaylistDetail {
             playlist: self.playlist_of(row, count, &label),
             tracks,
             continuation: None,
-        })
+        }))
     }
 
     /// The rows of a playlist in its order. Uploads come first on a tie, as Musicat Desktop
@@ -954,6 +1055,22 @@ fn refused_add(error: anyhow::Error) -> anyhow::Error {
     match Refused::of(&error).is_some_and(Refused::forbidden) {
         true => error.context("this account cannot add tracks to that musicat playlist"),
         false => error.context("musicat did not add the track"),
+    }
+}
+
+#[async_trait]
+impl PlaylistAhead for MusicatClient {
+    async fn playlist_ahead(&self, id: &str, rows: usize) -> Result<Option<PlaylistDetail>> {
+        // a renewal spends the refresh token and cannot be called back, so a read nobody asked
+        // for yet asks with the token held as it starts, and fails rather than renews it
+        let Some(token) = self.held_token().await else {
+            return Ok(None);
+        };
+        let bound = Bound {
+            most: rows,
+            token: &token,
+        };
+        self.playlist_within(id, Some(bound)).await
     }
 }
 

@@ -20,7 +20,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use music::features::{
     AccountSecurity, ArtistProfiles, Downloads, Invites, LibraryUploads, OutsideInPlaylists,
-    PlaylistOrder, WholeAnswers,
+    PlaylistAhead, PlaylistOrder, WholeAnswers,
 };
 use music::{
     Catalog, Features, MediaKind, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
@@ -182,7 +182,12 @@ fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSessio
             .with_if::<dyn LibraryUploads>(client.owner(), || Arc::new(uploads))
             .fact(music::features::Qualities(playback::QUALITIES))
             .fact(Downloads)
-            .fact(WholeAnswers),
+            .fact(WholeAnswers)
+            // a playlist is a few plain reads, bounded by `PlaylistAhead`. An album is left out,
+            // since reading one may read the whole listing again, and an artist too, since
+            // opening one asks the `artists` function, which queues enrichment
+            .fact(music::features::ReadsAhead(&[MediaKind::Playlist]))
+            .with::<dyn PlaylistAhead>(Arc::new(client.clone())),
         api: Arc::new(client.clone()),
         playback: playback::factory(client, true),
         shape: Shape::Catalog(Catalog::Fixed),

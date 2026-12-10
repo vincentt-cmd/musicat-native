@@ -27,6 +27,7 @@ impl SettingsView {
                 .rows([Slot::Tray, Slot::TrayIcon, Slot::NowPlayingOnFileOpen])
                 .rows(taskbar_slots()),
             Group::new("settings-group-context-menus").rows([Slot::AdaptiveMenu]),
+            Group::new("settings-group-browsing").rows([Slot::ReadAhead]),
         ]
     }
 
@@ -206,6 +207,19 @@ impl SettingsView {
             Switch::new("adaptive-menu", on).on_click(cx.listener(move |this, _, _, cx| {
                 this.settings
                     .update(cx, |settings, cx| settings.set_adaptive_menu(!on, cx));
+            })),
+        )
+        .into_any_element()
+    }
+
+    pub(super) fn read_ahead_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).read_ahead();
+
+        Row::switch(
+            t!("settings-read-ahead"),
+            Switch::new("read-ahead", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_read_ahead(!on, cx));
             })),
         )
         .into_any_element()

@@ -889,6 +889,9 @@ impl Detail {
         if let Some(kept) = Kept::playlist(session, id) {
             drop(self.io.spawn_blocking(kept.forget()));
         }
+        if let Some(catalog) = session.catalog(Shelf::of(id)) {
+            catalog.forget_ahead(id);
+        }
         // the open page is read through a handle made after the drop, and kept again once a load
         // started after it is whole
         if self.id.as_ref() == Some(id) && self.kept.is_some() {
@@ -949,6 +952,15 @@ impl Detail {
                             .map(Some)
                     }
                     Collection::Playlist => {
+                        // a read made while the pointer rested on the link stands in for this
+                        // one, unless the listener asked for the playlist afresh, when one held
+                        // or still on its way is let go so it cannot stand in for a later open
+                        if fresh {
+                            catalog.forget_ahead(&id);
+                        } else if let Some(detail) = catalog.take_ahead(&id) {
+                            log::debug!("ahead: opened a playlist from its read ahead");
+                            return Ok(Some(Loaded::Playlist(detail)));
+                        }
                         let detail = match preview {
                             Some(out) => catalog.playlist_with_preview(id.as_str(), out).await?,
                             None => catalog.playlist(id.as_str()).await?,
@@ -1310,7 +1322,7 @@ fn playlist_header(playlist: &Playlist) -> Header {
 }
 
 /// The playlist an event says was edited, reordered or deleted.
-fn edited(event: &LibraryEvent) -> Option<&ItemId> {
+pub(crate) fn edited(event: &LibraryEvent) -> Option<&ItemId> {
     match event {
         LibraryEvent::PlaylistGone(id)
         | LibraryEvent::PlaylistChanged(id)

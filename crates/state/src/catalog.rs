@@ -1,10 +1,11 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Weak};
-use std::time::{Duration, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use moka::{future::Cache, sync::Cache as SyncCache};
+use music::features::PlaylistAhead;
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Credit,
     GenreDetail, ItemId, MusicApi, PlaylistDetail, PlaylistPreview, Track,
@@ -20,6 +21,10 @@ const SONGS: usize = 64;
 const PORTRAITS: usize = 16;
 /// How long a song page waits for the provider's full credits before it shows the track's own.
 const CREDITS_DEADLINE: Duration = Duration::from_secs(10);
+/// How many playlists read ahead of a press are held for the page that opens next.
+const AHEAD: usize = 8;
+/// How long a playlist read ahead of a press stands in for the read its page makes on opening.
+const AHEAD_FRESH: Duration = Duration::from_secs(60);
 
 #[async_trait]
 trait CatalogBackend: Send + Sync {
@@ -215,6 +220,87 @@ pub(crate) struct CatalogSource {
     albums: CatalogCache<AlbumDetail>,
     album_catalogues: CatalogCache<AlbumCatalogue>,
     songs: CatalogCache<SongPage>,
+    /// Whole playlists read while the pointer rested on a link to them.
+    ahead: Mutex<Ahead>,
+}
+
+/// Playlists read ahead of a press, each handed once to the page that opens next. Every
+/// playlist carries a generation that a change to it moves on, and a read is held only while
+/// the generation it started under is still the playlist's, so a read that began before a
+/// change and lands after it is thrown away rather than shown.
+#[derive(Default)]
+struct Ahead {
+    generations: HashMap<String, u64>,
+    held: HashMap<String, Held>,
+}
+
+/// A playlist read ahead: the generation it was read under, when it landed and what it read.
+struct Held {
+    generation: u64,
+    at: Instant,
+    detail: Arc<PlaylistDetail>,
+}
+
+impl Ahead {
+    fn generation(&self, id: &str) -> u64 {
+        self.generations.get(id).copied().unwrap_or(0)
+    }
+
+    /// Holds `detail` when `generation` is still the playlist's, letting the oldest go past
+    /// [`AHEAD`].
+    fn hold(&mut self, id: &str, generation: u64, detail: Arc<PlaylistDetail>) -> bool {
+        if self.generation(id) != generation {
+            return false;
+        }
+        self.held.retain(|_, held| held.at.elapsed() < AHEAD_FRESH);
+        while self.held.len() >= AHEAD {
+            let Some(oldest) = self
+                .held
+                .iter()
+                .min_by_key(|(_, held)| held.at)
+                .map(|(id, _)| id.clone())
+            else {
+                break;
+            };
+            self.held.remove(&oldest);
+        }
+        let at = Instant::now();
+        self.held.insert(
+            id.to_owned(),
+            Held {
+                generation,
+                at,
+                detail,
+            },
+        );
+        true
+    }
+
+    /// Whether a fresh read of `id` of the current generation is held, letting a stale one go.
+    fn holds(&mut self, id: &str) -> bool {
+        let generation = self.generation(id);
+        let fresh = self
+            .held
+            .get(id)
+            .is_some_and(|held| held.generation == generation && held.at.elapsed() < AHEAD_FRESH);
+        if !fresh {
+            self.held.remove(id);
+        }
+        fresh
+    }
+
+    /// Hands the held read of `id` over once, when it is fresh and of the current generation.
+    fn take(&mut self, id: &str) -> Option<Arc<PlaylistDetail>> {
+        let held = self.held.remove(id)?;
+        (held.generation == self.generation(id) && held.at.elapsed() < AHEAD_FRESH)
+            .then_some(held.detail)
+    }
+
+    /// Moves `id` on a generation and lets its held read go.
+    fn forget(&mut self, id: &str) {
+        *self.generations.entry(id.to_owned()).or_default() += 1;
+        self.held.remove(id);
+    }
 }
 
 impl CatalogSource {
@@ -231,6 +317,7 @@ impl CatalogSource {
             albums: CatalogCache::new(ALBUMS),
             album_catalogues: CatalogCache::new(ALBUM_CATALOGUES),
             songs: CatalogCache::new(SONGS),
+            ahead: Mutex::default(),
         }
     }
 
@@ -339,6 +426,44 @@ impl CatalogSource {
 
     pub(crate) async fn invalidate_album_catalogue(&self, id: &str) {
         self.album_catalogues.invalidate(id).await;
+    }
+
+    /// Reads a whole playlist of at most `rows` songs through `reader` before its page opens
+    /// and holds it for [`AHEAD_FRESH`], unless the playlist changed while it was read. Answers
+    /// whether it is held: a playlist the reader declined, being longer or needing a fresh
+    /// sign-in, is not, and nothing of it is kept.
+    pub(crate) async fn read_playlist_ahead(
+        &self,
+        id: &ItemId,
+        reader: &dyn PlaylistAhead,
+        rows: u32,
+    ) -> Result<bool> {
+        let generation = self.ahead().generation(id.as_str());
+        let Some(detail) = reader.playlist_ahead(id.as_str(), rows as usize).await? else {
+            return Ok(false);
+        };
+        Ok(self.ahead().hold(id.as_str(), generation, Arc::new(detail)))
+    }
+
+    /// The playlist read ahead of the press that opens `id`, handed over once.
+    pub(crate) fn take_ahead(&self, id: &ItemId) -> Option<Arc<PlaylistDetail>> {
+        self.ahead().take(id.as_str())
+    }
+
+    /// Whether a read of `id` made ahead of a press is held and still fresh. One that went
+    /// stale is let go here, so the pointer resting on the link again reads it again.
+    pub(crate) fn holds_ahead(&self, id: &ItemId) -> bool {
+        self.ahead().holds(id.as_str())
+    }
+
+    /// Drops what was read of `id` ahead of a press and refuses any such read still on its way,
+    /// once the playlist changed or went away.
+    pub(crate) fn forget_ahead(&self, id: &ItemId) {
+        self.ahead().forget(id.as_str());
+    }
+
+    fn ahead(&self) -> std::sync::MutexGuard<'_, Ahead> {
+        self.ahead.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) async fn playlist(&self, id: &str) -> Result<Arc<PlaylistDetail>> {
