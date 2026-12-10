@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result};
-use futures::future::BoxFuture;
+use futures::FutureExt as _;
+use futures::future::{BoxFuture, Shared};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, WeakEntity};
 use logic::live::ListenMode;
 use logic::station::{self, unheard};
@@ -748,8 +749,12 @@ pub struct Playback {
     resize: Option<Task<()>>,
     /// What the cache and the downloads take on disk, in bytes, as last measured.
     usage: Option<(u64, u64)>,
-    /// Measures the vault, or clears its cache and then measures it.
+    /// Measures the vault, after any removal still under way.
     measuring: Option<Task<()>>,
+    /// The last removal of the cache or the downloads, which runs after the one before it. It is
+    /// apart from `measuring`, which the next measure replaces, so a removal is never dropped
+    /// before it ran.
+    removing: Option<Shared<Task<()>>>,
     /// The `state::Equalizer`'s reader, shared with every engine started here, so a change
     /// reaches the output without a restart.
     equalizer: music::Equalizer,
@@ -993,6 +998,7 @@ impl Playback {
             resize: None,
             usage: None,
             measuring: None,
+            removing: None,
             equalizer,
             meter,
             analyzer: Analyzer::default(),
@@ -4052,37 +4058,53 @@ impl Playback {
 
     /// Measures what the cache and the downloads take on disk, off the main thread.
     pub fn measure_storage(&mut self, cx: &mut Context<Self>) {
-        let vault = self.vault.clone();
-        self.measured(cx, move || vault.usage());
+        self.measure(cx);
     }
 
     /// Removes every download of every provider and measures the vault again after. The lists
     /// of what was downloaded are [`Downloads`](crate::Downloads)' to clear.
     pub(crate) fn remove_downloads(&mut self, cx: &mut Context<Self>) {
         let vault = self.vault.clone();
-        self.measured(cx, move || {
-            vault.forget_downloads();
-            vault.usage()
-        });
+        self.remove(cx, move || vault.forget_downloads());
     }
 
     /// Removes every cached track, downloads aside, and measures the vault again after.
     pub fn clear_cache(&mut self, cx: &mut Context<Self>) {
         let vault = self.vault.clone();
-        self.measured(cx, move || {
+        let pages = crate::kept_pages::forget(None);
+        self.remove(cx, move || {
             vault.forget();
-            vault.usage()
+            pages();
         });
     }
 
-    /// Runs `work` off the main thread and keeps the usage it answers.
-    fn measured(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce() -> (u64, u64) + Send + 'static,
-    ) {
+    /// Runs `work` off the main thread after the removal before it, held until it is done
+    /// whatever is measured meanwhile, then measures the vault again.
+    fn remove(&mut self, cx: &mut Context<Self>, work: impl FnOnce() + Send + 'static) {
+        let before = self.removing.take();
+        let removal = cx.background_executor().spawn(async move {
+            if let Some(before) = before {
+                before.await;
+            }
+            work();
+        });
+        self.removing = Some(removal.shared());
+        self.measure(cx);
+    }
+
+    /// Measures the vault off the main thread, once any removal under way is done, and keeps
+    /// the usage it answers.
+    fn measure(&mut self, cx: &mut Context<Self>) {
+        let vault = self.vault.clone();
+        let removing = self.removing.clone();
         self.measuring = Some(cx.spawn(async move |this, cx| {
-            let usage = cx.background_executor().spawn(async move { work() }).await;
+            if let Some(removing) = removing {
+                removing.await;
+            }
+            let usage = cx
+                .background_executor()
+                .spawn(async move { vault.usage() })
+                .await;
             this.update(cx, |this, cx| {
                 if this.usage != Some(usage) {
                     this.usage = Some(usage);

@@ -15,6 +15,7 @@ mod folder;
 mod genre;
 mod history;
 mod home;
+mod kept_pages;
 mod library;
 mod links;
 mod listening;
@@ -527,7 +528,6 @@ pub fn init(
             playback.clone(),
             queue.clone(),
             session.clone(),
-            settings.clone(),
             io.clone(),
             cx,
         )

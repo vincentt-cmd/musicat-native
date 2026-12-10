@@ -136,7 +136,8 @@ impl RenderOnce for Row {
             .items_center()
             .justify_between()
             .gap_4()
-            .min_h(theme.metrics.list_row)
+            .min_h(theme.metrics.row)
+            .py(theme.metrics.pad * 0.75)
             .when(disabled, |this| this.text_color(theme.muted_foreground))
             .child(
                 div()

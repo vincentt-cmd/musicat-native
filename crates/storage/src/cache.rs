@@ -40,6 +40,18 @@ const READ: &str = "SELECT value FROM snapshots WHERE key = ?";
 const WRITE: &str = "INSERT INTO snapshots (key, value, saved_at) VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, saved_at = excluded.saved_at
      WHERE NOT ? OR excluded.saved_at > snapshots.saved_at";
+/// Drops the snapshots under prefix `?1` saved before `?2`.
+const TRIM_SNAPSHOTS_OLD: &str =
+    "DELETE FROM snapshots WHERE substr(key, 1, length(?1)) = ?1 AND saved_at < ?2";
+/// Drops all but the `?2` snapshots under prefix `?1` saved last.
+const TRIM_SNAPSHOTS_COUNT: &str = "DELETE FROM snapshots WHERE substr(key, 1, length(?1)) = ?1
+     AND key NOT IN (SELECT key FROM snapshots WHERE substr(key, 1, length(?1)) = ?1
+     ORDER BY saved_at DESC, key LIMIT ?2)";
+/// Drops the snapshots under prefix `?1` saved longest ago until the rest hold at most `?2`
+/// bytes of text, counted as UTF-8 bytes rather than characters.
+const TRIM_SNAPSHOTS_BYTES: &str = "DELETE FROM snapshots WHERE key IN (SELECT key FROM
+     (SELECT key, SUM(length(CAST(value AS BLOB))) OVER (ORDER BY saved_at DESC, key) AS held
+      FROM snapshots WHERE substr(key, 1, length(?1)) = ?1) WHERE held > ?2)";
 /// Drops all but the most recently stored lyrics, walking `lyrics_stored` rather than sorting.
 const TRIM_LYRICS: &str = "DELETE FROM lyrics WHERE key NOT IN
      (SELECT key FROM lyrics ORDER BY stored DESC LIMIT ?)";
@@ -155,6 +167,41 @@ impl Cache {
         connection
             .execute(
                 "DELETE FROM snapshots WHERE key LIKE ? || '%'",
+                params![prefix],
+            )
+            .context("cannot drop cached values")?;
+        Ok(())
+    }
+
+    /// Drops the snapshots under `prefix` saved before `before`, then all but the `count` saved
+    /// last, then the oldest until the rest hold at most `bytes` of text. The prefix is matched
+    /// as written, never as a pattern.
+    pub fn trim(&self, prefix: &str, before: i64, count: usize, bytes: usize) -> Result<()> {
+        let mut connection = self.open()?;
+        let transaction = connection
+            .transaction()
+            .context("cannot start trimming cached values")?;
+        transaction
+            .execute(TRIM_SNAPSHOTS_OLD, params![prefix, before])
+            .context("cannot drop old cached values")?;
+        transaction
+            .execute(TRIM_SNAPSHOTS_COUNT, params![prefix, count as i64])
+            .context("cannot drop cached values over the count")?;
+        transaction
+            .execute(TRIM_SNAPSHOTS_BYTES, params![prefix, bytes as i64])
+            .context("cannot drop cached values over the size")?;
+        transaction
+            .commit()
+            .context("cannot save trimmed cached values")
+    }
+
+    /// Drops every key that starts with `prefix` as written, unlike [`Self::forget`], which
+    /// reads `_` and `%` in it as patterns.
+    pub fn forget_exactly(&self, prefix: &str) -> Result<()> {
+        let connection = self.open()?;
+        connection
+            .execute(
+                "DELETE FROM snapshots WHERE substr(key, 1, length(?1)) = ?1",
                 params![prefix],
             )
             .context("cannot drop cached values")?;
