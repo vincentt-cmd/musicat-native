@@ -9,14 +9,14 @@ use gpui::Focusable as _;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, ObjectFit, Pixels, Render, SharedString, Window,
-    div, img, px, relative,
+    AnyElement, App, Context, Entity, FontWeight, ObjectFit, Pixels, Render, ScrollHandle,
+    SharedString, Window, div, img, px, relative,
 };
 use i18n::t;
 use music::{Declined, Invite, SignIn, SignInProblem};
 use state::{Failure, Session, SessionEvent};
 use ui::ActiveTheme as _;
-use ui::{Button, Field, Form, Input, LEADING, Room, Text};
+use ui::{Button, Field, Form, Input, LEADING, Room, Scrollbar, Scroller, Text};
 
 use super::login::LoginView;
 use crate::chrome::Chrome;
@@ -47,10 +47,13 @@ pub struct WelcomeView {
     /// Whether the session's sign-in failure belongs to what this form last sent, so a failure
     /// from the other form never shows under this one.
     signed_here: bool,
+    /// The bar of the form's column, which scrolls on a window too short for it.
+    scrollbar: Entity<Scrollbar>,
 }
 
 impl WelcomeView {
     pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
+        let id = cx.entity_id();
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
@@ -95,6 +98,11 @@ impl WelcomeView {
             code,
             name,
             signed_here: false,
+            scrollbar: cx.new(|_| {
+                Scrollbar::new(ScrollHandle::new())
+                    .watching(id)
+                    .labelled("welcome-scroll")
+            }),
         }
     }
 
@@ -364,26 +372,28 @@ impl Render for WelcomeView {
                 )
             })
             .child(
-                div()
-                    .id("welcome-form")
-                    .flex_1()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(theme.metrics.inset)
-                    .pt(theme.metrics.title_bar)
-                    .overflow_y_scroll()
-                    .child(
+                // A window too short for the form scrolls it the way every page scrolls.
+                div().flex_1().h_full().min_w_0().child(
+                    Scroller::new("welcome-form", &self.scrollbar).child(
                         div()
+                            .min_h_full()
                             .flex()
-                            .flex_col()
-                            .w_full()
-                            .max_w(COLUMN)
-                            .child(self.heading(cx))
-                            .child(self.form(busy, cx))
-                            .child(self.links(busy, cx)),
+                            .items_center()
+                            .justify_center()
+                            .p(theme.metrics.inset)
+                            .pt(theme.metrics.title_bar)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .w_full()
+                                    .max_w(COLUMN)
+                                    .child(self.heading(cx))
+                                    .child(self.form(busy, cx))
+                                    .child(self.links(busy, cx)),
+                            ),
                     ),
+                ),
             )
             .into_any_element()
     }

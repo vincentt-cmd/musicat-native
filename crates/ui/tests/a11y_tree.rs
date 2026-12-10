@@ -29,6 +29,9 @@
 //! the sort state and focused row of a `Table`. `InfoCard`, `Fact`, `Notice`,
 //! `Vacancy` and `Kbd` return an `AnyElement` once `spoken` gives them an id,
 //! so they are manual passes too.
+//! `Scrollbar` draws as an entity of its own and returns an `AnyElement` as well, so its
+//! ScrollBar role, the name `labelled` gives it and the Increment and Decrement actions that
+//! page it are a manual pass too.
 
 use std::{cell::RefCell, rc::Rc};
 

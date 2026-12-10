@@ -122,7 +122,7 @@ impl Queue {
 
     fn remember(&mut self, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
-        let account = session.account_id().map(str::to_owned);
+        let account = session.saved_account();
         let resume = session
             .playback_slug()
             .and_then(|slug| self.order.record(slug))
@@ -263,7 +263,7 @@ impl Queue {
         self.edit(cx, |order| order.move_upcoming_to_gap(from, gap));
     }
 
-    /// Removes an upcoming song or suggestion, retaining its position for Undo.
+    /// Removes a played or upcoming song or suggestion, retaining its position for Undo.
     pub fn remove(&mut self, position: QueuePosition, cx: &mut Context<Self>) {
         let Some(taken) = self.edit(cx, |order| order.remove(position)) else {
             return;

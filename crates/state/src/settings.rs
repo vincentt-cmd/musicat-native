@@ -2570,16 +2570,22 @@ impl AppSettings {
     /// account of the provider left is put aside for that account first, and this account's own
     /// comes back from where it was put aside. A queue saved before queues named their account
     /// goes only to a `reopened` sign-in, the one this computer kept, whose queue it must be; a
-    /// fresh sign-in cannot be shown to own it, so the queue is let go.
+    /// fresh sign-in cannot be shown to own it, so the queue is let go. Until the account is
+    /// `signed_in`, as on an offline start, such a queue is left as it is for the sign-in to
+    /// decide.
     pub fn resume_for(
         &mut self,
         provider: &str,
         account: Option<&str>,
         reopened: bool,
+        signed_in: bool,
         cx: &mut Context<Self>,
     ) -> Option<Resume> {
         if let Some(saved) = self.state.resume.as_ref() {
             if saved.provider != provider {
+                return None;
+            }
+            if saved.account.is_none() && !signed_in {
                 return None;
             }
             match claim(saved, account, reopened) {
