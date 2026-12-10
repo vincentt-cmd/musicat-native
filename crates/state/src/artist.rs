@@ -98,7 +98,9 @@ pub struct ArtistDetail {
     /// Pages already read on outside services, by artist there, and when, kept like `dossiers`
     /// and shown again when a later ask fails.
     outsides: HashMap<OutsideArtist, (i64, Arc<OutsidePage>)>,
-    /// The owner's link of the open artist to an artist of another service, while it is saved.
+    /// The owner's link of an artist to an artist of another service, while it is followed and
+    /// saved. It finishes for the artist it was made on even after the page moves on, and is
+    /// dropped when the account changes.
     linking: Option<Task<()>>,
     /// The account the pages kept on disk were last filed under, remembered so signing out
     /// drops that account's pages after the session has already forgotten it.
@@ -124,6 +126,7 @@ impl ArtistDetail {
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn => {
+                this.linking = None;
                 this.dossiers.clear();
                 this.outsides.clear();
                 this.scope = this.current_scope(cx);
@@ -133,6 +136,7 @@ impl ArtistDetail {
                 }
             }
             SessionEvent::SignedOut => {
+                this.linking = None;
                 this.dossiers.clear();
                 this.outsides.clear();
                 if let Some(scope) = this.scope.take() {
@@ -499,6 +503,8 @@ impl ArtistDetail {
                         if let Some(entry) = entry {
                             drop(this.io.spawn_blocking(move || entry.forget()));
                         }
+                        // A source only the dropped profile named goes with it.
+                        this.ask_outside(&id, false, cx);
                     }
                     Err(error) => {
                         log::warn!("artist: cannot read the artist's profile: {error:#}");
@@ -533,13 +539,22 @@ impl ArtistDetail {
     /// Links the open artist to the artist of another service that `link` points at, as the
     /// owner decides it, and shows that service's page of them once saved. A short link is
     /// followed first. A link to no artist, or to a service without a public catalog, is turned
-    /// down with a toast, and nothing is linked by name.
+    /// down with a toast, and nothing is linked by name. The link is saved on the artist open
+    /// when it was made, even when the page has moved on by the time a short link is followed.
     pub fn link_outside(&mut self, link: String, cx: &mut Context<Self>) {
-        if self.linking.is_some() || !self.id.as_ref().is_some_and(|id| self.can_link_id(id, cx)) {
+        if self.linking.is_some() {
             return;
         }
+        let Some(id) = self.id.clone().filter(|id| self.can_link_id(id, cx)) else {
+            return;
+        };
+        let Some(dossier) = self.dossier.clone() else {
+            return;
+        };
         match self.session.read(cx).read_link(&link) {
-            Some((service, Linked::Artist(artist))) => self.save_link(service, artist, cx),
+            Some((service, Linked::Artist(artist))) => {
+                self.save_link(id, dossier, service, artist, cx)
+            }
             Some((service, Linked::Short)) => {
                 let fetch = self.io.spawn(async move { link::follow(&link).await });
                 self.linking = Some(cx.spawn(async move |this, cx| {
@@ -556,7 +571,7 @@ impl ArtistDetail {
                                 })
                         });
                         match found {
-                            Some(artist) => this.save_link(service, artist, cx),
+                            Some(artist) => this.save_link(id, dossier, service, artist, cx),
                             None => {
                                 Toasts::show(Outcome::Failed, "toast-artist-link-unreadable", cx)
                             }
@@ -574,12 +589,17 @@ impl ArtistDetail {
         self.dossier.is_some() && self.profiles(id, cx).is_some_and(|p| p.links_outside())
     }
 
-    /// Saves the owner's link of the open artist to `artist` of `service`, then asks for the
-    /// profile again, which now names the link, and for that service's page of the artist.
-    fn save_link(&mut self, service: &'static str, artist: String, cx: &mut Context<Self>) {
-        let (Some(id), Some(dossier)) = (self.id.clone(), self.dossier.clone()) else {
-            return;
-        };
+    /// Saves the owner's link of the artist opened as `id`, whose profile is `dossier`, to
+    /// `artist` of `service`, then, while that artist is still open, asks for the profile again,
+    /// which now names the link, and for that service's page of the artist.
+    fn save_link(
+        &mut self,
+        id: ItemId,
+        dossier: Arc<ArtistDossier>,
+        service: &'static str,
+        artist: String,
+        cx: &mut Context<Self>,
+    ) {
         let Some(profiles) = self.profiles(&id, cx) else {
             return;
         };
@@ -859,27 +879,32 @@ impl ArtistDetail {
     /// however it was opened. A page read before shows at once and is asked again only once
     /// old, or when `fresh`. Nothing is asked for a credit that carried only a name, for a
     /// service without a public catalog, offline, or when the listener keeps outside catalogs
-    /// off. A failed ask leaves what is shown.
+    /// off. A failed ask leaves what is shown. When the artist is now linked elsewhere, or no
+    /// longer linked, the page and any ask for the old service's artist are dropped first.
     fn ask_outside(&mut self, id: &ItemId, fresh: bool, cx: &mut Context<Self>) {
-        if self.outside_request.is_some() {
-            return;
-        }
         let profiles = self.profiles(id, cx);
-        let Some(source) = profiles
+        let source = profiles
             .as_ref()
             .and_then(|profiles| profiles.outside_source(id))
             .or_else(|| {
                 self.dossier
                     .as_deref()
                     .and_then(|dossier| dossier.sources.first().cloned())
-            })
-        else {
-            return;
-        };
-        if !fresh && self.outside.is_some() && self.source.as_ref() == Some(&source) {
+            });
+        if self.source != source {
+            self.stop_outside();
+            self.outside = None;
+            self.outside_failed = false;
+            self.source = source.clone();
+        } else if self.outside_request.is_some() {
             return;
         }
-        self.source = Some(source.clone());
+        let Some(source) = source else {
+            return;
+        };
+        if !fresh && self.outside.is_some() {
+            return;
+        }
         {
             let session = self.session.read(cx);
             let public = session
