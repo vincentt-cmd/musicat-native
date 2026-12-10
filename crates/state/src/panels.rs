@@ -212,9 +212,9 @@ impl Default for Panels {
 
 impl Panels {
     /// The arrangement an older Sonora implies: the default slots without the sidebar rows the
-    /// listener hid, with Settings when they added it, and without Sessions when they turned
-    /// its button off.
-    pub(crate) fn seeded(hidden: &[String], added: &[String], sessions: bool) -> Self {
+    /// listener hid and with Settings when they added it. The Sessions button it let them turn
+    /// off stays, since Settings no longer has that switch.
+    pub(crate) fn seeded(hidden: &[String], added: &[String]) -> Self {
         let mut panels = Self::default();
         for slot in [Slot::Sidebar, Slot::Library] {
             panels
@@ -223,9 +223,6 @@ impl Panels {
         }
         if added.iter().any(|id| id == Item::Settings.id()) {
             panels.show(Item::Settings);
-        }
-        if !sessions {
-            panels.hide(Item::Sessions);
         }
         panels
     }

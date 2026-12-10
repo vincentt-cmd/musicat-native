@@ -130,10 +130,6 @@ toast-session-lost = セッションとの接続が切れました
 toast-session-ended = セッションを終了しました
 toast-session-left = セッションから退出しました
 toast-session-kicked = ホストによってセッションから削除されました
-toast-sessions-server-saved = セッションサーバーを保存しました
-toast-sessions-server-empty = 先にサーバーのアドレスを入力してください
-toast-sessions-server-malformed = サーバーのアドレスとして読み取れません
-toast-sessions-server-silent = このアドレスで応答する Sonora Sessions サーバーがないため、保存しませんでした
 
 # trouble
 trouble-offline = 接続されていません

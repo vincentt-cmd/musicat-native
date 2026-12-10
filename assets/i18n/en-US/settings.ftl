@@ -1,9 +1,12 @@
 # settings
 settings-search = Search settings
 settings-search-results = Search results
+# the button in the corner of the settings dialog
+settings-close = Close settings
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
+settings-page-account = Account
 settings-page-providers = Providers
 settings-page-appearance = Appearance
 settings-page-player-bar = Player bar
@@ -278,7 +281,6 @@ settings-stream-quality = Streaming quality
 settings-stream-quality-detail = Higher levels sound better and use more data. When your plan or a track has nothing at your level, the nearest level it has plays instead, which can be the original file
 settings-stream-quality-hi-res = Hi-res
 settings-stream-quality-original = Original
-settings-stream-quality-as-uploaded = As uploaded
 settings-stream-quality-lossless = Lossless
 settings-stream-quality-very-high = Very high
 settings-stream-quality-high = High
@@ -468,10 +470,6 @@ settings-group-streaming = Streaming
 settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Jellyfin remote control
 settings-group-youtube-cast = Google Cast
-settings-group-sessions = Sessions
-settings-sessions-button = Show the Sessions button
-settings-sessions-official = Use the official Sonora Sessions server
-settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Adaptive context menu
 settings-adaptive-menu-detail = Leaves out entries the row already shows, such as the album or the artist
 settings-accounts = Streaming services
@@ -643,6 +641,8 @@ settings-space-used = Space used
 settings-account-email = Email
 settings-account-password = Password
 settings-account-password-detail = Change the password you sign in with
+settings-account-log-out = Log out of Musicat
+settings-account-log-out-detail = Come back to the welcome screen. Your library, settings and other services stay on this device
 settings-password-title = Change password
 settings-password-current = Current password
 settings-password-new = New password
@@ -657,32 +657,8 @@ settings-password-failed = The password could not be changed. Check your connect
 settings-tab-studio = Studio
 settings-page-manage-library = Manage library
 settings-uploads = Uploads
-settings-uploads-detail = Add FLAC files to the Musicat library. New songs start private
+settings-uploads-detail = Add FLAC files to the Musicat library. Every song is shared with all accounts signed in to it, never with anyone signed out. Songs are looked up for lyrics on outside lyrics services, and their covers can be fetched without signing in by anyone who has a song's link
 settings-uploads-none = Nothing queued
-settings-share-library = Private songs
-settings-share-library-detail = Sharing a song lets every other account signed in to your Musicat library see and play it. Nobody signed out can play it. Shared songs are also looked up for lyrics on outside lyrics services, and their covers can be fetched without signing in by anyone who has a song's link, as Discord does for status pictures
-settings-share-library-counting = Counting your private songs…
-settings-share-library-count-failed = Couldn't count your private songs
-settings-share-library-none = Every song is shared with your listeners
-settings-share-library-private =
-    { $count ->
-        [one] { $count } song only you can see. Sharing it lets other signed-in Musicat users see and play it
-       *[other] { $count } songs only you can see. Sharing them lets other signed-in Musicat users see and play them
-    }
-settings-share-library-button =
-    { $count ->
-        [one] Share { $count } private song with listeners
-       *[other] Share all { $count } private songs with listeners
-    }
-settings-share-library-sharing = Sharing…
-settings-share-library-recount = Count again
-settings-share-library-shared =
-    { $count ->
-        [one] Shared { $count } song with your listeners
-       *[other] Shared { $count } songs with your listeners
-    }
-settings-share-library-unchanged = No songs were shared: Musicat didn't let this account change them
-settings-share-library-failed = Couldn't confirm the share. The count shows what is still private
 uploads-add-files = Add files
 uploads-add-folder = Add folder
 uploads-start =

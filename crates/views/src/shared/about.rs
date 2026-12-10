@@ -27,6 +27,9 @@ pub(crate) struct AboutArtist {
     name: SharedString,
     cover: Option<String>,
     biography: Option<String>,
+    status: Option<SharedString>,
+    again: Option<(SharedString, Open)>,
+    note: Option<SharedString>,
     on_open: Option<Open>,
 }
 
@@ -37,8 +40,34 @@ impl AboutArtist {
             name: name.into(),
             cover: None,
             biography: None,
+            status: None,
+            again: None,
+            note: None,
             on_open: None,
         }
+    }
+
+    /// What shows instead of the fallback while there is no biography yet but one may come.
+    pub(crate) fn status(mut self, status: Option<SharedString>) -> Self {
+        self.status = status;
+        self
+    }
+
+    /// A button under the status that asks for the profile again, labelled `label`, shown only
+    /// while the status is.
+    pub(crate) fn again(
+        mut self,
+        label: SharedString,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.again = Some((label, Rc::new(handler)));
+        self
+    }
+
+    /// A caution under the biography, such as that the details shown rest on a best-guess match.
+    pub(crate) fn note(mut self, note: Option<SharedString>) -> Self {
+        self.note = note;
+        self
     }
 
     pub(crate) fn cover(mut self, cover: Option<String>) -> Self {
@@ -65,7 +94,11 @@ impl RenderOnce for AboutArtist {
         let theme = *cx.theme();
         let pressable = self.on_open.is_some();
         let name = self.name.clone();
-        let about = blurb(self.biography);
+        let (about, again) = match (&self.biography, self.status) {
+            (None, Some(status)) => (status, self.again),
+            _ => (blurb(self.biography), None),
+        };
+        let note = self.note;
 
         div()
             .id(self.id)
@@ -76,7 +109,11 @@ impl RenderOnce for AboutArtist {
                 false => Role::Group,
             })
             .aria_label(name)
-            .aria_description(about.clone())
+            // A button reads out its description rather than the lines inside it.
+            .aria_description(match &note {
+                Some(note) => SharedString::from(format!("{about} {note}")),
+                None => about.clone(),
+            })
             .flex()
             .items_center()
             .gap_5()
@@ -107,9 +144,41 @@ impl RenderOnce for AboutArtist {
                             .text_ellipsis()
                             .text_color(theme.muted_foreground)
                             .child(about),
-                    ),
+                    )
+                    .when_some(again, |this, (label, again)| {
+                        this.child(
+                            div().flex().child(
+                                Button::new(SharedString::from(format!("{}-again", self.id)))
+                                    .label(label)
+                                    .outline()
+                                    .small()
+                                    .on_click(move |event, window, cx| again(event, window, cx)),
+                            ),
+                        )
+                    })
+                    .when_some(note, |this, note| {
+                        this.child(credit_line("artist-about-note", note, cx))
+                    }),
             )
     }
+}
+
+/// A source and licence credit in the small muted style, read out as it is shown.
+pub(crate) fn credit_line(
+    id: impl Into<gpui::ElementId>,
+    credit: SharedString,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.theme();
+    div()
+        .id(id)
+        .role(Role::Label)
+        .aria_label(credit.clone())
+        .min_w_0()
+        .truncate()
+        .text_size(theme.text(ui::Text::Small))
+        .text_color(theme.muted_foreground)
+        .child(credit)
 }
 
 pub(crate) fn about_modal(
