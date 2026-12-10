@@ -37,9 +37,9 @@ const ENTRY_BYTES: usize = 4 * 1024 * 1024;
 /// Moves on every time pages are dropped, so a write asked for before that is turned away.
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 /// Held across every write and drop, so a write that passed its checks lands before a drop that
-/// comes after it. It holds, for each page dropped on its own this run, the serial it was
-/// dropped at, so a write through a handle made before that is turned away.
-static WRITES: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+/// comes after it. It holds, for each page dropped on its own this run, when it was dropped, so a
+/// write through a handle made before that is turned away.
+static WRITES: Mutex<Option<HashMap<String, Dropped>>> = Mutex::new(None);
 /// Counts handles and single drops, so each can be told to come before or after the other.
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
@@ -53,6 +53,15 @@ pub(crate) struct Kept {
     epoch: u64,
     /// When the handle was made, against the serial a drop of its page was made at.
     made: u64,
+}
+
+/// A page dropped on its own this run: the serial it was dropped at, and whether its row has left
+/// sqlite yet. Until it has, no handle reads the page, and the first write through a newer handle
+/// removes the row before writing its own, so the removal that follows never erases it.
+#[derive(Clone, Copy)]
+struct Dropped {
+    at: u64,
+    removed: bool,
 }
 
 /// A page as it is written, with the time it was read from the provider.
@@ -117,17 +126,20 @@ impl Kept {
 
     /// [`current`](Self::current) against the drops of single pages, for a caller that already
     /// holds them.
-    fn current_in(&self, dropped: &Option<HashMap<String, u64>>) -> bool {
+    fn current_in(&self, dropped: &Option<HashMap<String, Dropped>>) -> bool {
         let gone = dropped
             .as_ref()
             .and_then(|dropped| dropped.get(&self.key))
-            .is_some_and(|at| *at > self.made);
+            .is_some_and(|dropped| dropped.at > self.made);
         EPOCH.load(Ordering::SeqCst) == self.epoch && !gone
     }
 
     /// The page as it was kept, with the time it was read, unless it is older than its kind
     /// allows or no longer parses. This blocks on sqlite.
     pub(crate) fn read<T: DeserializeOwned>(&self) -> Option<(i64, T)> {
+        if self.removing(&writes()) {
+            return None;
+        }
         let read = self.cache.read(&self.key, |text| {
             serde_json::from_str::<Stamped<T>>(text).ok()
         });
@@ -157,10 +169,11 @@ impl Kept {
                 return;
             }
         };
-        let writing = writes();
+        let mut writing = writes();
         if !self.current_in(&writing) {
             return;
         }
+        self.remove_dropped(&mut writing);
         if text.len() > ENTRY_BYTES {
             self.drop_entry();
             return;
@@ -186,14 +199,37 @@ impl Kept {
         {
             let mut writing = writes();
             let at = SERIAL.fetch_add(1, Ordering::SeqCst);
+            let dropped = Dropped { at, removed: false };
             writing
                 .get_or_insert_with(HashMap::new)
-                .insert(self.key.clone(), at);
+                .insert(self.key.clone(), dropped);
         }
-        move || {
-            let _writing = writes();
-            self.drop_entry();
+        move || self.remove_dropped(&mut writes())
+    }
+
+    /// Whether the page was dropped and its row is still in sqlite, so reading it now could
+    /// bring back the copy that was dropped.
+    fn removing(&self, dropped: &Option<HashMap<String, Dropped>>) -> bool {
+        dropped
+            .as_ref()
+            .and_then(|dropped| dropped.get(&self.key))
+            .is_some_and(|dropped| !dropped.removed)
+    }
+
+    /// Takes the row of a dropped page out of sqlite once, whichever of the drop and a newer
+    /// write gets there first, so a row written after it is never erased.
+    fn remove_dropped(&self, dropped: &mut Option<HashMap<String, Dropped>>) {
+        let Some(entry) = dropped
+            .as_mut()
+            .and_then(|dropped| dropped.get_mut(&self.key))
+        else {
+            return;
+        };
+        if entry.removed {
+            return;
         }
+        self.drop_entry();
+        entry.removed = true;
     }
 
     fn drop_entry(&self) {
@@ -241,7 +277,7 @@ fn scope(session: &Session) -> Option<String> {
     Some(format!("{provider}/{account}"))
 }
 
-fn writes() -> MutexGuard<'static, Option<HashMap<String, u64>>> {
+fn writes() -> MutexGuard<'static, Option<HashMap<String, Dropped>>> {
     WRITES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
