@@ -67,7 +67,8 @@ pub(crate) struct Footing {
 }
 
 /// The footing an open overlay holds the toasts on, over whatever the shell under it declares,
-/// and the overlay that holds it.
+/// and the overlay that holds it. Every such overlay opens over a workspace page, so it counts
+/// only while the workspace is the shell on show.
 #[derive(Default)]
 struct Raised(Option<(EntityId, Footing)>);
 
@@ -80,6 +81,10 @@ pub struct ToastStack {
     toasts: Entity<Toasts>,
     /// The footing the shell on show declares, which root hands over every frame.
     footing: Footing,
+    /// Whether the shell on show is the workspace, the only one an overlay raises the toasts
+    /// over. A workspace page still drawn under fullscreen, as while fullscreen opens, may draw
+    /// its viewer open and raise them, which fullscreen's footing has to win over.
+    raisable: bool,
     /// Where the pile stands, following the footing so the toasts glide when it changes under
     /// them rather than jump. It is set afresh whenever the pile empties, so a toast on its own
     /// enters at the footing.
@@ -221,6 +226,7 @@ impl ToastStack {
         Self {
             toasts,
             footing: Footing::bar(Pixels::ZERO),
+            raisable: true,
             stand: None,
             slots: Vec::new(),
             measured: Rc::new(RefCell::new(HashMap::new())),
@@ -230,10 +236,11 @@ impl ToastStack {
     }
 
     /// Takes the footing of the shell on show, which an open overlay's raised one still
-    /// overrides.
-    pub(crate) fn stand(&mut self, footing: Footing, cx: &mut Context<Self>) {
-        if self.footing != footing {
+    /// overrides while that shell is the workspace, as `raisable` says.
+    pub(crate) fn stand(&mut self, footing: Footing, raisable: bool, cx: &mut Context<Self>) {
+        if self.footing != footing || self.raisable != raisable {
             self.footing = footing;
+            self.raisable = raisable;
             cx.notify();
         }
     }
@@ -242,6 +249,7 @@ impl ToastStack {
     fn footing(&self, cx: &App) -> Footing {
         cx.try_global::<Raised>()
             .and_then(|raised| raised.0)
+            .filter(|_| self.raisable)
             .map_or(self.footing, |(_, footing)| footing)
     }
 

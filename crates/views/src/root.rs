@@ -1683,8 +1683,9 @@ impl Render for Root {
             RootView::Workspace => self.shells.workspace.read(cx).footing(window, cx),
             RootView::Fullscreen => self.shells.fullscreen.read(cx).footing(window, cx),
         };
+        let raisable = matches!(self.view, RootView::Workspace);
         self.toasts
-            .update(cx, |toasts, cx| toasts.stand(footing, cx));
+            .update(cx, |toasts, cx| toasts.stand(footing, raisable, cx));
         // The shell on its way out keeps the theme it wore, so a light workspace stays light
         // under the dark fullscreen coming in and the dark player stays dark over the workspace.
         let parted = self.parted.unwrap_or(theme);
