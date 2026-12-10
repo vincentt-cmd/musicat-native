@@ -53,8 +53,9 @@ credits at least two of that artist's library songs with the same title and a le
 seconds, and the owner has not turned automatic linking off. Artist pages that fit less clearly
 are offered to the owner to review, and an artist with no YouTube Music artist page of its name is
 left without one. The owner can link or reject a page by hand, and an owner's choice is never
-overridden. Profiles already filled in from MusicBrainz, Wikidata, Wikipedia and Commons keep what
-they show.
+overridden. What is already stored from MusicBrainz, Wikidata, Wikipedia and Commons stays stored,
+but once an artist is linked to a YouTube Music page, the artist's page shows that page's biography
+and portrait instead, unless the owner set their own.
 
 Opening the artist of a YouTube Music song sends the Musicat server the artist's name and YouTube's
 own id for the artist, as the song credited them. The server keeps a profile of that artist, which
