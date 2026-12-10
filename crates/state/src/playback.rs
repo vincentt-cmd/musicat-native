@@ -1,10 +1,11 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result};
-use futures::future::BoxFuture;
+use futures::FutureExt as _;
+use futures::future::{BoxFuture, Shared};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, WeakEntity};
 use logic::live::ListenMode;
 use logic::station::{self, unheard};
@@ -748,8 +749,12 @@ pub struct Playback {
     resize: Option<Task<()>>,
     /// What the cache and the downloads take on disk, in bytes, as last measured.
     usage: Option<(u64, u64)>,
-    /// Measures the vault, or clears its cache and then measures it.
+    /// Measures the vault, after any removal still under way.
     measuring: Option<Task<()>>,
+    /// The last removal of the cache or the downloads, which runs after the one before it. It is
+    /// apart from `measuring`, which the next measure replaces, so a removal is never dropped
+    /// before it ran.
+    removing: Option<Shared<Task<()>>>,
     /// The `state::Equalizer`'s reader, shared with every engine started here, so a change
     /// reaches the output without a restart.
     equalizer: music::Equalizer,
@@ -833,6 +838,9 @@ pub struct Playback {
     stored: Duration,
     /// The account being asked about the songs of the saved queue before it is restored.
     vetting: Option<Task<()>>,
+    /// Set while the queue on show was restored offline, before the account could say which of
+    /// its songs it may still play, so it is checked once the account signs in.
+    unvetted: bool,
     sleep: Option<Sleep>,
     sleep_task: Option<Task<()>>,
     /// The task still reading files, which the next batch waits for.
@@ -890,12 +898,14 @@ impl Playback {
                     false => this.start_engine(playback, cx),
                 }
                 this.adopt(cx);
+                this.vet(cx);
             }
             SessionEvent::Reconnected => {
                 let Some(playback) = session.read(cx).playback() else {
                     return;
                 };
                 this.rebind(playback, cx);
+                this.vet(cx);
             }
             SessionEvent::SignedOut => this.teardown(cx),
             // The online engine gives way to the one that plays downloads, picking the current
@@ -924,6 +934,8 @@ impl Playback {
                 && let Some(playback) = session.playback()
             {
                 this.start_engine(playback, cx);
+                // the stored account's own queue, so what it kept can be played again offline
+                this.adopt(cx);
             }
         })
         .detach();
@@ -944,6 +956,7 @@ impl Playback {
         let keep_tracks = settings.read(cx).keep_tracks();
         let cache_gb = settings.read(cx).cache_gb();
         let vault = Arc::new(Vault::standard(crate::vault::bytes(cache_gb)));
+        vault.share();
         vault.set_caching(keep_tracks);
         let unlock = crate::vault::unlock(vault.clone(), cx);
         let (equalizer, meter) = (equalizer.read(cx).reader(), equalizer.read(cx).meter());
@@ -985,6 +998,7 @@ impl Playback {
             resize: None,
             usage: None,
             measuring: None,
+            removing: None,
             equalizer,
             meter,
             analyzer: Analyzer::default(),
@@ -1025,6 +1039,7 @@ impl Playback {
             awaiting_reconnect: false,
             stored: Duration::ZERO,
             vetting: None,
+            unvetted: false,
             sleep: None,
             sleep_task: None,
             pending_open: None,
@@ -2555,17 +2570,38 @@ impl Playback {
             .flatten()
     }
 
-    /// Removing tracks from queue
+    /// Removes `ids` from the queue. When the current track goes, the next one takes its place,
+    /// playing only if the removed one was meant to be.
     pub fn remove_from_queue(&mut self, ids: &[TrackId], cx: &mut Context<Self>) {
+        let next_left = self
+            .queue
+            .read(cx)
+            .upcoming()
+            .next()
+            .and_then(|track| track.id.as_ref())
+            .is_some_and(|id| ids.contains(id));
         let current_removed = self
             .queue
             .update(cx, |queue, cx| queue.remove_tracks(ids, cx));
         if !current_removed {
+            // a removed track the engine lined up to join gaplessly is taken back, so it never starts
+            let lined_up = self
+                .preloaded
+                .as_ref()
+                .is_some_and(|held| ids.contains(&held.id));
+            if next_left || lined_up {
+                self.unline();
+            }
             return;
         }
+        let paused = self.intent == Intent::Pause;
         self.pause(cx);
         self.track = None;
         self.next(cx);
+        // the load waits a turn before asking the engine, and holds the track if still paused
+        if paused {
+            self.intent = Intent::Pause;
+        }
     }
 
     /// Notes a skip and says whether it is part of a burst, which loads only once the skipping
@@ -3311,11 +3347,12 @@ impl Playback {
         let Some(slug) = session.playback_slug() else {
             return;
         };
-        let account = session.account_id().map(str::to_owned);
+        let account = session.saved_account();
         let reopened = session.reopened();
+        let signed_in = matches!(session.state(), SessionState::SignedIn(_));
         let client = session.client();
         let Some(resume) = self.settings.update(cx, |settings, cx| {
-            settings.resume_for(slug, account.as_deref(), reopened, cx)
+            settings.resume_for(slug, account.as_deref(), reopened, signed_in, cx)
         }) else {
             return;
         };
@@ -3328,6 +3365,8 @@ impl Playback {
             .into_iter()
             .collect();
         let Some(client) = client.filter(|_| !asked.is_empty()) else {
+            // offline, the queue shows unchecked and is checked once the account signs in
+            self.unvetted = !asked.is_empty();
             return self.take_up(resume, HashMap::new(), cx);
         };
         // The account answers only for the songs it may still play, so a song it lost goes
@@ -3337,12 +3376,13 @@ impl Playback {
             move |this: &mut Self, read, cx| {
                 this.vetting = None;
                 let session = this.session.read(cx);
-                let same = session.account_id().map(str::to_owned) == account;
+                let same = session.saved_account() == account;
                 if !same || this.track.is_some() || !this.queue.read(cx).is_empty() {
                     return;
                 }
+                let whole = session.answers_whole();
                 match read {
-                    Ok(read) if !read.is_empty() => {
+                    Ok(read) if whole || !read.is_empty() => {
                         let mut resume = resume;
                         resume.keep(|id| id.provider().is_none_or(|song| read.contains_key(song)));
                         this.take_up(resume, read, cx);
@@ -3354,6 +3394,88 @@ impl Playback {
                         }
                         this.settings
                             .update(cx, |settings, cx| settings.set_resume(Some(resume), cx));
+                    }
+                }
+            },
+            cx,
+        ));
+    }
+
+    /// Asks the account that signed in about a queue restored offline, showing its songs as the
+    /// account has them now, and drops the ones it may no longer play when the provider's
+    /// answers are whole. An unanswered check is asked again at the next sign-in.
+    fn vet(&mut self, cx: &mut Context<Self>) {
+        if !self.unvetted || self.vetting.is_some() {
+            return;
+        }
+        let session = self.session.read(cx);
+        let Some(client) = session.client() else {
+            return;
+        };
+        let account = session.saved_account();
+        let asked: Vec<String> = self
+            .queue
+            .read(cx)
+            .ids()
+            .iter()
+            .filter_map(TrackId::provider)
+            .map(str::to_owned)
+            .collect();
+        self.unvetted = false;
+        if asked.is_empty() {
+            return;
+        }
+        let checked: HashSet<String> = asked.iter().cloned().collect();
+        self.vetting = Some(Io::global(cx).load(
+            async move { client.tracks_by_id(&asked).await },
+            move |this: &mut Self, read, cx| {
+                this.vetting = None;
+                let session = this.session.read(cx);
+                if session.saved_account() != account {
+                    return;
+                }
+                // Only a provider whose answers are whole says a song is gone by leaving it
+                // out; any other may have failed to look it up. A song queued since the check
+                // was asked is not in it either way.
+                let whole = session.answers_whole();
+                match read {
+                    Ok(read) if whole || !read.is_empty() => {
+                        let gone: Vec<TrackId> = this
+                            .queue
+                            .read(cx)
+                            .ids()
+                            .into_iter()
+                            .filter(|_| whole)
+                            .filter(|id| {
+                                id.provider().is_some_and(|song| {
+                                    checked.contains(song) && !read.contains_key(song)
+                                })
+                            })
+                            .collect();
+                        this.queue.update(cx, |queue, cx| {
+                            queue.refresh(|id| read.get(&id.to_string()), cx)
+                        });
+                        // the paused song shows as the account has it now too, its audio kept
+                        let current = this
+                            .track
+                            .as_ref()
+                            .and_then(|track| track.id.as_ref()?.provider())
+                            .and_then(|song| read.get(song))
+                            .cloned();
+                        if let Some(fresh) = current {
+                            this.refresh_track(&fresh, cx);
+                        }
+                        if !gone.is_empty() {
+                            this.remove_from_queue(&gone, cx);
+                        }
+                    }
+                    answered => {
+                        if let Err(error) = answered {
+                            log::warn!(
+                                "playback: cannot check the queue restored offline: {error:#}"
+                            );
+                        }
+                        this.unvetted = true;
                     }
                 }
             },
@@ -3936,37 +4058,53 @@ impl Playback {
 
     /// Measures what the cache and the downloads take on disk, off the main thread.
     pub fn measure_storage(&mut self, cx: &mut Context<Self>) {
-        let vault = self.vault.clone();
-        self.measured(cx, move || vault.usage());
+        self.measure(cx);
     }
 
     /// Removes every download of every provider and measures the vault again after. The lists
     /// of what was downloaded are [`Downloads`](crate::Downloads)' to clear.
     pub(crate) fn remove_downloads(&mut self, cx: &mut Context<Self>) {
         let vault = self.vault.clone();
-        self.measured(cx, move || {
-            vault.forget_downloads();
-            vault.usage()
-        });
+        self.remove(cx, move || vault.forget_downloads());
     }
 
     /// Removes every cached track, downloads aside, and measures the vault again after.
     pub fn clear_cache(&mut self, cx: &mut Context<Self>) {
         let vault = self.vault.clone();
-        self.measured(cx, move || {
+        let pages = crate::kept_pages::forget(None);
+        self.remove(cx, move || {
             vault.forget();
-            vault.usage()
+            pages();
         });
     }
 
-    /// Runs `work` off the main thread and keeps the usage it answers.
-    fn measured(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce() -> (u64, u64) + Send + 'static,
-    ) {
+    /// Runs `work` off the main thread after the removal before it, held until it is done
+    /// whatever is measured meanwhile, then measures the vault again.
+    fn remove(&mut self, cx: &mut Context<Self>, work: impl FnOnce() + Send + 'static) {
+        let before = self.removing.take();
+        let removal = cx.background_executor().spawn(async move {
+            if let Some(before) = before {
+                before.await;
+            }
+            work();
+        });
+        self.removing = Some(removal.shared());
+        self.measure(cx);
+    }
+
+    /// Measures the vault off the main thread, once any removal under way is done, and keeps
+    /// the usage it answers.
+    fn measure(&mut self, cx: &mut Context<Self>) {
+        let vault = self.vault.clone();
+        let removing = self.removing.clone();
         self.measuring = Some(cx.spawn(async move |this, cx| {
-            let usage = cx.background_executor().spawn(async move { work() }).await;
+            if let Some(removing) = removing {
+                removing.await;
+            }
+            let usage = cx
+                .background_executor()
+                .spawn(async move { vault.usage() })
+                .await;
             this.update(cx, |this, cx| {
                 if this.usage != Some(usage) {
                     this.usage = Some(usage);
@@ -4025,6 +4163,14 @@ impl Playback {
     pub fn discard(&self, id: &str) {
         if let Some(engine) = self.engine.as_deref() {
             engine.discard(&TrackId::Provider(id.to_owned()));
+        }
+    }
+
+    /// Removes the download of a streaming track the provider no longer serves, with its
+    /// cached copies, so it does not play offline either.
+    pub fn revoke(&self, id: &str) {
+        if let Some(engine) = self.engine.as_deref() {
+            engine.revoke(&TrackId::Provider(id.to_owned()));
         }
     }
 
@@ -4759,6 +4905,7 @@ impl Playback {
         retire(self.outside_engine.take().map(|engine| engine.player));
         // a check of the saved queue still out belongs to the account going
         self.vetting = None;
+        self.unvetted = false;
         self.engine = None;
         self.signals.retain(|(id, _)| id.plays_locally());
         self.on_air.forget_covers();

@@ -15,6 +15,7 @@ mod folder;
 mod genre;
 mod history;
 mod home;
+mod kept_pages;
 mod library;
 mod links;
 mod listening;

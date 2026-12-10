@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Musicat songs you played are kept on this computer, so they play again with no download and play offline. Signing out clears the songs kept for your account, and a song removed from the library is let go the next time it plays online.
+- Download Musicat songs, albums and playlists to keep them whatever the cache size. A song downloaded on its own and within an album or playlist stays until every one of those downloads is removed, then stays in the cache like any song you played. A downloaded playlist follows the songs added to it or taken out, a downloaded song whose file was replaced is downloaded again the next time it plays online, and each Musicat account on a computer has its own downloads.
+- Starting Musicat with no connection brings back the queue you left, so the songs kept on this computer can be played again. The queue is checked with your account once you are back online.
+- Home and the playlists you open show at once on a revisit and after a restart, from what they showed last, and update behind it. Home, with its Quick picks, also shows while your account signs back in or is offline, and a playlist you opened before opens offline too, read only; songs not downloaded still need a connection to play. A playlist you edit, delete or leave is asked for whole again.
 - Profile, from the account button, shows who you are and cards for the song playing, your top songs and artists, what you played last, pinned playlists and saved albums. Edit your name, handle, bio and picture beside a live preview, and arrange the cards by dragging them between the two columns and a Hidden section only you see, where every card starts, or from each card's menu, which also picks a time range or marks a card friends only. Cards glide to their new places, and letting go anywhere over the lit Hidden section hides a card. Edits and the arrangement stay on this computer until Musicat quits and are not saved to your account. A demo shows how friends and requests could look, with made-up data, and sends nothing.
 - Close a running Musicat from the command line with `quit`, which saves your queue and settings just like Quit in the app.
 - Settings → About shows the commit an installed Musicat build was made from beside its version, so two builds of the same version can be told apart.
@@ -53,6 +57,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Removing the download of a song that a downloaded album or playlist also holds keeps it downloaded for that album or playlist.
 - Buttons leave more room between their icon and their label.
 - Settings group each section's options on a panel under its heading, with less empty space, and pages use more of the dialog's width.
 - Settings open in a window over the page you were on, with the categories and search down the side, and close back onto that page with Escape, the close button or a click outside. They always open on General at the top, or on the page a link names. A new Account category holds your Musicat profile, email, password and Log out, apart from your streaming services.
@@ -77,6 +82,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Escape closes Settings on the first press, and the keyboard works in Settings as soon as it opens.
 - Escape closes a dialog on the first press after picking from a menu or clicking away from one.
 - Signing in to another account of the same service no longer shows the previous account's library while the new one loads.
+- When your Musicat library has no matches, the YouTube Music results under them in search now scroll smoothly with the mouse wheel, show a scrollbar and stay clear of the player bar.
+- On a window too short for it, the Musicat sign-in screen now scrolls smoothly with the mouse wheel and shows a scrollbar.
+- Screen readers name the sign-in screen's scrollbar and read its position.
 - On Windows, the top of Settings no longer shows faint lines across it.
 - The window can be dragged by its top edge again while Settings, Profile or another dialog is open, and the window buttons keep working.
 - Musicat albums, artists and playlists you don't own no longer show a heart or a Save button that did nothing, until Musicat can save them.
