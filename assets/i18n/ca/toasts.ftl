@@ -155,10 +155,6 @@ toast-session-lost = S'ha perdut la connexió amb la sessió
 toast-session-ended = S'ha acabat la sessió
 toast-session-left = Has sortit de la sessió
 toast-session-kicked = L'amfitrió t'ha expulsat de la sessió
-toast-sessions-server-saved = S'ha desat el servidor de sessions
-toast-sessions-server-empty = Primer, escriu l'adreça del teu servidor
-toast-sessions-server-malformed = L'adreça del servidor no té un format vàlid
-toast-sessions-server-silent = No respon cap servidor de sessions de Sonora en aquesta adreça i, per tant, no s'ha desat
 
 # trouble
 trouble-offline = Sense connexió

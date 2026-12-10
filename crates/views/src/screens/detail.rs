@@ -92,6 +92,23 @@ impl Tracks for DetailTracks {
             .get::<PlaylistArrival>()
             .map(|arrival| arrival.0)
     }
+
+    /// A provider that lists playlists in the order songs were added dates none of their rows,
+    /// so the loading page keeps no room for a Date added column it would drop on arrival.
+    fn dates_rows(&self, cx: &App) -> bool {
+        let detail = self.0.read(cx);
+        if detail.kind() != Some(Collection::Playlist) {
+            return true;
+        }
+        let Some(id) = detail.id() else {
+            return true;
+        };
+        !Sonora::global(cx)
+            .session
+            .read(cx)
+            .features_of(Shelf::of(id))
+            .has::<PlaylistArrival>()
+    }
 }
 
 pub(crate) struct DetailView {
@@ -206,35 +223,24 @@ impl DetailView {
         if section == "playlist" {
             let library = Sonora::global(cx).library.clone();
             cx.subscribe(&library, |_, _, event, cx| {
-                let LibraryEvent::PlaylistGone(id) = event else {
-                    return;
-                };
-                let trail = router::trail(cx);
-                if trail.read(cx).current() != router::Destination::Playlist(id.text().into()) {
-                    return;
-                }
-                match trail.read(cx).can_go_back() {
-                    true => router::back(cx),
-                    false => router::navigate(
-                        router::Destination::Library(router::LibraryTab::Playlists),
-                        cx,
-                    ),
+                if let LibraryEvent::PlaylistGone(id) = event {
+                    leave_playlist(id, cx);
                 }
             })
             .detach();
         }
 
-        if section == "album" {
-            cx.subscribe(&detail, |_, _, event, cx| {
-                let state::DetailEvent::AlbumGone(id) = event;
+        cx.subscribe(&detail, |_, _, event, cx| match event {
+            state::DetailEvent::AlbumGone(id) => {
                 if router::trail(cx).read(cx).current()
                     == router::Destination::Album(id.text().into())
                 {
                     router::replace(router::Destination::Library(router::LibraryTab::Albums), cx);
                 }
-            })
-            .detach();
-        }
+            }
+            state::DetailEvent::PlaylistGone(id) => leave_playlist(id, cx),
+        })
+        .detach();
 
         // Progress only redraws the download button. A filtered table rebuilds when what it
         // shows may have changed, since a rebuild drops the open menu and the selection.
@@ -492,9 +498,11 @@ impl DetailView {
         let mut spare = match menu.is_some() {
             true => {
                 let gap = ACTION_GAP.to_pixels(window.rem_size());
-                let step = Button::width(std::iter::empty::<SharedString>(), window) + gap;
+                let step = Button::width(std::iter::empty::<SharedString>(), window, cx) + gap;
                 let room = PageHero::room(self.width - theme.metrics.inset * 2., window, cx);
-                ((room - play.width(window) - step) / step).floor().max(0.) as usize
+                ((room - play.width(window, cx) - step) / step)
+                    .floor()
+                    .max(0.) as usize
             }
             false => usize::MAX,
         };
@@ -826,6 +834,7 @@ impl Render for DetailView {
             viewer.close_if_stale(owner.as_ref(), cover.as_deref(), window, cx)
         });
         if let Some(failure) = self.failure(cx) {
+            CoverViewer::unseen(&self.cover_viewer, cx);
             return div()
                 .id("detail-failure")
                 .role(Role::Alert)
@@ -897,7 +906,8 @@ impl DetailView {
     /// The page an album or a playlist shows instead of its header and its table when it cannot
     /// be read: the No connection state as soon as the network is gone, whatever rows this page
     /// happens to hold, and the failure of its own load otherwise. A downloaded album or
-    /// playlist opens from its kept copy instead, network or not.
+    /// playlist opens from its kept copy instead, network or not, and so does a playlist shown
+    /// from the copy kept when it was last opened.
     fn failure(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let detail = self.detail.read(cx);
         let id = detail.id()?.to_owned();
@@ -908,7 +918,7 @@ impl DetailView {
                 .set(kind, &id)
                 .is_some()
         });
-        if kept && detail.error().is_none() {
+        if (kept || detail.is_stale()) && detail.error().is_none() {
             return None;
         }
         let reason = match trouble::unreachable(Shelf::of(&id), cx) {
@@ -986,5 +996,21 @@ impl Tooled for DetailView {
                 cx,
             ),
         ]
+    }
+}
+
+/// Leaves the page of playlist `id` once it is gone, back where the listener came from or to
+/// the playlists of the library.
+fn leave_playlist(id: &ItemId, cx: &mut App) {
+    let trail = router::trail(cx);
+    if trail.read(cx).current() != router::Destination::Playlist(id.text().into()) {
+        return;
+    }
+    match trail.read(cx).can_go_back() {
+        true => router::back(cx),
+        false => router::navigate(
+            router::Destination::Library(router::LibraryTab::Playlists),
+            cx,
+        ),
     }
 }

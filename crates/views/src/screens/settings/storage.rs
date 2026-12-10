@@ -42,7 +42,8 @@ impl SettingsView {
         ]
     }
 
-    /// What the cached tracks take on disk, with a button that removes them all. Downloads stay.
+    /// What the cached tracks take on disk, with a button that removes them all, and the pages
+    /// kept between runs with them, which take no part in the count. Downloads stay.
     pub(super) fn cache_usage_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let used = self.playback.read(cx).usage().map(|(cache, _)| cache);
@@ -60,7 +61,7 @@ impl SettingsView {
                     .label(t!("settings-cache-clear"))
                     .small()
                     .outline()
-                    .disabled(used.is_none_or(|used| used == 0))
+                    .disabled(used.is_none())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.playback
                             .update(cx, |playback, cx| playback.clear_cache(cx));

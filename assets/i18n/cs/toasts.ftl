@@ -170,10 +170,6 @@ toast-session-lost = Spojení s Relací bylo ztraceno
 toast-session-ended = Relace skončila
 toast-session-left = Opustil jsi Relaci
 toast-session-kicked = Hostitel tě z Relace odebral
-toast-sessions-server-saved = Server Relací uložen
-toast-sessions-server-empty = Nejdřív zadej adresu svého serveru
-toast-sessions-server-malformed = Tohle nevypadá jako adresa serveru
-toast-sessions-server-silent = Na této adrese neodpovídá žádný server Sonora Sessions, takže nebyl uložen
 toast-cover-server-saved = Server obalů uložen
 toast-cover-server-empty = Nejdřív zadej adresu svého serveru obalů
 

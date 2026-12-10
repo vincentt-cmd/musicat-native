@@ -9,23 +9,38 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Musicat songs you played are kept on this computer, so they play again with no download and play offline. Signing out clears the songs kept for your account, and a song removed from the library is let go the next time it plays online.
+- Download Musicat songs, albums and playlists to keep them whatever the cache size. A song downloaded on its own and within an album or playlist stays until every one of those downloads is removed, then stays in the cache like any song you played. A downloaded playlist follows the songs added to it or taken out, a downloaded song whose file was replaced is downloaded again the next time it plays online, and each Musicat account on a computer has its own downloads.
+- Starting Musicat with no connection brings back the queue you left, so the songs kept on this computer can be played again. The queue is checked with your account once you are back online.
+- Home and the playlists you open show at once on a revisit and after a restart, from what they showed last, and update behind it. Home, with its Quick picks, also shows while your account signs back in or is offline, and a playlist you opened before opens offline too, read only; songs not downloaded still need a connection to play. A playlist you edit, delete or leave is asked for whole again.
+- Profile, from the account button, shows who you are and cards for the song playing, your top songs and artists, what you played last, pinned playlists and saved albums. Edit your name, handle, bio and picture beside a live preview, and arrange the cards by dragging them between the two columns and a Hidden section only you see, where every card starts, or from each card's menu, which also picks a time range or marks a card friends only. Cards glide to their new places, and letting go anywhere over the lit Hidden section hides a card. Edits and the arrangement stay on this computer until Musicat quits and are not saved to your account. A demo shows how friends and requests could look, with made-up data, and sends nothing.
+- Musicat artist pages tell you about the artist: a short biography from Wikipedia, a photo from Wikimedia Commons, where and when they started and links to their own pages, each credited to its source. The page opens at once with your songs, the rest fills in a moment later, and going back to an artist shows it straight away.
+- Artist names on YouTube Music songs are links: in the player, the queue, search and Musicat playlists they open the artist's page in Musicat at once, with what Musicat knows about them filling in after.
+- Two different artists with the same name get pages of their own once the library owner tells them apart, and each page lists only that artist's songs.
+- When Musicat could only make a best guess at which artist a page is about, the page says so beside the biography and the details.
+- The page of a YouTube Music song's artist opens with YouTube Music's own description, picture and popular songs as soon as it opens.
+- An artist opened from a YouTube Music song lands on the same Musicat page as from your library once Musicat knows for sure they are the same artist, with the same picture either way.
+- An artist's page takes its biography, picture and songs from the artist's YouTube Music page once the artist is linked to it, and says so in a line when no YouTube Music page is linked or the profile could not be loaded, with Retry.
+- The library owner can link an artist to their YouTube Music page by pasting its link, and the owner's own corrections still come first.
+- Artist pages you opened before show their profile at once, even after a restart, and refresh it in the background once it is a day old.
+- Artist pages no longer label where their biography and photo come from: the About dialog keeps the credits their licences ask for under Credits, with links to the source and the licence. The Wikipedia line at the end of YouTube Music biographies moves there too.
+- Remove songs you already played from the queue history.
 - Close a running Musicat from the command line with `quit`, which saves your queue and settings just like Quit in the app.
 - Settings → About shows the commit an installed Musicat build was made from beside its version, so two builds of the same version can be told apart.
 - Choose Musicat's streaming quality from the Streaming quality menu under Settings → Playback: Low, Normal, High or Very high (Opus at 32, 96, 160 or 320 kbps) to use less data, or Original, the file as uploaded, which stays the default. A song without a copy at your level plays the nearest one it has, or the original file.
-- Studio → Manage library shows how many of your Musicat songs are private, and one button shares them all with everyone signed in to your library. Songs you upload afterwards stay private.
 - Musicat opens on a welcome screen: sign in with your email and password, or join with an invite code. It is the only way in: other services and local music no longer open the app in place of your Musicat account, and signing out of Musicat comes back to it.
 - Search lists your Musicat results first and YouTube Music's in a section of its own below, each section loading on its own.
 - Start a radio from any Musicat song: it plays on with songs from your Musicat library like it, favoring the ones you like and play.
 - Search results name the version of a song, such as Live, Session, Acoustic, Edit or Remaster, and songs with the same name show their album.
 - Save the queue as a playlist with the button at the top of the queue: the song playing and everything lined up after it, in order, without the suggested songs. The message says how many songs the playlist holds, and stays up when some could not be added. A song in the queue twice goes into a Musicat playlist once, at its first place.
 - Each Musicat account keeps its own queue on this computer: signing out puts it aside, and signing back in brings it back where you left it, while another account starts with an empty queue. A saved queue is checked with your account before it shows, and songs you can no longer play are left out.
-- Settings → Accounts has a Your account section for Musicat: the email you sign in with, and Change password, which asks for your current password first.
+- Settings → Account has a Your account section for Musicat: the email you sign in with, and Change password, which asks for your current password first.
 - Home on Musicat shows Recently played, Recently added and From the library under Quick picks, as Musicat Desktop's Home does.
 - When a song cannot be played, the message offers Find another version, which searches for the song so you can pick another recording.
 - Settings → Streaming services lists Musicat first and YouTube Music second, both always on, and lets you pick Spotify, Apple Music and the other services for later: picking one connects nothing yet, and its card says Picked · Connection unavailable.
 - Play songs from the On YouTube Music section of search without signing in to Google: they play in the player and line up in the queue between your Musicat songs, from the right-click menu. A YouTube Music song that cannot play says so by name and the queue moves on, never to a different recording.
 - Put YouTube Music songs in your Musicat playlists beside your Musicat songs, from the right-click menu or when saving the queue as a playlist. They keep their place in the playlist, can be moved and removed like any other song, and play as the exact YouTube Music song you added. Saving a queue says beforehand how many songs from other services a playlist cannot hold.
-- On a Musicat owner account, upload FLAC files and folders under Settings → Studio → Manage library → Uploads. The preview groups them by album and disc with their tags and cover, skips exact copies of songs already in the library, asks about possible duplicates, and uploads the original files as private songs. The queue survives a restart and carries on without sending or adding a song twice.
+- On a Musicat owner account, upload FLAC files and folders under Settings → Studio → Manage library → Uploads. The preview groups them by album and disc with their tags and cover, skips exact copies of songs already in the library, asks about possible duplicates, and uploads the original files, shared with everyone signed in to your library. The queue survives a restart and carries on without sending or adding a song twice.
 - Keep a file's date when editing its tags, so it holds its place.
 - Put a `banner.jpg`, `banner.jpeg`, `banner.png` or `banner.webp` file in a local artist's folder to set the banner on their artist page.
 - With Apple Music and Spotify, an Editors' Picks shelf on Home opens a page of what the service's editors picked as new: fresh albums, new songs and updated playlists, with Apple's featured picks in a larger row at the top. Add the page to the sidebar from Customize panels.
@@ -53,10 +68,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- The account button opens Profile, Settings and Log Out: Profile shows your Musicat email and password settings, and Log Out signs you out of Musicat and back to the welcome screen. Other services are managed in Settings.
+- Removing the download of a song that a downloaded album or playlist also holds keeps it downloaded for that album or playlist.
+- Buttons leave more room between their icon and their label.
+- Settings group each section's options on a panel under its heading, with less empty space, and pages use more of the dialog's width.
+- Settings open in a window over the page you were on, with the categories and search down the side, and close back onto that page with Escape, the close button or a click outside. They always open on General at the top, or on the page a link names. A new Account category holds your Musicat profile, email, password and Log out, apart from your streaming services.
+- The account button opens Profile, Settings and Log Out: Log Out signs you out of Musicat and back to the welcome screen. Other services are managed in Settings.
+- The Sessions button in the player bar shows a group of people instead of a speaker, and still turns into the device playing while playback is on another one.
 - Musicat no longer looks for or installs updates, since the updates it followed were Sonora's. It returns once Musicat has its own update service.
 - Musicat no longer offers to count its installation on Sonora's server.
-- Sessions start only once you choose a server in Settings → Sessions: your own, or Sonora's official server if you turn it on.
+- Settings no longer have a Sessions section, so the Sessions button cannot be switched off there and there is no server to pick. Sessions stay unavailable until Musicat has its own server, and a server chosen in an older version is no longer used.
 - Your Discord status no longer carries a Get Sonora button, is named after the service you listen on, and leaves out a link that only Musicat can open.
 - Your Discord status finds a cover online or uploads one only when you turn on Find covers online or Upload covers, and uploads go to Sonora's cover server only if you turn that on.
 - The window, taskbar, tray and system media controls say Musicat, and so do the app's messages.
@@ -71,9 +91,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Escape closes Settings on the first press, and the keyboard works in Settings as soon as it opens.
+- Escape closes a dialog on the first press after picking from a menu or clicking away from one.
+- Signing in to another account of the same service no longer shows the previous account's library while the new one loads.
+- The artist link under a Musicat song opens that song's artist, not "Various Artists" for a song on a compilation.
+- When your Musicat library has no matches, the YouTube Music results under them in search now scroll smoothly with the mouse wheel, show a scrollbar and stay clear of the player bar.
+- On a window too short for it, the Musicat sign-in screen now scrolls smoothly with the mouse wheel and shows a scrollbar.
+- Screen readers name the sign-in screen's scrollbar and read its position.
+- Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.
+- The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
 - Editing the tags of the playing song no longer makes it skip or blip.
 - Local releases sort by their full tagged date, not only the year.
 - On Windows, the top of Settings no longer shows faint lines across it.
+- The window can be dragged by its top edge again while Settings, Profile or another dialog is open, and the window buttons keep working.
 - Musicat albums, artists and playlists you don't own no longer show a heart or a Save button that did nothing, until Musicat can save them.
 - The message for a song that could not be played stays up while it offers Find another version, until you close it or another song fails.
 - Search says Searching… while results are on their way instead of No matches, and no longer shows an empty Browse heading when there are no genres to browse.

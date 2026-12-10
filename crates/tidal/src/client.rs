@@ -1278,6 +1278,7 @@ impl MusicApi for TidalClient {
             cover_large: wire::portrait(&detail, wire::PORTRAIT_LARGE),
             banner: None,
             biography,
+            biography_credit: None,
             monthly_listeners: None,
             followers,
             top_tracks: top.map(|page| wire::track_list(&page)).unwrap_or_default(),
