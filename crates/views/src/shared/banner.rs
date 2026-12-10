@@ -7,7 +7,7 @@ use gpui::{
 use ui::ActiveTheme as _;
 use ui::{Artwork, contrast, effects};
 
-use crate::chrome::Chrome;
+use crate::chrome::{Chrome, SheetTint};
 
 /// The least and the most room a banner adds above the hero, as shares of the cover's edge.
 /// In between, the banner box keeps `BOX_ASPECT` as its aspect, so a narrow page lifts the
@@ -74,23 +74,14 @@ const ACCENT_FADE_TO: f32 = 0.5;
 /// drawn across `span`, the width of the content area it bleeds to. The caller places it, as a
 /// rule absolutely over the page's top edge. It is dimmed throughout and stays sharp above the
 /// hero, then blurs, darkens and fades harder until it is gone at its bottom. A washed banner
-/// blurs its picture down to its colours instead and draws nothing while blurs are off, and an
-/// accent banner lays the darkened accent in its place. On a see-through window the banner keeps
-/// the window's opacity, as the page under it does.
+/// blurs its picture down to its colours instead and draws nothing while blurs are off.
 #[derive(IntoElement)]
 pub(crate) struct Banner {
     base: Div,
-    source: Source,
+    picture: Picture,
     span: Pixels,
     height: Pixels,
     hero: Pixels,
-}
-
-/// What a banner draws.
-enum Source {
-    Picture(Picture),
-    /// The theme's accent darkened toward the page colour, for a page with no picture of its own.
-    Accent,
 }
 
 /// The picture a banner shows.
@@ -108,22 +99,28 @@ impl Banner {
             washed: None,
             preview: None,
         };
-        Self::of(Source::Picture(picture), span, height, hero)
-    }
-
-    /// A banner filled with the theme's accent, darkened toward the page colour, instead of a
-    /// picture. It draws nothing while blurs are off, as a washed one does.
-    pub(crate) fn accent(span: Pixels, height: Pixels, hero: Pixels) -> Self {
-        Self::of(Source::Accent, span, height, hero)
-    }
-
-    fn of(source: Source, span: Pixels, height: Pixels, hero: Pixels) -> Self {
         Self {
             base: div(),
-            source,
+            picture,
             span,
             height,
             hero,
+        }
+    }
+
+    /// The tint behind a page with no picture of its own: the theme's accent darkened toward the
+    /// page colour, from `top` down to its hero, `hero` below, and fading into the page from
+    /// there. The sheet paints it in place of its own fill, so it takes the window's opacity
+    /// once and reaches the sheet's edges.
+    pub(crate) fn accent(top: Pixels, hero: Pixels, cx: &App) -> SheetTint {
+        let theme = cx.theme();
+        let page = theme.background;
+        let opaque = Hsla { a: 1., ..page };
+        let color = accent_fill(opaque, theme.primary).blend(opaque.opacity(DIM));
+        SheetTint {
+            top,
+            fade: hero + theme.metrics.cover * ACCENT_FADE_TO,
+            color: Hsla { a: page.a, ..color },
         }
     }
 
@@ -131,18 +128,14 @@ impl Banner {
     /// the hero beside it as a square `cover` wide. The wash decodes the picture at that size,
     /// so it shares the hero's decode and shows as soon as the cover does.
     pub(crate) fn washed(mut self, cover: Pixels) -> Self {
-        if let Source::Picture(picture) = &mut self.source {
-            picture.washed = Some(cover);
-        }
+        self.picture.washed = Some(cover);
         self
     }
 
     /// A smaller copy of the picture already at hand, which a washed banner draws until the
     /// picture itself has been decoded.
     pub(crate) fn preview(mut self, preview: Option<String>) -> Self {
-        if let Source::Picture(picture) = &mut self.source {
-            picture.preview = preview;
-        }
+        self.picture.preview = preview;
         self
     }
 
@@ -179,33 +172,7 @@ impl RenderOnce for Banner {
             .rounded_tl(corners.top_left)
             .rounded_tr(corners.top_right);
 
-        // The accent banner is one flat colour, so its dim and fade come down to a single
-        // dithered gradient into the page, drawn straight into the frame. Inside a layer it would
-        // pass through an offscreen texture whose dark steps no dither hides. On an opaque window
-        // it ends on the page colour rather than fading out, since the dither is scaled down with
-        // the alpha and would all but vanish toward the bottom.
-        // A see-through window's page colour already carries the window's opacity, so the fill is
-        // mixed from its opaque colour and takes the opacity once, at its top.
-        let picture = match self.source {
-            Source::Picture(picture) => picture,
-            Source::Accent => {
-                let opaque = Hsla { a: 1., ..page };
-                let accent = accent_fill(opaque, theme.primary).blend(opaque.opacity(DIM));
-                let end = match opacity < 1. {
-                    true => accent.opacity(0.),
-                    false => page,
-                };
-                let mut banner = base.when(effects(), |this| {
-                    this.bg(linear_gradient(
-                        180.,
-                        linear_color_stop(accent.opacity(opacity), 0.),
-                        linear_color_stop(end, (hero + (height - hero) * ACCENT_FADE_TO) / height),
-                    ))
-                });
-                banner.style().refine(&overrides);
-                return banner;
-            }
-        };
+        let picture = self.picture;
         // The box stretches to the page's edges at once, while the width measured here arrives a
         // frame later, so a window being resized would show the box's edge past the picture.
         // Everything is drawn a little wider than the box, centred in it, and the box clips the

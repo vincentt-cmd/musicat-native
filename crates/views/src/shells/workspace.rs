@@ -16,8 +16,8 @@ use ui::{
 };
 
 use crate::chrome::{
-    AppNotice, Chrome, Footing, Held, PlayerBar, SidebarLeft, SidebarRight, SwipeCue,
-    TitleBarOptions, sheet_frame,
+    AppNotice, Chrome, Footing, Held, PlayerBar, SheetTint, SidebarLeft, SidebarRight, SwipeCue,
+    TitleBarOptions, sheet_fill, sheet_frame,
 };
 use crate::shells::Shell;
 
@@ -278,6 +278,7 @@ impl Shell for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        SheetTint::clear(cx);
         let reserved = self.sidebar_right.read(cx).reserved_width();
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.adapt(reserved, window, cx));
@@ -506,14 +507,14 @@ impl Render for Workspace {
                             .ml(overlay_width)
                             // The page lies on the chrome as a sheet. Its fill stops at the
                             // curve of each rounded corner, where the sheet's frame lays the
-                            // chrome's colour instead.
-                            .bg(theme.background)
+                            // chrome's colour instead, and takes any tint the page lays at its top.
                             .rounded_tl(corners.top_left)
                             .rounded_tr(corners.top_right)
                             .rounded_bl(corners.bottom_left)
                             .rounded_br(corners.bottom_right)
                             .when(overlay, |this| this.overflow_hidden())
                             .when(covered, |this| this.hidden())
+                            .child(sheet_fill(theme.background, corners))
                             // A two-finger swipe across the page steps through its history,
                             // as in a browser.
                             .on_scroll({

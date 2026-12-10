@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, Entity, Pixels, StyleRefinement, Window, div, point};
+use gpui::{AnyElement, App, Div, Entity, Pixels, StyleRefinement, Window, canvas, div, point};
 
 use state::Sonora;
 use ui::{ActiveTheme as _, Scrollbar, snapped};
@@ -106,17 +106,22 @@ impl RenderOnce for Stage {
                         Banner::new(url, span, height, hero)
                             .washed(metrics.cover)
                             .preview(preview),
-                    ),
+                    )
+                    .into_any_element(),
             ),
-            // The accent has no blur for a clip to cut, and a layer of its own would band its
-            // gradient, so it scrolls with the page as it is.
+            // The accent is laid on the sheet, which paints it in place of its own fill, from
+            // where the banner's top lands once the page has scrolled.
             Behind::Accent => Some(
-                div()
-                    .absolute()
-                    .top(-inset)
-                    .left(-sides.left)
-                    .right(-sides.right)
-                    .child(Banner::accent(span, height, hero)),
+                canvas(
+                    move |bounds, _, cx| Banner::accent(bounds.top(), hero, cx).lay(cx),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top(-inset)
+                .left_0()
+                .right_0()
+                .h(height)
+                .into_any_element(),
             ),
         };
         stage.pt(rise).children(banner).child(self.hero)
