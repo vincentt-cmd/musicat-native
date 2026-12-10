@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Album and playlist pages show their blurred cover behind the header.
 - Songs, Liked Songs, History, Radio and Releases show the accent colour behind the header.
 - Profile, from the account button, shows who you are and cards for the song playing, your top songs and artists, what you played last, pinned playlists and saved albums. Edit your name, handle, bio and picture beside a live preview, and arrange the cards by dragging them between the two columns and a Hidden section only you see, where every card starts, or from each card's menu, which also picks a time range or marks a card friends only. Cards glide to their new places, and letting go anywhere over the lit Hidden section hides a card. Edits and the arrangement stay on this computer until Musicat quits and are not saved to your account. A demo shows how friends and requests could look, with made-up data, and sends nothing.
+- Remove songs you already played from the queue history.
 - Close a running Musicat from the command line with `quit`, which saves your queue and settings just like Quit in the app.
 - Settings → About shows the commit an installed Musicat build was made from beside its version, so two builds of the same version can be told apart.
 - Choose Musicat's streaming quality from the Streaming quality menu under Settings → Playback: Low, Normal, High or Very high (Opus at 32, 96, 160 or 320 kbps) to use less data, or Original, the file as uploaded, which stays the default. A song without a copy at your level plays the nearest one it has, or the original file.
@@ -79,6 +80,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Escape closes Settings on the first press, and the keyboard works in Settings as soon as it opens.
 - Escape closes a dialog on the first press after picking from a menu or clicking away from one.
 - Signing in to another account of the same service no longer shows the previous account's library while the new one loads.
+- Lyrics no longer jump a pixel as a new line settles into place.
+- Remove songs from the queue one after another without moving the mouse.
+- Moving and resizing elements glide smoothly instead of stepping a pixel at a time.
+- Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.
+- The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
 - On Windows, the top of Settings no longer shows faint lines across it.
 - The window can be dragged by its top edge again while Settings, Profile or another dialog is open, and the window buttons keep working.
 - Musicat albums, artists and playlists you don't own no longer show a heart or a Save button that did nothing, until Musicat can save them.

@@ -1,6 +1,6 @@
 # Musicat Ideas and Roadmap — archived draft
 
-Historical December 6 snapshot; some decisions and deployment statuses have since changed. Extracted text from the original DOCX, not a new implementation report.
+Historical December 6 snapshot; some decisions and deployment statuses have since changed. Extracted text from the original DOCX, not a new implementation report. The current roadmap is [docs/ROADMAP.md](../ROADMAP.md).
 
 
 Musicat Ideas and Roadmap

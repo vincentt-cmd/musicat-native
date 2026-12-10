@@ -1155,6 +1155,7 @@ impl Render for ArtistView {
             viewer.close_if_stale(owner.as_ref(), cover.as_deref(), window, cx)
         });
         if let Some(failure) = self.failure(cx) {
+            CoverViewer::unseen(&self.cover_viewer, cx);
             return div()
                 .id("artist-failure")
                 .role(Role::Alert)
