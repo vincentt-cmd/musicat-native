@@ -1486,7 +1486,18 @@ impl Session {
             .active
             .filter(|_| !self.local_only)
             .and_then(|_| self.features.get::<dyn AccountSecurity>());
+        // the account's kept artist pages go with it, whether or not this run opened an artist
+        let artist_pages = match self.local_only {
+            true => None,
+            false => self.provider_slug().zip(self.account_id()),
+        }
+        .map(|(provider, account)| {
+            crate::artist_cache::forget(Some(crate::artist_cache::Scope::of(provider, account)))
+        });
         self.leave(cx);
+        if let Some(forget) = artist_pages {
+            drop(self.io.spawn_blocking(forget));
+        }
         let Some(account) = account else {
             return;
         };
