@@ -1471,6 +1471,13 @@ pub trait MusicProvider: Send + Sync {
     fn stored_guest(&self) -> bool {
         false
     }
+    /// The id of the account whose sign-in is stored, the same id its profile carries once
+    /// signed in, read from what is stored with no network, so what is kept per account can be
+    /// found before the sign-in finishes or while it cannot. `None` when the provider cannot
+    /// tell.
+    fn stored_account(&self) -> Option<String> {
+        None
+    }
     /// A short name that tells this account apart from the provider's other accounts without
     /// giving away where its server is: the server's own name, or the username where the server
     /// has none. `None` while nothing is stored.

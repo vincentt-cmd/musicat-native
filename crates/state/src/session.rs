@@ -353,6 +353,18 @@ impl Session {
         }
     }
 
+    /// The account whose saved data is in use: the signed-in one, or while a stored sign-in
+    /// signs back in or carries on offline, that stored account, for a provider that can tell
+    /// which it is.
+    pub(crate) fn saved_account(&self) -> Option<String> {
+        match &self.state {
+            SessionState::Restoring | SessionState::Offline(_) => {
+                self.providers[self.active?].stored_account()
+            }
+            _ => self.account_id().map(str::to_owned),
+        }
+    }
+
     /// The signed-in account that can use a matching Soloist pairing.
     pub(crate) fn soloist_account(&self) -> Option<&str> {
         match &self.state {
@@ -1487,12 +1499,14 @@ impl Session {
             .filter(|_| !self.local_only)
             .and_then(|_| self.features.get::<dyn AccountSecurity>());
         // the account's kept artist pages go with it, whether or not this run opened an artist
+        // and whether it was signed in, signing back in or offline: what is asked for from now
+        // on is turned away at once, and the rows leave the disk off the main thread
         let artist_pages = match self.local_only {
             true => None,
-            false => self.provider_slug().zip(self.account_id()),
+            false => self.provider_slug().zip(self.saved_account()),
         }
         .map(|(provider, account)| {
-            crate::artist_cache::forget(Some(crate::artist_cache::Scope::of(provider, account)))
+            crate::artist_cache::forget(Some(crate::artist_cache::Scope::of(provider, &account)))
         });
         self.leave(cx);
         if let Some(forget) = artist_pages {

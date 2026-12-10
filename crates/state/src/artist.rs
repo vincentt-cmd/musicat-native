@@ -102,9 +102,6 @@ pub struct ArtistDetail {
     /// saved. It finishes for the artist it was made on even after the page moves on, and is
     /// dropped when the account changes.
     linking: Option<Task<()>>,
-    /// The account the pages kept on disk were last filed under, remembered so signing out
-    /// drops that account's pages after the session has already forgotten it.
-    scope: Option<Scope>,
 }
 
 /// The parts of a landed artist page whose asks going offline stopped.
@@ -129,7 +126,6 @@ impl ArtistDetail {
                 this.linking = None;
                 this.dossiers.clear();
                 this.outsides.clear();
-                this.scope = this.current_scope(cx);
                 if let Some(id) = this.id.clone().filter(|id| !id.is_local()) {
                     this.clear();
                     this.open(&id, cx);
@@ -139,9 +135,6 @@ impl ArtistDetail {
                 this.linking = None;
                 this.dossiers.clear();
                 this.outsides.clear();
-                if let Some(scope) = this.scope.take() {
-                    drop(this.io.spawn_blocking(artist_cache::forget(Some(scope))));
-                }
                 if !this.id.as_ref().is_some_and(ItemId::is_local) {
                     this.clear();
                     cx.notify();
@@ -180,7 +173,7 @@ impl ArtistDetail {
         })
         .detach();
 
-        let mut this = Self {
+        Self {
             id: None,
             opened_as: None,
             artist: None,
@@ -209,10 +202,7 @@ impl ArtistDetail {
             outside_request: None,
             outsides: HashMap::new(),
             linking: None,
-            scope: None,
-        };
-        this.scope = this.current_scope(cx);
-        this
+        }
     }
 
     /// The provider's own profile of the open artist, once it has answered.
@@ -1074,13 +1064,10 @@ impl ArtistDetail {
         Some(Scope::of(session.provider_slug()?, session.account_id()?))
     }
 
-    /// Where `at` keeps an entry for the signed-in account, remembering the account so signing
-    /// out drops its pages. Nothing is kept before the account is known.
-    fn entry(&mut self, cx: &App, at: impl FnOnce(&Scope) -> Entry) -> Option<Entry> {
-        let scope = self.current_scope(cx)?;
-        let entry = at(&scope);
-        self.scope = Some(scope);
-        Some(entry)
+    /// Where `at` keeps an entry for the signed-in account. Nothing is kept before the account
+    /// is known. The session drops the account's pages when it signs out.
+    fn entry(&self, cx: &App, at: impl FnOnce(&Scope) -> Entry) -> Option<Entry> {
+        self.current_scope(cx).map(|scope| at(&scope))
     }
 
     /// Whether an answer asked for as `id` is still the open page's.
