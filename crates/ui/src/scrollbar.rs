@@ -193,6 +193,8 @@ pub struct Scrollbar {
     /// The part of the offset `quantize` rounded off, which the next frame adds back so motion
     /// smaller than a device pixel per frame still adds up.
     remainder: Slot<Pixels>,
+    /// The Fluent key of the name a screen reader gives the bar, resolved at render.
+    label: Option<&'static str>,
 }
 
 impl Scrollbar {
@@ -222,7 +224,14 @@ impl Scrollbar {
             nudges: 0,
             middle_scroll: None,
             remainder: Slot::new(Pixels::ZERO),
+            label: None,
         }
+    }
+
+    /// Names the bar for screen readers by the Fluent key of what it scrolls.
+    pub fn labelled(mut self, key: &'static str) -> Self {
+        self.label = Some(key);
+        self
     }
 
     pub fn inset() -> Self {
@@ -784,6 +793,21 @@ impl Render for Scrollbar {
                     .clamp(Pixels::ZERO, (track - TICK_HIT).max(Pixels::ZERO));
                 (marker.center, top)
             });
+        // A screen reader moves the region a screen at a time, the way the bar's track does
+        // under a click, reading the offset when it acts rather than the one this frame drew.
+        let paged = {
+            let bar = cx.weak_entity();
+            let target = target.clone();
+            Rc::new(move |pages: f32, cx: &mut App| {
+                bar.update(cx, |this, cx| {
+                    let offset = (target.offset() + viewport * pages).clamp(Pixels::ZERO, hidden);
+                    this.stirred();
+                    target.set_offset(offset);
+                    this.moved(offset, cx);
+                })
+                .ok();
+            })
+        };
         let jump = target.clone();
         let drag = target.clone();
         let started = target.clone();
@@ -831,10 +855,19 @@ impl Render for Scrollbar {
             // collide the moment two bars share a parent.
             .id(("scrollbar", cx.entity_id()))
             .role(gpui::accesskit::Role::ScrollBar)
+            .when_some(self.label, |bar, key| bar.aria_label(i18n::translate(key)))
             .aria_orientation(gpui::accesskit::Orientation::Vertical)
             .aria_numeric_value(f64::from(progress))
             .aria_min_numeric_value(0.)
             .aria_max_numeric_value(1.)
+            .aria_numeric_value_step(f64::from((viewport / hidden).min(1.)))
+            .on_a11y_action(gpui::accesskit::Action::Increment, {
+                let paged = paged.clone();
+                move |_, _, cx| paged(1., cx)
+            })
+            .on_a11y_action(gpui::accesskit::Action::Decrement, move |_, _, cx| {
+                paged(-1., cx)
+            })
             .occlude()
             .absolute()
             .top(self.track_inset + self.track_top)

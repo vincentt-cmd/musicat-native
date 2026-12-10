@@ -154,10 +154,6 @@ toast-session-lost = Lidhja me Seancën u humb
 toast-session-ended = Seanca përfundoi
 toast-session-left = U largove nga Seanca
 toast-session-kicked = Organizatori të hoqi nga Seanca
-toast-sessions-server-saved = Serveri i Seancave u ruajt
-toast-sessions-server-empty = Shkruaj së pari adresën e serverit tënd
-toast-sessions-server-malformed = Kjo nuk duket si adresë serveri
-toast-sessions-server-silent = Asnjë server Sonora Sessions nuk përgjigjet në këtë adresë, ndaj nuk u ruajt
 
 # trouble
 trouble-offline = Pa lidhje

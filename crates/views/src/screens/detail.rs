@@ -92,6 +92,23 @@ impl Tracks for DetailTracks {
             .get::<PlaylistArrival>()
             .map(|arrival| arrival.0)
     }
+
+    /// A provider that lists playlists in the order songs were added dates none of their rows,
+    /// so the loading page keeps no room for a Date added column it would drop on arrival.
+    fn dates_rows(&self, cx: &App) -> bool {
+        let detail = self.0.read(cx);
+        if detail.kind() != Some(Collection::Playlist) {
+            return true;
+        }
+        let Some(id) = detail.id() else {
+            return true;
+        };
+        !Sonora::global(cx)
+            .session
+            .read(cx)
+            .features_of(Shelf::of(id))
+            .has::<PlaylistArrival>()
+    }
 }
 
 pub(crate) struct DetailView {
@@ -481,9 +498,11 @@ impl DetailView {
         let mut spare = match menu.is_some() {
             true => {
                 let gap = ACTION_GAP.to_pixels(window.rem_size());
-                let step = Button::width(std::iter::empty::<SharedString>(), window) + gap;
+                let step = Button::width(std::iter::empty::<SharedString>(), window, cx) + gap;
                 let room = PageHero::room(self.width - theme.metrics.inset * 2., window, cx);
-                ((room - play.width(window) - step) / step).floor().max(0.) as usize
+                ((room - play.width(window, cx) - step) / step)
+                    .floor()
+                    .max(0.) as usize
             }
             false => usize::MAX,
         };
@@ -815,6 +834,7 @@ impl Render for DetailView {
             viewer.close_if_stale(owner.as_ref(), cover.as_deref(), window, cx)
         });
         if let Some(failure) = self.failure(cx) {
+            CoverViewer::unseen(&self.cover_viewer, cx);
             return div()
                 .id("detail-failure")
                 .role(Role::Alert)

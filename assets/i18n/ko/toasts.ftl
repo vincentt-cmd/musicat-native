@@ -142,10 +142,6 @@ toast-session-lost = 세션과의 연결이 끊어졌습니다.
 toast-session-ended = 세션이 종료되었습니다.
 toast-session-left = 세션에서 나갔습니다.
 toast-session-kicked = 호스트가 나를 세션에서 내보냈습니다.
-toast-sessions-server-saved = 세션 서버가 저장되었습니다.
-toast-sessions-server-empty = 먼저 서버 주소를 입력하세요.
-toast-sessions-server-malformed = 올바른 서버 주소 형식이 아닙니다.
-toast-sessions-server-silent = 이 주소에서 응답하는 Sonora 세션 서버가 없어 저장되지 않았습니다.
 toast-cover-server-saved = 커버 서버가 저장되었습니다.
 toast-cover-server-empty = 먼저 커버 서버 주소를 입력하세요.
 

@@ -1,6 +1,7 @@
 mod ahead;
 mod ai_filter;
 mod artist;
+mod artist_cache;
 mod autostart;
 mod catalog;
 mod contributors;
@@ -44,7 +45,6 @@ mod scrobble;
 mod search;
 mod session;
 mod settings;
-mod sharing;
 mod sheets;
 mod signal;
 mod snapshot;
@@ -62,7 +62,7 @@ mod window_shape;
 
 pub use ahead::{Ahead, Peek, Spot};
 pub use ai_filter::AiFilter;
-pub use artist::{ArtistDetail, ArtistDetailEvent};
+pub use artist::{ArtistDetail, ArtistDetailEvent, OutsidePage, ProfileCheck};
 pub use autostart::Autostart;
 pub use contributors::{Contributor, Contributors};
 pub use control::Control;
@@ -122,7 +122,6 @@ pub use settings::{
     RomanizationScripts, SYSTEM_FONT, SideTab, ThemeFamily, ThemeOffer, ThemeVariant,
     VisualizerScreens, YOUTUBE_SOURCE, equalizer_profile_label, remember_window, window_placement,
 };
-pub use sharing::{ShareOutcome, Sharing};
 pub use signal::{Change, Equalizing, FLOAT_BITS, Following, Signal, SignalPath};
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};
 pub use song::{SongDetail, SongPageChanged};
@@ -344,8 +343,6 @@ pub struct Sonora {
     pub updates: Entity<Updates>,
     /// The owner's uploads into the signed-in provider's cloud library.
     pub uploads: Entity<Uploads>,
-    /// The owner sharing the private songs of that library with its listeners.
-    pub sharing: Entity<Sharing>,
     pub usage: Entity<Usage>,
     pub wake: Entity<Wake>,
     pub autostart: Entity<Autostart>,
@@ -501,15 +498,6 @@ pub fn init(
             cx,
         )
     });
-    let sharing = cx.new(|cx| {
-        Sharing::new(
-            session.clone(),
-            library.clone(),
-            uploads.clone(),
-            io.clone(),
-            cx,
-        )
-    });
     let usage = cx.new(|cx| Usage::new(session.clone(), database, io.clone(), cx));
     let pins = cx.new(|cx| Pins::new(settings.clone(), library.clone(), session.clone(), cx));
     let potoken = potoken::attach(cx);
@@ -532,7 +520,6 @@ pub fn init(
             playback.clone(),
             queue.clone(),
             session.clone(),
-            settings.clone(),
             io.clone(),
             cx,
         )
@@ -594,7 +581,6 @@ pub fn init(
         signal,
         updates,
         uploads,
-        sharing,
         usage,
         wake,
         autostart,

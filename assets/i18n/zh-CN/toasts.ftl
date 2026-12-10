@@ -139,10 +139,6 @@ toast-session-lost = 与一起听的连接已断开
 toast-session-ended = 一起听已结束
 toast-session-left = 你已退出一起听
 toast-session-kicked = 主持人已将你移出一起听
-toast-sessions-server-saved = 一起听服务器已保存
-toast-sessions-server-empty = 请先输入你的服务器地址
-toast-sessions-server-malformed = 这看起来不像服务器地址
-toast-sessions-server-silent = 此地址上没有 Sonora 一起听服务器响应，因此未保存
 
 # trouble
 trouble-offline = 无网络连接

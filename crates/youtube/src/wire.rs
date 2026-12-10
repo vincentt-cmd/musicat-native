@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use music::features::Attributed;
 use music::{
     Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, ItemId, Playlist, PlaylistDetail,
     ReleaseType, Track, TrackId, UserProfile,
@@ -148,6 +149,10 @@ pub fn artist(source: ytmusic::Artist) -> Artist {
         .chain(source.singles)
         .map(album)
         .collect();
+    let (biography, biography_credit) = match source.description {
+        Some(description) => wikipedia_credit(description),
+        None => (None, None),
+    };
     Artist {
         name: source.name,
         upcoming_release: None,
@@ -155,7 +160,8 @@ pub fn artist(source: ytmusic::Artist) -> Artist {
         // YouTube's header picture is also the artist's portrait, so the page washes the portrait
         // out behind the hero instead of showing the same picture twice.
         banner: None,
-        biography: source.description,
+        biography,
+        biography_credit,
         monthly_listeners: None,
         followers: None,
         top_tracks,
@@ -290,6 +296,43 @@ fn resized(url: &str, edge: u32) -> String {
         .collect::<Vec<_>>()
         .join("-");
     format!("{base}={options}")
+}
+
+/// Splits YouTube Music's closing line `From Wikipedia (<article>) under <licence> (<address>)`
+/// off an artist description, into a credit with those links. YouTube shortens a long licence
+/// address with an ellipsis, so a shortened one is read back from the licence's name. A
+/// description without that line comes back whole, with no credit.
+fn wikipedia_credit(description: String) -> (Option<String>, Option<Attributed>) {
+    const LEAD: &str = "From Wikipedia (";
+    let Some((text, credit)) = description.rfind(LEAD).and_then(|at| {
+        let tail = description[at + LEAD.len()..].trim_end();
+        let (page, rest) = tail.split_once(") under ")?;
+        let (license, address) = rest.strip_suffix(')')?.rsplit_once(" (")?;
+        let license = license.trim();
+        if !page.starts_with("https://") || license.is_empty() {
+            return None;
+        }
+        let shortened = address.ends_with("...") || address.ends_with('\u{2026}');
+        let license_url = match address.starts_with("http") && !shortened {
+            true => Some(address.to_owned()),
+            false => license
+                .rsplit_once("CC-BY-SA ")
+                .map(|(_, version)| version.trim())
+                .filter(|version| version.chars().all(|c| c.is_ascii_digit() || c == '.'))
+                .map(|version| format!("https://creativecommons.org/licenses/by-sa/{version}/")),
+        };
+        let credit = Attributed {
+            source: "Wikipedia".to_owned(),
+            license: Some(license.to_owned()),
+            license_url,
+            page: Some(page.to_owned()),
+            ..Attributed::default()
+        };
+        Some((description[..at].trim_end().to_owned(), credit))
+    }) else {
+        return (Some(description), None);
+    };
+    ((!text.is_empty()).then_some(text), Some(credit))
 }
 
 #[cfg(test)]

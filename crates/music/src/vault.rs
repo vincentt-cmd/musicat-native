@@ -39,7 +39,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::mem::DropGuard;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -77,6 +77,16 @@ const HEAD: usize = 64;
 /// milliseconds, so this only runs out while the keychain is prompting or stuck.
 const UNLOCK_WAIT: Duration = Duration::from_secs(5);
 
+/// The file in the cache folder listing the cache clears a locked vault still owes, one
+/// provider and scope per line, carried out once the vault has its key.
+const OWED: &str = ".owed-clears";
+/// What a removal ticket reads for a track the provider no longer serves, whose download and
+/// cached copies go rather than move. Tickets count up from zero and never reach it.
+const REVOKED: u64 = u64::MAX;
+
+/// The vault the app plays through, see [`Vault::share`].
+static SHARED: Mutex<Weak<Vault>> = Mutex::new(Weak::new());
+
 /// Answers the facts a provider keeps beside a track once the whole track has arrived, or
 /// `None` when the provider cannot vouch that it has.
 type Describe = Box<dyn FnOnce() -> Option<Vec<u8>> + Send>;
@@ -112,10 +122,27 @@ pub struct Vault {
     settled: watch::Sender<bool>,
     /// What the cache takes on disk, once a sweep has counted it.
     used: Mutex<Option<u64>>,
-    /// The tracks being downloaded, by shelf and id, with what to call a plain download's file.
+    /// The tracks being downloaded, by shelf, scope and id, with what to call a plain download's file.
     /// Whatever arrives for one of them goes to the downloads rather than the cache.
-    wanted: Mutex<HashMap<(&'static str, String), Option<String>>>,
+    wanted: Mutex<HashMap<Generation, Option<String>>>,
+    /// How many times each cache folder was cleared by [`Shelf::forget_cache`], by folder. Held
+    /// while a cache entry is moved into place, so a clear and a keep never interleave.
+    purges: Mutex<HashMap<PathBuf, u64>>,
+    /// The downloads on their way into the cache, by shelf, scope and id, with the ticket of the move.
+    /// A download of the track asked for since takes its entry, so the move leaves the file.
+    demoting: Mutex<HashMap<Generation, u64>>,
+    /// Hands out the tickets of [`demoting`](Self::demoting).
+    demotions: AtomicU64,
+    /// How many times each track's audio was removed or revoked, by shelf, scope and id. An
+    /// entry lands only when its track's count is still the one it began under, so a write
+    /// begun before a removal never brings the track back. Moved only under
+    /// [`demoting`](Self::demoting).
+    generations: Mutex<HashMap<Generation, u64>>,
 }
+
+/// Names a track in the vault's coordination maps: its shelf, the scope of the account it is
+/// kept for, and its id.
+type Generation = (&'static str, String, String);
 
 impl fmt::Debug for Vault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -140,6 +167,10 @@ impl Vault {
             settled: watch::Sender::new(false),
             used: Mutex::new(None),
             wanted: Mutex::new(HashMap::new()),
+            purges: Mutex::new(HashMap::new()),
+            demoting: Mutex::new(HashMap::new()),
+            demotions: AtomicU64::new(0),
+            generations: Mutex::new(HashMap::new()),
         }
     }
 
@@ -147,6 +178,20 @@ impl Vault {
     /// `$XDG_DATA_HOME/sonora/downloads`.
     pub fn standard(limit: u64) -> Self {
         Self::new(standard_root(), pinned_root(), limit)
+    }
+
+    /// Makes this the vault [`shared`](Self::shared) answers, for the app's own vault.
+    pub fn share(self: &Arc<Self>) {
+        *SHARED.lock().unwrap_or_else(|held| held.into_inner()) = Arc::downgrade(self);
+    }
+
+    /// The app's vault, for a provider that reaches its kept tracks with no engine running, as
+    /// signing out does after a run that never started one. `None` before the app made it.
+    pub fn shared() -> Option<Arc<Self>> {
+        SHARED
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .upgrade()
     }
 
     /// Changes how much the cache may hold. A lower limit evicts the least recently played
@@ -176,13 +221,96 @@ impl Vault {
         Ok(master)
     }
 
-    /// Lets the vault find and keep tracks under `master`. Only the first call counts.
-    pub fn unlock(&self, master: &[u8]) {
+    /// Lets the vault find and keep tracks under `master`, and carries out the cache clears it
+    /// owed while locked. Only the first call counts.
+    pub fn unlock(self: &Arc<Self>, master: &[u8]) {
         let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, VERSION).extract(master);
         if self.keys.set(prk).is_err() {
             log::debug!("vault: already unlocked");
         }
         self.settled.send_replace(true);
+        self.settle_owed();
+    }
+
+    /// Writes down that the cache of `provider` for `scope` is to be cleared once the vault has
+    /// its key, which a sign-out asks for while it has none. The list survives a restart, so a
+    /// keychain that answers only on a later run still gets the account's cache cleared.
+    fn owe_clear(&self, provider: &str, scope: &str) {
+        let written = create_private(&self.root).and_then(|()| {
+            let mut file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.root.join(OWED))?;
+            writeln!(file, "{provider}\t{scope}")?;
+            Ok(())
+        });
+        if let Err(error) = written {
+            log::warn!("vault: cannot note a {provider} cache to clear later: {error:#}");
+        }
+    }
+
+    /// Clears every cache owed since a run that had no key, then the list of them.
+    fn settle_owed(self: &Arc<Self>) {
+        let Some(prk) = self.keys.get() else {
+            return;
+        };
+        let list = self.root.join(OWED);
+        let Ok(owed) = fs::read_to_string(&list) else {
+            return;
+        };
+        for line in owed.lines() {
+            let Some((provider, scope)) = line.split_once('\t') else {
+                continue;
+            };
+            if let Some(folder) = cache_folder_in(&self.root, prk, provider, scope) {
+                self.clear_folder(provider, folder);
+            }
+        }
+        if let Err(error) = fs::remove_file(&list)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            log::warn!("vault: cannot drop the list of caches to clear: {error}");
+        }
+    }
+
+    /// Removes cache folder `folder` of `provider` and at once refuses what recordings still in
+    /// flight would add to it. The folder is moved aside first, so a later keep there starts
+    /// from an empty folder. Either way the removal runs off the calling thread.
+    fn clear_folder(self: &Arc<Self>, provider: &str, folder: PathBuf) {
+        let provider = provider.to_owned();
+        let mut purges = self.purges();
+        *purges.entry(folder.clone()).or_default() += 1;
+        let mut tag = [0; 8];
+        SystemRandom::new().fill(&mut tag).ok();
+        let aside = self.root.join(format!(".forgotten-{}", hex(&tag)));
+        let removing = match fs::rename(&folder, &aside) {
+            Ok(()) => {
+                drop(purges);
+                *self.used.lock().unwrap_or_else(|held| held.into_inner()) = None;
+                std::thread::Builder::new()
+                    .name("vault-forget".into())
+                    .spawn(move || forget_folder(&provider, &aside))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+            // a folder that cannot move, such as one with a track still open on Windows, is
+            // emptied in place, holding off every keep until it is gone
+            Err(error) => {
+                log::debug!("vault: cannot move the cached {provider} tracks aside: {error}");
+                drop(purges);
+                let vault = self.clone();
+                std::thread::Builder::new()
+                    .name("vault-forget".into())
+                    .spawn(move || {
+                        let purges = vault.purges();
+                        forget_folder(&provider, &folder);
+                        drop(purges);
+                        *vault.used.lock().unwrap_or_else(|held| held.into_inner()) = None;
+                    })
+            }
+        };
+        if let Err(error) = removing {
+            log::warn!("vault: cannot clear cached tracks: {error}");
+        }
     }
 
     /// Gives up on the key for this session, so lookups stop waiting for it and miss at once.
@@ -243,6 +371,28 @@ impl Vault {
         *self.used.lock().unwrap_or_else(|held| held.into_inner()) = None;
     }
 
+    fn generations(&self) -> MutexGuard<'_, HashMap<Generation, u64>> {
+        self.generations
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+    }
+
+    fn demoting(&self) -> std::sync::MutexGuard<'_, HashMap<Generation, u64>> {
+        self.demoting
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+    }
+
+    fn purges(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, u64>> {
+        self.purges.lock().unwrap_or_else(|held| held.into_inner())
+    }
+
+    /// How many times the cache folder `folder` was cleared, which a cache entry remembers from
+    /// its start and checks again as it is kept.
+    fn purged(&self, folder: &Path) -> u64 {
+        self.purges().get(folder).copied().unwrap_or(0)
+    }
+
     /// The folder `provider` keeps its downloads in, made readable by the owner alone when it
     /// does not exist yet, for opening it in a file manager.
     pub fn downloads_of(&self, provider: &str) -> Result<PathBuf> {
@@ -290,7 +440,7 @@ impl Vault {
         }
     }
 
-    fn wanted(&self) -> std::sync::MutexGuard<'_, HashMap<(&'static str, String), Option<String>>> {
+    fn wanted(&self) -> std::sync::MutexGuard<'_, HashMap<Generation, Option<String>>> {
         self.wanted.lock().unwrap_or_else(|held| held.into_inner())
     }
 
@@ -338,6 +488,19 @@ pub struct Shelf {
     scope: String,
     /// Whether downloads may be kept as plain files, see [`Shelf::plain`].
     plain: bool,
+}
+
+/// A download on its way into the cache, from [`Shelf::demotion`] to [`Shelf::demote`].
+#[derive(Debug)]
+pub struct Demotion {
+    id: String,
+    ticket: u64,
+    /// The purge count of the cache folder when the move was asked for, or `None` while the
+    /// vault was locked.
+    purged: Option<u64>,
+    /// The track's [`Vault::generations`] count once the move was asked for, which the copy in
+    /// the cache lands under, so a revoke since takes it away.
+    generation: u64,
 }
 
 impl fmt::Debug for Shelf {
@@ -447,14 +610,12 @@ impl Shelf {
     /// Marks track `id` as being downloaded, so the next fetch of it is kept as a download.
     /// `label` names the file when the download is plain, and `None` names it after a hash.
     pub fn want(&self, id: &str, label: Option<String>) {
-        self.vault
-            .wanted()
-            .insert((self.provider, id.to_owned()), label);
+        self.vault.wanted().insert(self.track_key(id), label);
     }
 
     /// Ends what [`want`](Self::want) started.
     pub fn unwant(&self, id: &str) {
-        self.vault.wanted().remove(&(self.provider, id.to_owned()));
+        self.vault.wanted().remove(&self.track_key(id));
     }
 
     /// Whether track `id` has been downloaded. It answers no while the vault is still unlocking,
@@ -533,11 +694,234 @@ impl Shelf {
         }
     }
 
+    /// Removes what this shelf cached, for its own scope alone, and at once refuses what its
+    /// recordings still in flight would add. The folder is moved aside before it is removed, so
+    /// a later shelf of the same scope starts empty and the removal never reaches what that one
+    /// keeps. A locked vault clears it once it has its key, on this run or a later one.
+    /// Downloads stay.
+    pub fn forget_cache(&self) {
+        let Some(prk) = self.vault.keys.get() else {
+            // nothing can be kept or found without the key, so the clear waits for it
+            if !self.scope.is_empty() {
+                self.vault.owe_clear(self.provider, &self.scope);
+            }
+            return;
+        };
+        let Some(folder) = self.cache_folder(prk) else {
+            return;
+        };
+        self.vault.clear_folder(self.provider, folder);
+    }
+
+    /// Starts moving the download of track `id` into the cache, on the thread that removes the
+    /// download, before [`demote`](Self::demote) runs elsewhere. The ticket remembers the move
+    /// and the cache as it is now, so a download of the track asked for since keeps the file,
+    /// and a cache cleared since takes nothing from the move.
+    pub fn demotion(&self, id: &str) -> Demotion {
+        let ticket = self.vault.demotions.fetch_add(1, Ordering::Relaxed);
+        let generation = {
+            let mut demoting = self.vault.demoting();
+            demoting.insert(self.track_key(id), ticket);
+            // a write of the track begun before this removal does not land
+            self.bump(id);
+            self.generation(id)
+        };
+        let purged = self
+            .vault
+            .keys
+            .get()
+            .and_then(|prk| self.cache_folder(prk))
+            .map(|folder| self.vault.purged(&folder));
+        Demotion {
+            id: id.to_owned(),
+            ticket,
+            purged,
+            generation,
+        }
+    }
+
+    /// Whether the download of track `id` is being moved into the cache, its removal under way.
+    pub fn demoting(&self, id: &str) -> bool {
+        self.vault.demoting().contains_key(&self.track_key(id))
+    }
+
+    /// Takes the download of track `id` back from a move into the cache still under way, so the
+    /// move leaves the file, and says whether the download is on disk. Both happen under the lock
+    /// [`demote`](Self::demote) decides and removes under, so a download it answers yes for
+    /// stays.
+    pub fn claim(&self, id: &str) -> bool {
+        let mut demoting = self.vault.demoting();
+        demoting.remove(&self.track_key(id));
+        self.holds(id)
+    }
+
+    /// Removes the download of track `id` and its cached copies under `cached`, for a track
+    /// the provider no longer serves, rather than moving it into the cache as a removal does.
+    /// A move into the cache still under way drops what it copied, and a download still
+    /// arriving does not land, until a download of the track is asked for anew.
+    pub fn revoke(&self, id: &str, cached: &[String]) {
+        let mut demoting = self.vault.demoting();
+        demoting.insert(self.track_key(id), REVOKED);
+        // a download or cached copy still arriving does not land
+        self.bump(id);
+        self.discard(id);
+        for variant in cached {
+            self.forget_cached(id, variant);
+        }
+    }
+
+    /// The removal lock, held while a download of track `id` begun at `generation` lands, when
+    /// the download is still the track's: nothing removed the track since it began, nothing is
+    /// removing it, and it is being downloaded or replaces the download on disk. `None` when it
+    /// is not, and it must not land.
+    fn landing(
+        &self,
+        id: &str,
+        generation: u64,
+    ) -> Option<MutexGuard<'_, HashMap<Generation, u64>>> {
+        let demoting = self.vault.demoting();
+        let removing = demoting.contains_key(&self.track_key(id));
+        let current = self.generation(id) == generation;
+        (current && !removing && (self.is_wanted(id) || self.holds(id))).then_some(demoting)
+    }
+
+    /// How many times the audio of track `id` was removed or revoked on this shelf.
+    fn generation(&self, id: &str) -> u64 {
+        self.vault
+            .generations()
+            .get(&self.track_key(id))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// What the vault's coordination maps name track `id` of this shelf by: its provider, the
+    /// scope of the account it is kept for, and the id, so one account never stands in for
+    /// another that has a track of the same id.
+    fn track_key(&self, id: &str) -> Generation {
+        (self.provider, self.scope.clone(), id.to_owned())
+    }
+
+    /// Counts a removal of the audio of track `id`. Called holding the removal lock.
+    fn bump(&self, id: &str) {
+        *self
+            .vault
+            .generations()
+            .entry(self.track_key(id))
+            .or_insert(0) += 1;
+    }
+
+    /// Moves the download `demotion` names into the cache, where it plays like any track that
+    /// played and is given up when the cache needs the room. `variant` reads from the kept facts
+    /// what the cached copy is found under, and answering `None` removes the download instead,
+    /// as a plain shelf, caching turned off or a copy that cannot move does. A download of the
+    /// track asked for since the demotion began keeps the file. It reads and writes the whole
+    /// track, so it runs on a blocking thread.
+    pub fn demote(&self, demotion: Demotion, variant: impl FnOnce(&[u8]) -> Option<String>) {
+        let demoted = self.move_to_cache(&demotion, variant);
+        if let Err(error) = &demoted {
+            log::warn!(
+                "vault: cannot move a {} download to the cache: {error:#}",
+                self.provider
+            );
+        }
+        let id = demotion.id.as_str();
+        let key = self.track_key(id);
+        // the decision and the removal hold the lock a claim takes, so a download that claims the
+        // file either keeps it or finds it gone; the lock order is demoting, then wanted
+        let mut demoting = self.vault.demoting();
+        if demoting.get(&key) == Some(&REVOKED) {
+            // no longer served while it moved: neither the download nor its copy stays
+            self.discard(id);
+            if let Ok(Some(variant)) = &demoted {
+                self.forget_cached(id, variant);
+            }
+            return;
+        }
+        if demoting.get(&key) != Some(&demotion.ticket) {
+            return;
+        }
+        demoting.remove(&key);
+        // downloaded again while it moved: the download stays
+        if !self.is_wanted(id) {
+            self.discard(id);
+        }
+    }
+
+    /// Copies the download `demotion` names into the cache, and says which variant it copied
+    /// it under, if any.
+    fn move_to_cache(
+        &self,
+        demotion: &Demotion,
+        variant: impl FnOnce(&[u8]) -> Option<String>,
+    ) -> Result<Option<String>> {
+        let id = demotion.id.as_str();
+        let caching = self.vault.caching.load(Ordering::Relaxed);
+        let Some(prk) = self.vault.keys.get().filter(|_| caching && !self.plain) else {
+            return Ok(None);
+        };
+        let Some(kept) = self.find_in(prk, Place::Pinned, id, "") else {
+            return Ok(None);
+        };
+        let Some(variant) = variant(&kept.facts) else {
+            return Ok(None);
+        };
+        let moved = variant.clone();
+        let facts = kept.facts.clone();
+        let mut pending = self
+            .begin(Place::Cache, id, &variant, Box::new(move || Some(facts)))?
+            .context("the vault is locked")?;
+        // a cache cleared since the move was asked for, as a sign-out does, takes nothing of it
+        pending.purged = demotion.purged.context("the vault was locked")?;
+        // nor does a revoke since: the copy lands under the move's generation, not today's
+        if let Some(born) = &mut pending.born {
+            born.generation = demotion.generation;
+        }
+        copy(kept, pending)?;
+        log::debug!("vault: moved a {} download to the cache", self.provider);
+        Ok(Some(moved))
+    }
+
+    /// Whether a whole cached copy of track `id` as `variant` describes it is on disk, while
+    /// caching is on. It answers no while the vault is locked.
+    pub fn caches(&self, id: &str, variant: &str) -> bool {
+        let Some(prk) = self.vault.keys.get() else {
+            return false;
+        };
+        self.vault.caching.load(Ordering::Relaxed)
+            && self
+                .spot(prk, Place::Cache, id, variant)
+                .is_some_and(|(_, path)| path.is_file())
+    }
+
+    /// Removes the cached copy of track `id` as `variant` describes it, such as one the provider
+    /// no longer serves. A download of it stays.
+    pub fn forget_cached(&self, id: &str, variant: &str) {
+        let Some(prk) = self.vault.keys.get() else {
+            return;
+        };
+        let Some((_, path)) = self.spot(prk, Place::Cache, id, variant) else {
+            return;
+        };
+        match fs::remove_file(path) {
+            Ok(()) => {
+                log::debug!("vault: forgot a cached {} track", self.provider);
+                *self
+                    .vault
+                    .used
+                    .lock()
+                    .unwrap_or_else(|held| held.into_inner()) = None;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => log::warn!(
+                "vault: cannot forget a cached {} track: {error}",
+                self.provider
+            ),
+        }
+    }
+
     /// Whether track `id` is being downloaded, so what arrives for it goes to the downloads.
     pub fn is_wanted(&self, id: &str) -> bool {
-        self.vault
-            .wanted()
-            .contains_key(&(self.provider, id.to_owned()))
+        self.vault.wanted().contains_key(&self.track_key(id))
     }
 
     fn find_in(&self, prk: &hkdf::Prk, place: Place, id: &str, variant: &str) -> Option<Kept> {
@@ -607,7 +991,7 @@ impl Shelf {
             context.update(&[0]);
         }
         let name = hex(&context.finish().as_ref()[..16]);
-        self.folder(Place::Pinned).join(INDEX).join(name)
+        self.downloads().join(INDEX).join(name)
     }
 
     /// The audio file of a plain download of track `id` and the facts its index carries, or
@@ -624,7 +1008,7 @@ impl Shelf {
             log::warn!("vault: a {} index names no usable file", self.provider);
             return None;
         }
-        let path = self.folder(Place::Pinned).join(name);
+        let path = self.downloads().join(name);
         if !path.is_file() {
             fs::remove_file(&index).ok();
             return None;
@@ -673,9 +1057,23 @@ impl Shelf {
         fs::remove_file(self.index_path(id)).ok();
     }
 
-    /// The folder this shelf keeps its entries in within `place`.
-    fn folder(&self, place: Place) -> PathBuf {
-        self.vault.base(place).join(self.provider)
+    /// The folder this shelf keeps its entries in within `place`. A scoped shelf caches in a
+    /// folder of its own beside the provider's, named by a keyed hash of the scope, so one scope's
+    /// cache is cleared without touching another's. Downloads of every scope share one folder.
+    fn folder(&self, prk: &hkdf::Prk, place: Place) -> Option<PathBuf> {
+        match place {
+            Place::Pinned => Some(self.downloads()),
+            Place::Cache => self.cache_folder(prk),
+        }
+    }
+
+    fn cache_folder(&self, prk: &hkdf::Prk) -> Option<PathBuf> {
+        cache_folder_in(&self.vault.root, prk, self.provider, &self.scope)
+    }
+
+    /// The folder this shelf keeps its downloads in.
+    fn downloads(&self) -> PathBuf {
+        self.vault.pinned.join(self.provider)
     }
 
     /// The file name and path of a track in `place`. The name is a keyed hash that says nothing
@@ -701,7 +1099,7 @@ impl Shelf {
             Place::Pinned => context.update(&[1]),
         }
         let name = hex(&context.sign().as_ref()[..16]);
-        let path = self.folder(place).join(&name);
+        let path = self.folder(prk, place)?.join(&name);
         Some((name, path))
     }
 
@@ -734,7 +1132,7 @@ impl Shelf {
             .spot(prk, place, id, variant)
             .context("cannot name the entry")?;
         let base = self.vault.base(place);
-        let folder = self.folder(place);
+        let folder = self.folder(prk, place).context("cannot name the folder")?;
         create_private(base)?;
         create_private(&folder)?;
         let mut salt = [0; SALT];
@@ -749,7 +1147,15 @@ impl Shelf {
             Place::Pinned => (None, u64::MAX),
         };
         Ok(Some(Pending {
+            purged: cache.as_ref().map_or(0, |vault| vault.purged(&folder)),
+            fence: folder,
             cache,
+            born: Some(Born {
+                shelf: self.clone(),
+                id: id.to_owned(),
+                generation: self.generation(id),
+                pinned: place == Place::Pinned,
+            }),
             path,
             name,
             file,
@@ -767,7 +1173,7 @@ impl Shelf {
     /// are settled when it is kept, once the label and the format are known.
     fn begin_plain(&self, id: &str, facts: Describe) -> Result<Pending> {
         let index = self.index_path(id);
-        let folder = self.folder(Place::Pinned);
+        let folder = self.downloads();
         create_private(self.vault.base(Place::Pinned))?;
         create_private(&folder)?;
         create_private(&folder.join(INDEX))?;
@@ -779,11 +1185,19 @@ impl Shelf {
         let label = self
             .vault
             .wanted()
-            .get(&(self.provider, id.to_owned()))
+            .get(&self.track_key(id))
             .cloned()
             .flatten();
         Ok(Pending {
             cache: None,
+            born: Some(Born {
+                shelf: self.clone(),
+                id: id.to_owned(),
+                generation: self.generation(id),
+                pinned: true,
+            }),
+            purged: 0,
+            fence: PathBuf::new(),
             path: folder,
             name,
             file,
@@ -1045,6 +1459,14 @@ impl<S: Source> Source for Recording<S> {
 struct Pending {
     /// The vault whose cache the entry counts against, or `None` for a download.
     cache: Option<Arc<Vault>>,
+    /// The track the entry is for, and the removals it began after, which it lands only while
+    /// no other has happened.
+    born: Option<Born>,
+    /// The purge count of its cache folder when the entry began. A cache entry is dropped rather
+    /// than kept once that folder was cleared since.
+    purged: u64,
+    /// The cache folder the entry goes into, whose purges it checks.
+    fence: PathBuf,
     /// Where a sealed entry goes, or the folder a plain download goes into.
     path: PathBuf,
     name: String,
@@ -1062,6 +1484,16 @@ struct Pending {
     written: u64,
     /// The most one entry may take before it is given up on.
     ceiling: u64,
+}
+
+/// The track an entry is written for, as it was when the entry began.
+struct Born {
+    shelf: Shelf,
+    id: String,
+    /// The track's [`Vault::generations`] count when the entry began.
+    generation: u64,
+    /// Whether the entry is a download, which also has to still be the track's.
+    pinned: bool,
 }
 
 /// What a plain download needs beyond what every entry has.
@@ -1119,8 +1551,9 @@ impl Pending {
             .take()
             .and_then(|facts| facts())
             .context("the provider cannot vouch for the whole track")?;
+        let born = self.born.take();
         if let Some(plain) = self.plain.take() {
-            return self.commit_plain(plain, told);
+            return self.commit_plain(plain, told, born);
         }
         let length = self.written - SALT as u64;
         self.seal(Block::Last)?;
@@ -1141,10 +1574,44 @@ impl Pending {
         self.file.write_all(&sealed.to_le_bytes())?;
         self.file.flush()?;
         let size = self.file.as_file().metadata()?.len();
+        let purges = self.cache.as_ref().map(|vault| vault.purges());
+        if purges
+            .as_deref()
+            .is_some_and(|purges| purges.get(&self.fence).copied().unwrap_or(0) != self.purged)
+        {
+            bail!("the cache was cleared while the track arrived");
+        }
+        // a download lands only while it is still the track's, and any entry only while its
+        // track was not removed since it began; the lock is held until it is in place
+        let mut cached = None;
+        let landing = match &born {
+            Some(born) if born.pinned => Some(
+                born.shelf
+                    .landing(&born.id, born.generation)
+                    .context("the download was removed while it arrived")?,
+            ),
+            Some(born) => {
+                let generations = born.shelf.vault.generations();
+                if generations
+                    .get(&born.shelf.track_key(&born.id))
+                    .copied()
+                    .unwrap_or(0)
+                    != born.generation
+                {
+                    bail!("the track was removed while it arrived");
+                }
+                cached = Some(generations);
+                None
+            }
+            None => None,
+        };
         self.file
             .persist(&self.path)
             .map_err(io::Error::from)
             .context("cannot move the entry into place")?;
+        drop(landing);
+        drop(cached);
+        drop(purges);
         log::debug!(
             "vault: kept a track, {:.1} MiB",
             size as f64 / (1024.0 * 1024.0)
@@ -1157,8 +1624,17 @@ impl Pending {
 
     /// Moves a plain download into place under a free name after its label, then writes the
     /// index that finds it, and removes any older file the index named.
-    fn commit_plain(mut self, plain: Plain, told: Vec<u8>) -> Result<()> {
+    fn commit_plain(mut self, plain: Plain, told: Vec<u8>, born: Option<Born>) -> Result<()> {
         self.file.flush()?;
+        // the download lands only while it is still the track's, held until its index names it
+        let landing = match &born {
+            Some(born) => Some(
+                born.shelf
+                    .landing(&born.id, born.generation)
+                    .context("the download was removed while it arrived")?,
+            ),
+            None => None,
+        };
         let stem = plain
             .label
             .map(|label| file_stem(&label))
@@ -1210,6 +1686,7 @@ impl Pending {
         if let Some(older) = older.filter(|older| *older != file_name && !older.contains('/')) {
             fs::remove_file(self.path.join(older)).ok();
         }
+        drop(landing);
         log::debug!(
             "vault: kept a plain download, {:.1} MiB",
             self.written as f64 / (1024.0 * 1024.0)
@@ -1363,6 +1840,29 @@ fn create_private(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Removes a cache folder `provider` kept, logging what it could not remove.
+/// The cache folder of `provider` for `scope` under `root`. A scoped one is named by a keyed hash
+/// of the scope, so the folder names no account.
+fn cache_folder_in(root: &Path, prk: &hkdf::Prk, provider: &str, scope: &str) -> Option<PathBuf> {
+    if scope.is_empty() {
+        return Some(root.join(provider));
+    }
+    let key: hmac::Key = prk
+        .expand(&[b"folder", provider.as_bytes()], hmac::HMAC_SHA256)
+        .ok()?
+        .into();
+    let tag = hmac::sign(&key, scope.as_bytes());
+    Some(root.join(format!("{provider}-{}", hex(&tag.as_ref()[..8]))))
+}
+
+fn forget_folder(provider: &str, folder: &Path) {
+    match remove(folder) {
+        Ok(()) => log::info!("vault: forgot the cached {provider} tracks of an account"),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => log::warn!("vault: cannot forget the cached {provider} tracks: {error}"),
+    }
+}
+
 /// Removes a file or a whole folder.
 fn remove(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path)?.is_dir() {
@@ -1423,6 +1923,15 @@ fn abandoned(root: &Path) -> Vec<(PathBuf, SystemTime, u64)> {
     let now = SystemTime::now();
     let mut entries = Vec::new();
     for shelf in fs::read_dir(root).into_iter().flatten().flatten() {
+        // a cache folder moved aside to be forgotten, which a crash left behind
+        if shelf
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".forgotten-")
+        {
+            remove(&shelf.path()).ok();
+            continue;
+        }
         for item in fs::read_dir(shelf.path()).into_iter().flatten().flatten() {
             let Ok(metadata) = item.metadata() else {
                 continue;

@@ -1208,6 +1208,7 @@ pub fn artist(value: &Resource, root: &str) -> Option<Artist> {
         biography: text(&notes.text)
             .or_else(|| text(&notes.standard))
             .or_else(|| text(&attributes.artist_bio)),
+        biography_credit: None,
         monthly_listeners: None,
         followers: None,
         top_tracks: view(value, "top-songs")
@@ -1256,6 +1257,7 @@ pub fn library_artist_page(value: &Resource, root: &str) -> Option<Artist> {
         upcoming_release: None,
         banner: banner(attributes),
         biography: None,
+        biography_credit: None,
         monthly_listeners: None,
         followers: None,
         top_tracks,

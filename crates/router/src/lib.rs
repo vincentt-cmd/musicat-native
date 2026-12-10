@@ -172,11 +172,13 @@ impl Screen {
     }
 }
 
-/// One page of settings. The first thirteen are sections of the six tabs, each tab showing its sections
-/// one after another on one scrolling page, and the last three are drill-ins that open from a row
+/// One page of settings. The first ones are sections of the tabs, each tab showing its sections
+/// one after another on one scrolling page, and the last ones are drill-ins that open from a row
 /// on their parent page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsPage {
+    /// The Musicat account itself: who is signed in, its email, password and log out.
+    Account,
     Providers,
     General,
     Appearance,
@@ -202,7 +204,8 @@ pub enum SettingsPage {
 
 impl SettingsPage {
     /// Every page, the sections first and the drill-ins after them.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
+        Self::Account,
         Self::Providers,
         Self::General,
         Self::Appearance,
@@ -226,6 +229,7 @@ impl SettingsPage {
 
     pub fn id(self) -> &'static str {
         match self {
+            Self::Account => "account",
             Self::Providers => "providers",
             Self::General => "general",
             Self::Appearance => "appearance",
@@ -251,6 +255,7 @@ impl SettingsPage {
     /// The Fluent key of the page's name.
     pub fn key(self) -> &'static str {
         match self {
+            Self::Account => "settings-page-account",
             Self::Providers => "settings-page-providers",
             Self::General => "settings-page-general",
             Self::Appearance => "settings-page-appearance",
@@ -290,6 +295,7 @@ impl SettingsPage {
     /// The tab the page shows in. A drill-in belongs to its parent's tab.
     pub fn tab(self) -> SettingsTab {
         match self {
+            Self::Account => SettingsTab::Account,
             Self::Providers
             | Self::MusicFolders
             | Self::RadioStations
@@ -306,10 +312,12 @@ impl SettingsPage {
     }
 }
 
-/// One tab of the settings header. A tab is one scrolling page of its sections, each a former
+/// One category of the settings dialog's navigation. A tab is one scrolling page of its sections, each a former
 /// page under its own title.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTab {
+    /// The Musicat account, kept apart from the streaming services under General.
+    Account,
     General,
     Appearance,
     Lyrics,
@@ -321,8 +329,9 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    /// Every tab, in the order the header shows them.
-    pub const ALL: [Self; 7] = [
+    /// Every tab, in the order the navigation shows them.
+    pub const ALL: [Self; 8] = [
+        Self::Account,
         Self::General,
         Self::Appearance,
         Self::Lyrics,
@@ -334,6 +343,7 @@ impl SettingsTab {
 
     pub fn id(self) -> &'static str {
         match self {
+            Self::Account => "account",
             Self::General => "general",
             Self::Appearance => "appearance",
             Self::Lyrics => "lyrics",
@@ -347,6 +357,7 @@ impl SettingsTab {
     /// The Fluent key of the tab's name.
     pub fn key(self) -> &'static str {
         match self {
+            Self::Account => "settings-page-account",
             Self::General => "settings-page-general",
             Self::Appearance => "settings-page-appearance",
             Self::Lyrics => "settings-page-lyrics",
@@ -357,9 +368,10 @@ impl SettingsTab {
         }
     }
 
-    /// The icon before the tab's name in the header, and beside a search result found in it.
+    /// The icon before the tab's name in the navigation, and beside a search result found in it.
     pub fn icon(self) -> &'static str {
         match self {
+            Self::Account => "icons/circle-user-round.svg",
             Self::General => "icons/settings.svg",
             Self::Appearance => "icons/palette.svg",
             Self::Lyrics => "icons/mic-vocal.svg",
@@ -373,6 +385,7 @@ impl SettingsTab {
     /// The pages the tab shows, top to bottom. The first is the one the tab opens on.
     pub fn sections(self) -> &'static [SettingsPage] {
         match self {
+            Self::Account => &[SettingsPage::Account],
             Self::General => &[
                 SettingsPage::Providers,
                 SettingsPage::General,
@@ -531,4 +544,10 @@ pub fn up(parent: Destination, cx: &mut App) {
 /// Opens settings on the page they last showed, or on General the first time.
 pub fn open_settings(cx: &mut App) {
     trail(cx).update(cx, |navigation, cx| navigation.open_settings(cx));
+}
+
+/// Closes the settings dialog onto the page it opened over, stepping back past every settings
+/// page visited since, so the history before settings is left as it was.
+pub fn close_settings(cx: &mut App) {
+    trail(cx).update(cx, |navigation, cx| navigation.close_settings(cx));
 }

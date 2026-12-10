@@ -139,10 +139,6 @@ toast-session-lost = Kehilangan koneksi ke Sesi
 toast-session-ended = Sesi berakhir
 toast-session-left = Anda keluar dari Sesi
 toast-session-kicked = Tuan rumah mengeluarkan Anda dari Sesi
-toast-sessions-server-saved = Server sesi disimpan
-toast-sessions-server-empty = Ketik alamat server Anda terlebih dahulu
-toast-sessions-server-malformed = Itu tidak terbaca sebagai alamat server
-toast-sessions-server-silent = Tidak ada server Sonora Sessions yang menjawab di alamat ini, jadi tidak disimpan
 
 # trouble
 trouble-offline = Tidak ada koneksi

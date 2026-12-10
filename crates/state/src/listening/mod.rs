@@ -4,7 +4,6 @@
 //! signed in to the provider the session was started on, and local files are never shared.
 
 mod link;
-mod server;
 mod wire;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -16,14 +15,17 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 pub use wire::Member;
 
-use crate::{
-    AppSettings, Io, Outcome, Playback, Queue, Session, SessionEvent, SessionState, Toasts,
-};
+use crate::{Io, Outcome, Playback, Queue, Session, SessionEvent, SessionState, Toasts};
 use link::{Heard, Link};
 use wire::{Reason, Reply, Request, Shared, VERSION};
 
 /// How many digits a session code has.
 pub const CODE_LENGTH: usize = 6;
+/// Points a development build at a Sonora Sessions server, as one run locally while working on
+/// it. It is the only way to name one, since Musicat has no server of its own yet, and a release
+/// build never reads it.
+#[cfg(debug_assertions)]
+const SERVER: &str = "SONORA_SESSION_SERVER";
 /// How many upcoming tracks are shared. The server keeps no more than this either.
 const UPCOMING: usize = 100;
 /// How many of the collection's upcoming tracks are shared after the ones queued by hand. The
@@ -126,18 +128,12 @@ pub struct Listening {
     checking: Option<Task<()>>,
     code_shown: bool,
     join_shown: bool,
-    settings: Entity<AppSettings>,
-    http: reqwest::Client,
-    /// The health check of a server the listener asked to save.
-    saving: Option<Task<()>>,
     /// This app's own copies of session tracks from a provider whose artwork is private, read by
     /// id so their covers load with this account. `None` marks a track that could not be read.
     own: HashMap<TrackId, Option<Track>>,
     /// The read of those copies under way. Only a current track still being read holds
     /// playback back, and the queue picks up the rest as they arrive.
     reading: Option<Task<()>>,
-    /// Whether the last save was turned down. It stays so until a save goes through.
-    rejected: bool,
 }
 
 impl Listening {
@@ -145,7 +141,6 @@ impl Listening {
         playback: Entity<Playback>,
         queue: Entity<Queue>,
         session: Entity<Session>,
-        settings: Entity<AppSettings>,
         io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -183,10 +178,6 @@ impl Listening {
             checking: None,
             code_shown: false,
             join_shown: false,
-            settings,
-            http: music::tls::client(),
-            saving: None,
-            rejected: false,
             own: HashMap::new(),
             reading: None,
         }
@@ -195,7 +186,7 @@ impl Listening {
     /// Whether a session can be started or joined: a streaming provider is signed in and the
     /// listener chose a server for sessions to go through.
     pub fn available(&self, cx: &App) -> bool {
-        self.session.read(cx).client().is_some() && self.server(cx).is_some()
+        self.session.read(cx).client().is_some() && self.server().is_some()
     }
 
     /// The session the listener is in.
@@ -342,82 +333,21 @@ impl Listening {
         }
     }
 
-    /// Whether the last save of the listener's own server was turned down, which lasts until
-    /// one goes through.
-    pub fn rejected(&self) -> bool {
-        self.rejected
-    }
-
-    /// Whether a server the listener asked to save is being checked.
-    pub fn saving(&self) -> bool {
-        self.saving.is_some()
-    }
-
-    /// The server sessions go through: the one `SONORA_SESSION_SERVER` names, else the official
-    /// one when the listener turned it on, else the listener's own when they gave an address that
-    /// reads. With none of these there is no server: a session carries what is playing, so it
-    /// never goes to Sonora's server unless the listener chose it.
-    fn server(&self, cx: &App) -> Option<String> {
-        if let Ok(forced) = std::env::var(server::VARIABLE) {
-            return Some(forced);
-        }
-        let settings = self.settings.read(cx);
-        if settings.sessions_official() {
-            return Some(server::OFFICIAL.to_owned());
-        }
-        server::socket(settings.sessions_server()).map(|url| url.to_string())
-    }
-
-    fn reject(&mut self, cx: &mut Context<Self>) {
-        self.rejected = true;
-        cx.notify();
-    }
-
-    /// Checks the server at `typed` and keeps it as the listener's own once it answers its health
-    /// check. A toast says how it went, so an address that does not lead to a Sonora Sessions
-    /// server is never saved.
-    pub fn save_server(&mut self, typed: &str, cx: &mut Context<Self>) {
-        let typed = typed.trim().to_owned();
-        if typed.is_empty() {
-            self.reject(cx);
-            return Toasts::show(Outcome::Info, "toast-sessions-server-empty", cx);
-        }
-        let Some(socket) = server::socket(&typed) else {
-            self.reject(cx);
-            return Toasts::show(Outcome::Failed, "toast-sessions-server-malformed", cx);
-        };
-        let http = self.http.clone();
-        let io = self.io.clone();
-        self.saving = Some(cx.spawn(async move |this, cx| {
-            let found = io.spawn(server::check(http, socket.clone())).await;
-            this.update(cx, |this, cx| {
-                this.saving = None;
-                match found {
-                    Ok(Ok(())) => {
-                        this.rejected = false;
-                        this.settings
-                            .update(cx, |settings, cx| settings.set_sessions_server(typed, cx));
-                        Toasts::show(Outcome::Done, "toast-sessions-server-saved", cx);
-                    }
-                    Ok(Err(error)) => {
-                        log::info!("listening: {socket} did not pass its health check: {error:#}");
-                        this.rejected = true;
-                        Toasts::show(Outcome::Failed, "toast-sessions-server-silent", cx);
-                    }
-                    Err(_) => {
-                        this.rejected = true;
-                        Toasts::show(Outcome::Failed, "toast-sessions-server-silent", cx)
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-        }));
-        cx.notify();
+    /// The server sessions go through: in a development build the one `SONORA_SESSION_SERVER`
+    /// names, and none otherwise. Musicat has no Sessions server of its own yet and never falls
+    /// back to Sonora's, so a choice of Sonora's server or an address saved by an older build is
+    /// not read, and a release build has no server at all.
+    fn server(&self) -> Option<String> {
+        #[cfg(debug_assertions)]
+        return std::env::var(SERVER)
+            .ok()
+            .filter(|forced| !forced.trim().is_empty());
+        #[cfg(not(debug_assertions))]
+        None
     }
 
     fn connect(&mut self, first: Request, cx: &mut Context<Self>) {
-        let Some(url) = self.server(cx) else {
+        let Some(url) = self.server() else {
             return Toasts::show(Outcome::Info, "toast-session-needs-server", cx);
         };
         let (link, heard) = Link::open(&self.io, url, first);

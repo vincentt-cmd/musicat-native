@@ -36,6 +36,7 @@ pub(crate) use timeline::Timeline;
 #[cfg(target_os = "macos")]
 pub use title_bar::traffic_lights;
 pub(crate) use title_bar::{Busy, TitleBar, TitleBarEvent, TitleBarOptions};
+pub(crate) use toasts::Footing;
 pub use toasts::ToastStack;
 pub(crate) use toolbar::{Searchable, Tool, Toolbar, Tooled};
 
@@ -333,6 +334,11 @@ impl Chrome {
     /// Classifies chrome that spans the whole window, including the space under sidebars.
     pub fn window_room(window: &Window) -> Room {
         Room::of(window.viewport_size().width)
+    }
+
+    /// How wide chrome that spans the whole window may grow, as a dialog over it does.
+    pub fn window_width(window: &Window) -> Pixels {
+        window.viewport_size().width
     }
 }
 

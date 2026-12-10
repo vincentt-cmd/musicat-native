@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use gpui::{App, Context, Entity, Task};
+use music::features::ArtistProfiles;
 use music::link::{self, Linked};
 use music::{
     Album, ArtistRef, Found, ItemId, MusicApi, Playlist, RadioStation, SavedArtist, SearchPart,
@@ -731,10 +732,14 @@ impl Search {
                 catalogs
             }
         };
+        let profiles = session
+            .features_of(Shelf::Streaming)
+            .get::<dyn ArtistProfiles>();
         for (outside, api) in catalogs {
             if Some(outside.kind) == active {
                 continue;
             }
+            let profiles = profiles.clone();
             self.sections.push(Section {
                 outside,
                 answer: Answer::Waiting,
@@ -765,7 +770,9 @@ impl Search {
                         Ok(tracks) => Answer::Found(
                             tracks
                                 .into_iter()
-                                .filter_map(|track| outside_song(outside.kind, track))
+                                .filter_map(|track| {
+                                    outside_song(outside.kind, track, profiles.as_deref())
+                                })
                                 .take(LIMIT)
                                 .collect(),
                         ),
@@ -932,9 +939,15 @@ async fn linked_hit(client: &dyn MusicApi, linked: Linked) -> Result<Hit> {
 }
 
 /// A result of the outside service `service` as an outside song: its id the service's own under
-/// the service's kind, and its album and artists without their ids, which name the service's
-/// pages and would be read as the account's. `None` for a result with no song id.
-fn outside_song(service: &str, mut track: Track) -> Option<Track> {
+/// the service's kind, and its album without its id, which names the service's page and would
+/// be read as the account's. Each artist keeps the service's own id inside the id the signed-in
+/// provider mints for it when the provider keeps profiles of that service's artists, and is
+/// plain text otherwise. `None` for a result with no song id.
+pub(crate) fn outside_song(
+    service: &str,
+    mut track: Track,
+    profiles: Option<&dyn ArtistProfiles>,
+) -> Option<Track> {
     let id = track.id.take()?.into_provider()?;
     track.id = Some(TrackId::outside(service, id));
     track.album_id = None;
@@ -942,7 +955,14 @@ fn outside_song(service: &str, mut track: Track) -> Option<Track> {
         .artist_refs
         .iter()
         .map(|artist| ArtistRef {
-            id: None,
+            // A plain video channel, as of a fan upload, is no artist and gets no profile.
+            id: profiles.filter(|_| !artist.channel).and_then(|profiles| {
+                profiles.outside_artist(
+                    service,
+                    artist.id.as_ref().map(ItemId::as_str),
+                    &artist.name,
+                )
+            }),
             ..artist.clone()
         })
         .collect();

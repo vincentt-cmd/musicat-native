@@ -69,6 +69,7 @@ pub async fn artist(session: &Session, artist_id: &str) -> Result<Artist> {
         cover_large: profile.cover_large,
         banner,
         biography: profile.biography,
+        biography_credit: None,
         monthly_listeners: audience
             .as_ref()
             .and_then(|stats| audience_count(stats.monthly_listeners)),

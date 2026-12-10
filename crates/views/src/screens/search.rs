@@ -1391,22 +1391,18 @@ impl SearchView {
                 .vacant()
                 .flex_none()
                 .status(SharedString::from(format!("{id}-empty")));
-            return match (lead, tail) {
-                (None, None) => empty.into_any_element(),
-                (lead, tail) => div()
-                    .id(SharedString::from(format!("{id}-only")))
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .gap_1()
-                    .overflow_y_scroll()
-                    .map(|this| gutter.pad(this))
-                    .children(lead)
-                    .child(empty)
-                    .children(tail)
-                    .into_any_element(),
-            };
+            if lead.is_none() && tail.is_none() {
+                return empty.into_any_element();
+            }
+            // Outside results under no matches of the account's own still scroll as a list does.
+            let leading = lead.is_some();
+            return div()
+                .id(SharedString::from(format!("{id}-only")))
+                .flex_1()
+                .min_h_0()
+                .when(leading, |this| this.mt(-FADE))
+                .child(sheet(id, bar, gutter, lead, empty, tail, cx))
+                .into_any_element();
         }
 
         let leading = lead.is_some();
@@ -1458,25 +1454,38 @@ impl SearchView {
             .min_h_0()
             // The mixed list sits right under the field, so its fade spends the gap above it.
             .when(leading, |this| this.mt(-FADE))
-            .child(
-                Scroller::new(id, bar)
-                    .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-                    .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
-                    .fade_top(FADE)
-                    .map(|this| gutter.pad(this))
-                    .pb(theme.metrics.inset)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .children(lead)
-                            .child(deck)
-                            .children(tail),
-                    ),
-            )
+            .child(sheet(id, bar, gutter, lead, deck, tail, cx))
             .into_any_element()
     }
+}
+
+/// The scrolling body of a search list: the lead above, the results and the outside services'
+/// sections below, gliding under the wheel with the list's own scrollbar. The caller wraps it in
+/// the element that names the list and sizes it.
+fn sheet(
+    id: &'static str,
+    bar: &Entity<Scrollbar>,
+    gutter: Sides,
+    lead: Option<AnyElement>,
+    body: impl IntoElement,
+    tail: Option<AnyElement>,
+    cx: &App,
+) -> Scroller {
+    Scroller::new(id, bar)
+        .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
+        .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
+        .fade_top(FADE)
+        .map(|this| gutter.pad(this))
+        .pb(cx.theme().metrics.inset)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(lead)
+                .child(body)
+                .children(tail),
+        )
 }
 
 fn stacked(window: &Window, cx: &App) -> bool {

@@ -986,7 +986,8 @@ pub trait Player: Send + Sync {
         false
     }
 
-    /// Whether a track plays with no network, which only a download can. While the vault is
+    /// Whether a track plays with no network, which a download can, and a whole cached copy for
+    /// a provider that plays those offline. While the vault is
     /// still unlocking, a player whose downloads play offline answers yes for every track, since
     /// it cannot tell yet which are downloaded, so the caller checks its own list then.
     fn plays_offline(&self, track_id: &TrackId) -> bool {
@@ -995,6 +996,12 @@ pub trait Player: Send + Sync {
 
     /// Removes the download of a track.
     fn discard(&self, _track_id: &TrackId) {}
+
+    /// Removes the download of a track the provider no longer serves, with its cached copies,
+    /// rather than keeping it to play offline as [`discard`](Self::discard) may.
+    fn revoke(&self, track_id: &TrackId) {
+        self.discard(track_id);
+    }
 
     /// Rewrites the downloads `track_ids` that are still sealed as plain files, for a player
     /// that keeps plain downloads. The future answers once every one is done. A track already
@@ -1457,8 +1464,9 @@ pub trait MusicProvider: Send + Sync {
     }
 
     /// The provider's public catalog, searched with no account and keeping nothing on disk, so
-    /// it can be asked beside another provider's session. Only `search` and `share_url` are
-    /// asked of it. Only a provider with a public catalog answers.
+    /// it can be asked beside another provider's session. Only `search`, `share_url` and, for
+    /// the page of an artist of one of its songs, `artist` are asked of it. Only a provider with
+    /// a public catalog answers.
     fn catalog(&self) -> Option<Arc<dyn MusicApi>> {
         None
     }

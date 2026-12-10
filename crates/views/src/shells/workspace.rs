@@ -16,8 +16,8 @@ use ui::{
 };
 
 use crate::chrome::{
-    AppNotice, Chrome, Held, PlayerBar, SidebarLeft, SidebarRight, SwipeCue, TitleBarOptions,
-    sheet_frame,
+    AppNotice, Chrome, Footing, Held, PlayerBar, SidebarLeft, SidebarRight, SwipeCue,
+    TitleBarOptions, sheet_frame,
 };
 use crate::shells::Shell;
 
@@ -46,9 +46,9 @@ pub(crate) struct Workspace {
     notice: Entity<AppNotice>,
     swipe_cue: Entity<SwipeCue>,
     content: AnyView,
-    /// A screen's own header, floated over the top of the page and outside its transition.
-    /// The page pads itself to start beneath it.
-    header: Option<AnyView>,
+    /// A dialog standing over the page, as settings do. The page stays as it was beneath it,
+    /// so closing the dialog finds it where it was left.
+    dialog: Option<AnyView>,
     /// Whether the page is laid out cached. A page that redraws part of itself every frame is
     /// not, since a cached view that redraws builds every view in it again, and it caches its
     /// own parts instead.
@@ -116,7 +116,7 @@ impl Workspace {
             notice: cx.new(AppNotice::new),
             swipe_cue: cx.new(SwipeCue::new),
             content,
-            header: None,
+            dialog: None,
             cached: true,
             transition: None,
             focus: cx.focus_handle(),
@@ -163,6 +163,11 @@ impl Workspace {
                 }
             },
         };
+        // Root reads where the island stood for the toasts before this frame lays it out, so a
+        // move with nothing else animating draws once more to bring them along.
+        if self.island_at != Some(shown) {
+            window.request_animation_frame();
+        }
         self.island_at = Some(shown);
         shown
     }
@@ -194,18 +199,20 @@ impl Workspace {
             .update(cx, |panel, cx| panel.reveal(tab, cx));
     }
 
-    /// Shows a page, with the header it wants above it or none, and laid out `cached` or not.
-    /// The three arrive together so a header can never outlive its screen.
-    pub fn set_content(
-        &mut self,
-        content: AnyView,
-        header: Option<AnyView>,
-        cached: bool,
-        cx: &mut Context<Self>,
-    ) {
+    /// Shows a page, laid out `cached` or not.
+    pub fn set_content(&mut self, content: AnyView, cached: bool, cx: &mut Context<Self>) {
         self.content = content;
-        self.header = header;
         self.cached = cached;
+        cx.notify();
+    }
+
+    /// Stands `dialog` over the page, or takes the one there away with `None`. The page under
+    /// it is left alone.
+    pub fn set_dialog(&mut self, dialog: Option<AnyView>, cx: &mut Context<Self>) {
+        if self.dialog.as_ref().map(AnyView::entity_id) == dialog.as_ref().map(AnyView::entity_id) {
+            return;
+        }
+        self.dialog = dialog;
         cx.notify();
     }
 
@@ -253,6 +260,18 @@ impl Shell for Workspace {
             sheet: true,
             content,
             transparent: false,
+        }
+    }
+
+    /// The player bar, or the island's pill while the bar floats. The island can stand off the
+    /// window's centre over the sheet, so the toasts centre on it and slide out from under it
+    /// whole. Root asks before the workspace renders, so that is where the island stood last
+    /// frame.
+    fn footing(&self, window: &Window, cx: &App) -> Footing {
+        let footing = Footing::bar(PlayerBar::top(window, cx));
+        match (PlayerBar::floating(window, cx), self.island_at) {
+            (true, Some((left, width))) => footing.across(left, width),
+            _ => footing,
         }
     }
 }
@@ -350,15 +369,6 @@ impl Render for Workspace {
                 false,
             ),
         };
-        // The header is cached at the height it last measured, so a page that redraws every
-        // frame leaves it be. Until it has measured itself it is laid out as it is.
-        let top = crate::screens::settings::Layout::of(window, cx);
-        let header = self.header.clone().map(|header| match top.measured {
-            true => header
-                .cached(StyleRefinement::default().w_full().h(top.top))
-                .into_any_element(),
-            false => header.into_any_element(),
-        });
         // An island centred on the page stands over the sheet as it is this frame, sliding with
         // it as a sidebar comes and goes, and reaches over a sidebar only when the sheet is too
         // narrow for it. One centred on the window takes the whole window for its sheet. A bar
@@ -446,16 +456,20 @@ impl Render for Workspace {
             .min_h_0()
             .key_context(super::shell_context(WORKSPACE_CONTEXT))
             .track_focus(&self.focus)
-            .on_action(on_listing_focus::<SelectNext>(Listing::select_next))
-            .on_action(on_listing_focus::<SelectPrevious>(Listing::select_previous))
-            .on_action(on_listing_focus::<PageDown>(Listing::page_down))
-            .on_action(on_listing_focus::<PageUp>(Listing::page_up))
-            .on_action(on_listing_focus::<SelectFirst>(Listing::select_first))
-            .on_action(on_listing_focus::<SelectLast>(Listing::select_last))
-            .on_action(on_listing_focus::<SelectAllRows>(Listing::select_all))
-            .on_action(on_listing::<Deselect>(Listing::deselect))
-            .on_action(on_listing::<Activate>(Listing::activate))
-            .on_action(on_listing::<Remove>(Listing::remove))
+            // a dialog over the page keeps the page's list keys to itself, so a key pressed in
+            // settings never walks or plays the rows beneath it
+            .when(self.dialog.is_none(), |this| {
+                this.on_action(on_listing_focus::<SelectNext>(Listing::select_next))
+                    .on_action(on_listing_focus::<SelectPrevious>(Listing::select_previous))
+                    .on_action(on_listing_focus::<PageDown>(Listing::page_down))
+                    .on_action(on_listing_focus::<PageUp>(Listing::page_up))
+                    .on_action(on_listing_focus::<SelectFirst>(Listing::select_first))
+                    .on_action(on_listing_focus::<SelectLast>(Listing::select_last))
+                    .on_action(on_listing_focus::<SelectAllRows>(Listing::select_all))
+                    .on_action(on_listing::<Deselect>(Listing::deselect))
+                    .on_action(on_listing::<Activate>(Listing::activate))
+                    .on_action(on_listing::<Remove>(Listing::remove))
+            })
             .child(
                 div()
                     .relative()
@@ -541,14 +555,6 @@ impl Render for Workspace {
                                                 .bg(backdrop)
                                                 .opacity(scrim),
                                         )
-                                    })
-                                    // The header comes last, so it paints over the page and
-                                    // the scrim, and spans the same width the page does
-                                    // beneath an overlaid sidebar.
-                                    .when_some(header, |this, header| {
-                                        this.child(
-                                            div().absolute().map(place).top_0().child(header),
-                                        )
                                     }),
                             )
                             .when(floating, |this| {
@@ -577,6 +583,9 @@ impl Render for Workspace {
             // Deferred so the cards sit above the sidebars' resize grips. The root draws the
             // dialogs after the shell, so those still cover them.
             .child(deferred(self.notice.clone()))
+            // The dialog lays itself out over the whole window, so where it sits here only
+            // decides that keys inside it still reach the workspace's own actions.
+            .children(self.dialog.clone())
     }
 }
 
