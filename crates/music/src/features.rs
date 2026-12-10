@@ -416,6 +416,17 @@ impl ReadsAhead {
     }
 }
 
+/// Reads a playlist while the pointer only rests on a link to it, within bounds the read a page
+/// makes on opening does not keep. A provider that reads playlists ahead registers it, and a
+/// playlist is read ahead only through it.
+#[async_trait]
+pub trait PlaylistAhead: Send + Sync {
+    /// The playlist `id` with all its songs, or `None` when it holds more than `rows` songs or
+    /// reading it would first have to renew the sign-in. It stops reading once the playlist
+    /// shows more than `rows`, and never answers part of one.
+    async fn playlist_ahead(&self, id: &str, rows: usize) -> Result<Option<crate::PlaylistDetail>>;
+}
+
 /// The initial interval between starting downloads, adjusted according to provider responses.
 /// A nonzero interval limits downloads to one at a time.
 pub struct DownloadGap(pub Duration);
@@ -624,6 +635,7 @@ impl Feature for dyn AiMarks {}
 impl Feature for dyn Invites {}
 impl Feature for dyn AccountSecurity {}
 impl Feature for dyn ArtistProfiles {}
+impl Feature for dyn PlaylistAhead {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}

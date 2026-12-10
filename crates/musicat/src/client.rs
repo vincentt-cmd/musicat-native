@@ -373,6 +373,13 @@ impl MusicatClient {
             .context("the musicat token refresh stopped")?
     }
 
+    /// The access token held, while it still works without a refresh, for a read nobody asked
+    /// for yet that would rather not happen than renew the sign-in.
+    pub(crate) async fn held_token(&self) -> Option<String> {
+        let kept = self.0.kept.lock().await;
+        (kept.expires_at - now() > TOKEN_MARGIN).then(|| kept.access_token.clone())
+    }
+
     /// The access token after a refresh, unless another caller refreshed it while this one
     /// waited. The fresh pair is written to disk before it is used, since the old refresh token
     /// is spent.
@@ -428,7 +435,18 @@ impl MusicatClient {
         table: &str,
         query: &[(&str, String)],
     ) -> Result<Vec<T>> {
-        self.send(Method::GET, table, query, None, None)
+        self.rows_as(table, query, None).await
+    }
+
+    /// Reads rows as [`Self::rows`] does, with `token` when given instead of one renewed as
+    /// needed, so the read fails rather than renews the sign-in once that token runs out.
+    pub(crate) async fn rows_as<T: DeserializeOwned>(
+        &self,
+        table: &str,
+        query: &[(&str, String)],
+        token: Option<&str>,
+    ) -> Result<Vec<T>> {
+        self.send_as(Method::GET, table, query, None, None, token)
             .await?
             .json()
             .await
@@ -445,7 +463,24 @@ impl MusicatClient {
         body: Option<serde_json::Value>,
         prefer: Option<&str>,
     ) -> Result<reqwest::Response> {
-        let token = self.token().await?;
+        self.send_as(method, path, query, body, prefer, None).await
+    }
+
+    /// Sends a request as [`Self::send`] does, with `token` when given instead of one renewed
+    /// as needed.
+    async fn send_as(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<serde_json::Value>,
+        prefer: Option<&str>,
+        token: Option<&str>,
+    ) -> Result<reqwest::Response> {
+        let token = match token {
+            Some(token) => token.to_owned(),
+            None => self.token().await?,
+        };
         let mut request = self
             .0
             .http
@@ -631,17 +666,23 @@ impl MusicatClient {
     /// or one that forbids reading it, has none, while an unreachable or busy one is asked again
     /// next time.
     pub(crate) async fn columns(&self) -> String {
+        self.columns_as(None).await
+    }
+
+    /// The columns as [`Self::columns`] answers them, asking with `token` when given.
+    pub(crate) async fn columns_as(&self, token: Option<&str>) -> String {
         let kept = match self.0.credits.load(Ordering::Relaxed) {
             CREDITS_KEPT => true,
             CREDITS_NONE => false,
             _ => {
                 let asked = self
-                    .rows::<serde_json::Value>(
+                    .rows_as::<serde_json::Value>(
                         "track_artists",
                         &[
                             ("select", "artist_id".to_owned()),
                             ("limit", "1".to_owned()),
                         ],
+                        token,
                     )
                     .await;
                 match asked {
