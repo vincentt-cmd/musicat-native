@@ -1,9 +1,12 @@
 # settings
 settings-search = Search settings
 settings-search-results = Search results
+# the button in the corner of the settings dialog
+settings-close = Close settings
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
+settings-page-account = Account
 settings-page-providers = Providers
 settings-page-appearance = Appearance
 settings-page-player-bar = Player bar
@@ -278,7 +281,6 @@ settings-stream-quality = Streaming quality
 settings-stream-quality-detail = Higher levels sound better and use more data. When your plan or a track has nothing at your level, the nearest level it has plays instead, which can be the original file
 settings-stream-quality-hi-res = Hi-res
 settings-stream-quality-original = Original
-settings-stream-quality-as-uploaded = As uploaded
 settings-stream-quality-lossless = Lossless
 settings-stream-quality-very-high = Very high
 settings-stream-quality-high = High
@@ -468,10 +470,6 @@ settings-group-streaming = Streaming
 settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Jellyfin remote control
 settings-group-youtube-cast = Google Cast
-settings-group-sessions = Sessions
-settings-sessions-button = Show the Sessions button
-settings-sessions-official = Use the official Sonora Sessions server
-settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Adaptive context menu
 settings-adaptive-menu-detail = Leaves out entries the row already shows, such as the album or the artist
 settings-accounts = Streaming services
@@ -643,6 +641,8 @@ settings-space-used = Space used
 settings-account-email = Email
 settings-account-password = Password
 settings-account-password-detail = Change the password you sign in with
+settings-account-log-out = Log out of Musicat
+settings-account-log-out-detail = Come back to the welcome screen. Your library, settings and other services stay on this device
 settings-password-title = Change password
 settings-password-current = Current password
 settings-password-new = New password

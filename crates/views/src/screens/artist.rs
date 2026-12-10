@@ -13,9 +13,9 @@ use crate::chrome::Chrome;
 use crate::shared::blend::Joined;
 use crate::shared::format;
 use i18n::t;
-use music::features::Playcounts;
+use music::features::{ArtistDossier, Attributed, Playcounts};
 use music::{ItemId, MediaKind, SavedArtist, Track};
-use state::{AppSettings, ArtistDetail, Origin, Playback, Shelf, Sonora};
+use state::{AppSettings, ArtistDetail, Network, Origin, Playback, ProfileCheck, Shelf, Sonora};
 use ui::ActiveTheme as _;
 use ui::Listing as _;
 use ui::{
@@ -26,7 +26,8 @@ use ui::{
 
 use crate::chrome::tools;
 use crate::chrome::{Tool, Toolbar, Tooled};
-use crate::shared::about::{AboutArtist, about_modal};
+use crate::screens::artist_link::ArtistLinkDialog;
+use crate::shared::about::{AboutArtist, about_modal, credit_line};
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards::{self, ReleaseFilter};
 use crate::shared::countdown;
@@ -100,6 +101,15 @@ const BANNER_SHADE: f32 = 0.85;
 /// The blur over a portrait standing in for a missing banner, enough to leave only its colours.
 const BANNER_WASH: Pixels = px(48.);
 
+/// What the button under the about card's status does.
+#[derive(Clone, Copy)]
+enum Again {
+    /// Asks for the profile again after an ask failed.
+    Retry,
+    /// Opens the owner's dialog for linking the artist to their page on another service.
+    Link,
+}
+
 /// The popular tracks the list can expand to. The table caps how many show, after sorting, so
 /// the collapsed list is the head of the expanded one.
 struct ArtistTracks {
@@ -135,6 +145,10 @@ pub(crate) struct ArtistView {
     scrollbar: Entity<Scrollbar>,
     about_bar: Entity<Scrollbar>,
     about_open: bool,
+    /// Whether the About dialog shows the credits its sources' licences ask for.
+    credits_open: bool,
+    /// The owner's dialog for linking the artist to their page on another service.
+    link_dialog: Entity<ArtistLinkDialog>,
     favorites_open: bool,
     table: Entity<TableState<TrackSource>>,
     /// How many popular tracks the list shows, `LISTED` or `LISTED_MAX`.
@@ -210,13 +224,21 @@ impl ArtistView {
         });
 
         cx.subscribe(&detail, |_, _, event, cx| {
-            let state::ArtistDetailEvent::Gone(id) = event;
-            if router::trail(cx).read(cx).current() == router::Destination::Artist(id.text().into())
-            {
-                router::replace(
+            let (from, to) = match event {
+                state::ArtistDetailEvent::Gone(id) => (
+                    id,
                     router::Destination::Library(router::LibraryTab::Artists),
-                    cx,
-                );
+                ),
+                state::ArtistDetailEvent::Moved { from, to } => {
+                    (from, router::Destination::Artist(to.text().into()))
+                }
+            };
+            // only while the page is still the one that changed, so a late answer never moves
+            // the listener off wherever they went since
+            if router::trail(cx).read(cx).current()
+                == router::Destination::Artist(from.text().into())
+            {
+                router::replace(to, cx);
             }
         })
         .detach();
@@ -272,6 +294,8 @@ impl ArtistView {
         })
         .detach();
 
+        let link_dialog = cx.new(|cx| ArtistLinkDialog::new(detail.clone(), cx));
+        cx.observe(&link_dialog, |_, _, cx| cx.notify()).detach();
         let me = cx.entity();
         let toolbar = Toolbar::tooled(&me, cx);
         let cover_viewer = cx.new(CoverViewer::new);
@@ -292,6 +316,8 @@ impl ArtistView {
             scrollbar,
             about_bar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
             about_open: false,
+            credits_open: false,
+            link_dialog,
             favorites_open: false,
             table,
             shown: LISTED,
@@ -345,9 +371,11 @@ impl ArtistView {
     }
 
     fn header(&self, cx: &Context<Self>) -> AnyElement {
-        let artist = self.detail.read(cx).artist();
-        let title = artist
-            .map(|artist| SharedString::from(artist.name.clone()))
+        let detail = self.detail.read(cx);
+        let artist = detail.artist();
+        let title = detail
+            .title()
+            .map(|title| SharedString::from(title.to_owned()))
             .unwrap_or_default();
         let listeners = artist
             .and_then(|artist| artist.monthly_listeners)
@@ -389,7 +417,7 @@ impl ArtistView {
             .children(self.favorite_button(cx))
             .children(overflow);
 
-        let cover = artist.and_then(|artist| artist.cover_large.clone());
+        let cover = detail.cover().map(str::to_owned);
         let pin = self.detail.read(cx).id().map(|id| {
             Pin::new(PinKind::Artist, id.to_string(), title.clone()).cover(cover.clone())
         });
@@ -438,10 +466,11 @@ impl ArtistView {
         hero: Pixels,
         cx: &App,
     ) -> Option<AnyElement> {
-        let artist = self.detail.read(cx).artist()?;
+        let detail = self.detail.read(cx);
+        let artist = detail.artist()?;
         let (url, wash) = match &artist.banner {
             Some(banner) => (banner.clone(), None),
-            None if effects() => (artist.cover_large.clone()?, Some(BANNER_WASH)),
+            None if effects() => (detail.cover()?.to_owned(), Some(BANNER_WASH)),
             None => return None,
         };
         // The box stretches to the page's edges at once, while the width measured here arrives a
@@ -542,12 +571,11 @@ impl ArtistView {
 
     fn saved_artist(&self, cx: &App) -> Option<SavedArtist> {
         let detail = self.detail.read(cx);
-        let artist = detail.artist()?;
 
         Some(SavedArtist {
             id: detail.id()?.to_owned(),
-            name: artist.name.clone(),
-            cover: artist.cover_large.clone(),
+            name: detail.title()?.to_owned(),
+            cover: detail.cover().map(str::to_owned),
             ..Default::default()
         })
     }
@@ -1182,12 +1210,55 @@ impl ArtistView {
     }
 
     fn about(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let artist = self.detail.read(cx).artist()?;
-        let card = AboutArtist::new("artist-about", artist.name.clone())
-            .cover(artist.cover_large.clone())
-            .biography(artist.biography.clone())
+        let detail = self.detail.read(cx);
+        let artist = detail.artist()?;
+        let profiled = detail.biography();
+        let biography = artist
+            .biography
+            .clone()
+            .or_else(|| profiled.map(|biography| biography.value.clone()));
+        // The profile's portrait is of the artist, where the songs only lend a cover.
+        let portrait = detail.portrait();
+        let cover = detail.cover().map(str::to_owned);
+        // Say so when what the card shows from the profile came through a best-guess match.
+        let guessed = portrait.is_some_and(|portrait| portrait.tentative)
+            || (artist.biography.is_none() && profiled.is_some_and(|bio| bio.tentative));
+        // With no biography to show, the card says why in a line: still on its way, the ask
+        // failed, or the artist is linked to no public profile. Asking again only means
+        // something while there is a network to ask over, and linking is the owner's.
+        let lost = Network::lost(cx);
+        let owner = detail.can_link(cx) && !detail.is_linking();
+        let (status, again) = match detail.profile_check(cx) {
+            ProfileCheck::Asking => (Some(t!("artist-about-looking")), None),
+            ProfileCheck::Failed => (
+                Some(t!("artist-about-failed")),
+                (!lost).then(|| (t!("artist-about-retry"), Again::Retry)),
+            ),
+            ProfileCheck::Unlinked => (
+                Some(t!("artist-about-unlinked")),
+                owner.then(|| (t!("artist-link-open"), Again::Link)),
+            ),
+            ProfileCheck::Settled => (None, None),
+        };
+        let card = AboutArtist::new("artist-about", detail.title()?.to_owned())
+            .cover(cover)
+            .status(status)
+            .when_some(again, |card, (label, again)| {
+                let detail = self.detail.clone();
+                let dialog = self.link_dialog.clone();
+                card.again(label, move |_, _, cx| {
+                    cx.stop_propagation();
+                    match again {
+                        Again::Retry => detail.update(cx, |detail, cx| detail.check_profile(cx)),
+                        Again::Link => dialog.update(cx, |dialog, cx| dialog.show(cx)),
+                    }
+                })
+            })
+            .note(guessed.then(|| t!("artist-about-tentative")))
+            .biography(biography)
             .on_open(cx.listener(|this, _, _, cx| {
                 this.about_open = true;
+                this.credits_open = false;
                 cx.notify();
             }));
 
@@ -1196,6 +1267,10 @@ impl ArtistView {
 
     /// Closes the open artist dialog and says whether one was dismissed.
     pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.link_dialog.read(cx).is_open() {
+            self.link_dialog.update(cx, |dialog, cx| dialog.hide(cx));
+            return true;
+        }
         if self.favorites_open {
             self.favorites_open = false;
             cx.notify();
@@ -1213,16 +1288,57 @@ impl ArtistView {
         if !self.about_open {
             return None;
         }
-        let artist = self.detail.read(cx).artist()?;
+        let detail = self.detail.read(cx);
+        let artist = detail.artist()?;
+        let dossier = detail.dossier();
+        let profiled = artist
+            .biography
+            .is_none()
+            .then(|| detail.biography())
+            .flatten();
+        let biography = artist
+            .biography
+            .clone()
+            .or_else(|| profiled.map(|biography| biography.value.clone()));
+        let open = self.credits_open;
+        let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.credits_open = !open;
+            cx.notify();
+        });
 
         Some(
             about_modal(
-                artist.name.clone().into(),
-                artist.biography.clone(),
+                detail.title()?.to_owned().into(),
+                biography,
                 None,
                 &self.about_bar,
                 cx,
             )
+            .when_some(dossier, |modal, dossier| {
+                modal.child(profile_details(dossier, profiled, cx))
+            })
+            .when_some(
+                credits(
+                    dossier.and_then(|dossier| dossier.portrait.as_ref()),
+                    profiled.or(artist.biography_credit.as_ref()),
+                    self.credits_open,
+                    toggle,
+                    cx,
+                ),
+                |modal, credits| modal.child(credits),
+            )
+            .when(detail.can_link(cx) && !detail.is_linking(), |modal| {
+                modal.action(
+                    Button::new("artist-about-link")
+                        .label(t!("artist-link-open"))
+                        .outline()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.about_open = false;
+                            this.link_dialog.update(cx, |dialog, cx| dialog.show(cx));
+                            cx.notify();
+                        })),
+                )
+            })
             .action(
                 Button::new("artist-about-close")
                     .label(t!("common-dismiss"))
@@ -1286,9 +1402,7 @@ impl Render for ArtistView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let artist = self.detail.read(cx);
         let owner = artist.id().map(Shelved::item);
-        let cover = artist
-            .artist()
-            .and_then(|artist| artist.cover_large.clone());
+        let cover = artist.cover().map(str::to_owned);
         self.cover_viewer.update(cx, |viewer, cx| {
             viewer.close_if_stale(owner.as_ref(), cover.as_deref(), window, cx)
         });
@@ -1419,6 +1533,7 @@ impl Render for ArtistView {
             .child(page)
             .when_some(track_menu, |this, menu| this.child(menu))
             .children(self.about_dialog(cx))
+            .child(self.link_dialog.clone())
             .children(self.favorites_dialog(window, cx))
             .child(self.cover_viewer.clone())
             .into_any_element()
@@ -1447,5 +1562,232 @@ fn chevron(expanded: bool) -> &'static str {
     match expanded {
         true => "icons/chevron-up.svg",
         false => "icons/chevron-down.svg",
+    }
+}
+
+/// The credit a biography's licence asks for: its source, who to credit when the source names
+/// someone, and the licence when it names one.
+fn biography_credit(biography: &Attributed) -> SharedString {
+    let source = biography.source.clone();
+    let author = biography
+        .attribution
+        .clone()
+        .filter(|author| !author.trim().is_empty());
+    match (author, biography.license.clone()) {
+        (Some(author), Some(license)) => t!(
+            "artist-about-credit-author-license",
+            source = source,
+            author = author,
+            license = license
+        ),
+        (Some(author), None) => t!(
+            "artist-about-credit-author",
+            source = source,
+            author = author
+        ),
+        (None, Some(license)) => t!(
+            "artist-about-credit-license",
+            source = source,
+            license = license
+        ),
+        (None, None) => t!("artist-about-credit", source = source),
+    }
+}
+
+/// What the profile adds under the biography in the About dialog: the artist's kind, place and
+/// years, and its pages elsewhere.
+fn profile_details(
+    dossier: &ArtistDossier,
+    biography: Option<&Attributed>,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let facts: Vec<String> = [
+        dossier.kind.clone(),
+        dossier.area.clone(),
+        dossier.active.as_ref().map(|(begin, end)| match end {
+            Some(end) => format!("{begin} – {end}"),
+            None => begin.clone(),
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let portrait = dossier
+        .portrait
+        .as_ref()
+        .filter(|portrait| portrait.license.is_some());
+    let count = dossier.links.len();
+    let guessed = dossier.tentative
+        || biography.is_some_and(|bio| bio.tentative)
+        || portrait.is_some_and(|portrait| portrait.tentative);
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .pt(theme.metrics.pad)
+        .when(guessed, |this| {
+            this.child(credit_line(
+                "artist-about-tentative",
+                t!("artist-about-tentative"),
+                cx,
+            ))
+        })
+        .when(!facts.is_empty(), |this| {
+            this.child(credit_line(
+                "artist-about-facts",
+                facts.join(" · ").into(),
+                cx,
+            ))
+        })
+        .when(count > 0, |this| {
+            this.child(
+                div()
+                    .id("artist-about-links")
+                    .role(Role::List)
+                    .aria_label(t!("artist-about-links"))
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(dossier.links.iter().enumerate().map(|(at, link)| {
+                        let url = link.url.clone();
+                        // Keyed by the address, so a link the profile gains later never takes
+                        // over the identity of one already shown.
+                        div()
+                            .id(SharedString::from(format!("artist-about-link-item-{url}")))
+                            .role(Role::ListItem)
+                            .aria_position_in_set(at + 1)
+                            .aria_size_of_set(count)
+                            .child(
+                                Button::new(SharedString::from(format!("artist-about-link-{url}")))
+                                    .label(link_label(&link.kind, &link.url))
+                                    .ghost()
+                                    .small()
+                                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                            )
+                    })),
+            )
+        })
+        .into_any_element()
+}
+
+/// The credits the licences of the biography and the profile's portrait ask for, behind one small
+/// toggle, so the dialog shows no source labels of its own until asked. Each credit links the
+/// page it was read from and its licence when the source gives them. Nothing shows when neither
+/// carries a licence.
+fn credits(
+    portrait: Option<&Attributed>,
+    biography: Option<&Attributed>,
+    open: bool,
+    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Option<AnyElement> {
+    let biography = biography
+        .filter(|biography| biography.license.is_some())
+        .map(|biography| ("bio", biography_credit(biography), biography));
+    let portrait = portrait
+        .filter(|portrait| portrait.license.is_some())
+        .map(|portrait| {
+            let credit = t!(
+                "artist-about-portrait-credit",
+                author = portrait
+                    .attribution
+                    .clone()
+                    .unwrap_or_else(|| portrait.source.clone()),
+                license = portrait.license.clone().unwrap_or_default(),
+                source = portrait.source.clone()
+            );
+            ("portrait", credit, portrait)
+        });
+    let credited: Vec<_> = biography.into_iter().chain(portrait).collect();
+    if credited.is_empty() {
+        return None;
+    }
+    let theme = cx.theme();
+
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pt(theme.metrics.pad)
+            .child(
+                div().child(
+                    Button::new("artist-about-credits")
+                        .label(t!("artist-about-credits"))
+                        .trailing(chevron(open))
+                        .small()
+                        .ghost()
+                        .aria_expanded(open)
+                        .on_click(toggle),
+                ),
+            )
+            .when(open, |this| {
+                this.children(credited.into_iter().map(|(kind, credit, piece)| {
+                    let page = piece.page.clone();
+                    let license = piece.license_url.clone();
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        // Shown whole once asked for, since a credit cut short credits no one.
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("artist-about-{kind}-credit")))
+                                .role(Role::Label)
+                                .aria_label(credit.clone())
+                                .text_size(theme.text(ui::Text::Small))
+                                .text_color(theme.muted_foreground)
+                                .child(credit),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_1()
+                                .when_some(page, |row, page| {
+                                    row.child(
+                                        Button::new(SharedString::from(format!(
+                                            "artist-about-{kind}-page"
+                                        )))
+                                        .label(t!("artist-about-credit-page"))
+                                        .ghost()
+                                        .small()
+                                        .on_click(move |_, _, cx| cx.open_url(&page)),
+                                    )
+                                })
+                                .when_some(license, |row, license| {
+                                    row.child(
+                                        Button::new(SharedString::from(format!(
+                                            "artist-about-{kind}-license"
+                                        )))
+                                        .label(t!("artist-about-credit-license-link"))
+                                        .ghost()
+                                        .small()
+                                        .on_click(move |_, _, cx| cx.open_url(&license)),
+                                    )
+                                }),
+                        )
+                }))
+            })
+            .into_any_element(),
+    )
+}
+
+/// A link's name on its button: the kind of page when the source says it, its host otherwise.
+fn link_label(kind: &str, url: &str) -> SharedString {
+    match kind {
+        "official" => t!("artist-link-official"),
+        "bandcamp" => t!("artist-link-bandcamp"),
+        "soundcloud" => t!("artist-link-soundcloud"),
+        "youtube" => t!("artist-link-youtube"),
+        _ => url
+            .split("://")
+            .nth(1)
+            .and_then(|rest| rest.split('/').next())
+            .map(|host| host.trim_start_matches("www.").to_owned())
+            .unwrap_or_default()
+            .into(),
     }
 }

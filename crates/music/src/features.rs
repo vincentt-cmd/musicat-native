@@ -16,6 +16,7 @@ use std::time::Duration;
 use anyhow::Result;
 use async_trait::async_trait;
 use jiff::civil::Date;
+use serde::{Deserialize, Serialize};
 
 use crate::uploads::{
     Committed, LibrarySong, SendFailure, UploadCommit, UploadFile, UploadGrant, UploadPart,
@@ -393,6 +394,11 @@ pub struct Downloads;
 /// open. Only a service whose bytes carry no protection of their own does this.
 pub struct PlainDownloads;
 
+/// A playlist listing or a lookup of tracks by id that succeeds holds everything: an empty
+/// listing means an empty playlist, and a track missing from a lookup is gone. Without it, an
+/// empty answer is taken for a failure and changes nothing.
+pub struct WholeAnswers;
+
 /// The stream levels the service serves, best first. Without it there is nothing to choose
 /// between, so the setting stays hidden.
 pub struct Qualities(pub &'static [Offer]);
@@ -431,6 +437,131 @@ pub trait AccountSecurity: Send + Sync {
     async fn change_password(&self, current: &str, new: &str) -> Result<()>;
     /// Ends this sign-in on the service, so its tokens stop working wherever they are kept.
     async fn revoke(&self) -> Result<()>;
+}
+
+/// The provider keeps a profile of each of its artists apart from the songs, filled in the
+/// background from outside sources. A page shows what the songs already say at once and the
+/// profile once it lands.
+#[async_trait]
+pub trait ArtistProfiles: Send + Sync {
+    /// The profile of the artist with the provider's `artist_id`, as far as it is known now, or
+    /// `None` when the provider keeps none for it. Asking also tells the provider someone is
+    /// looking, so it may hurry the rest: ask again while [`Enrichment::is_pending`].
+    async fn artist_dossier(&self, artist_id: &str) -> Result<Option<ArtistDossier>>;
+
+    /// The provider's id for an artist of another service, kind `service`, credited as `name`
+    /// and known to that service by `id` when it gave one, so its credit links to a profile the
+    /// provider keeps. `None` for a service the provider keeps no profiles for.
+    fn outside_artist(&self, service: &str, id: Option<&str>, name: &str) -> Option<ItemId>;
+
+    /// The artist of another service that `artist_id` names, when it is one this provider
+    /// minted with that service's own id for the artist. A credit that carried only a name
+    /// answers `None`, so nothing is looked up for whoever else shares the name.
+    fn outside_source(&self, artist_id: &ItemId) -> Option<OutsideArtist>;
+
+    /// Whether this account may link the provider's artists to artists of other services,
+    /// which only the library's owner may. It decides only what is offered: the provider checks
+    /// again on every change.
+    fn links_outside(&self) -> bool;
+
+    /// Links the artist whose profile id is `profile` to `source` for sure, as the owner
+    /// decides it, so its page shows what that service says of the artist. The service's artist
+    /// moves off any other profile it was linked to, and a link the owner turned down stays down
+    /// for every other artist.
+    async fn link_outside(&self, profile: &str, source: &OutsideArtist) -> Result<()>;
+}
+
+/// An artist of an outside service's public catalog: the service's kind, the same for each of
+/// its accounts, and the service's own id for the artist.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OutsideArtist {
+    pub service: String,
+    pub id: String,
+}
+
+/// What a provider knows about one artist beyond its songs. Every piece names where it came
+/// from, so a page can credit it the way its licence asks.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtistDossier {
+    /// The provider's stable id of the artist, which outlives renames and corrections.
+    pub id: String,
+    /// The provider's id of the artist's own page, which every way of opening the same artist
+    /// leads to, such as the credit of a song of another service that the profile is linked to.
+    pub page: Option<ItemId>,
+    pub name: String,
+    pub enrichment: Enrichment,
+    pub biography: Option<Attributed>,
+    /// A portrait address, credited to its author under its licence.
+    pub portrait: Option<Attributed>,
+    /// What kind of artist it is (a person, a group), as the source words it.
+    pub kind: Option<String>,
+    pub area: Option<String>,
+    /// When the artist began and, when it has, stopped, as dates or years.
+    pub active: Option<(String, Option<String>)>,
+    pub links: Vec<ArtistLink>,
+    /// The kind, place, years and links came through a match the provider made as a best guess,
+    /// so they may belong to another artist of the same name. False says only that the match
+    /// was not a guess, not that anyone confirmed it.
+    pub tentative: bool,
+    /// The artist's own ids on outside services, each linked for sure rather than guessed, so
+    /// a page opened from the library can show what those services say of the same artist.
+    pub sources: Vec<OutsideArtist>,
+}
+
+/// A text or address from a named source, with what the source asks a page to show beside it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Attributed {
+    pub value: String,
+    /// The source's name as shown, such as `Wikipedia`.
+    pub source: String,
+    pub license: Option<String>,
+    /// Where the licence can be read, which a credit links to.
+    pub license_url: Option<String>,
+    /// Who to credit, as the source words it.
+    pub attribution: Option<String>,
+    /// The page the value was read from, which a credit links to.
+    pub page: Option<String>,
+    /// The value came through a best-guess match of the artist, so it may be about another
+    /// artist of the same name. A correction the provider's owner made never is.
+    pub tentative: bool,
+    /// The provider's owner set the value by hand, so it wins over what any source says.
+    pub owner: bool,
+}
+
+/// A page about the artist elsewhere. `kind` is the source's word for it, such as `official`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtistLink {
+    pub kind: String,
+    pub url: String,
+}
+
+/// How far a provider got filling in a profile.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Enrichment {
+    /// Nothing has been asked yet, or the provider does not say.
+    #[default]
+    Unknown,
+    /// Waiting for its turn, or being looked up now.
+    Pending,
+    /// A source could not be reached; it will be asked again later.
+    Retrying,
+    /// Looked up. What was found is in the profile.
+    Done,
+    /// No source knows the artist, or none could tell which artist it is. Not asked again soon.
+    Missing,
+    /// The owner turned lookups off, or this artist may not be named to outside sources.
+    Off,
+}
+
+impl Enrichment {
+    /// Whether asking again soon may bring more: the profile is waiting for its turn, or for
+    /// another try at a source that could not be reached.
+    pub fn is_pending(self) -> bool {
+        matches!(self, Self::Pending | Self::Retrying)
+    }
 }
 
 /// The provider is a public streaming service, so a scrobbled listen can name the service and
@@ -479,11 +610,13 @@ impl Feature for dyn LibraryUploads {}
 impl Feature for dyn AiMarks {}
 impl Feature for dyn Invites {}
 impl Feature for dyn AccountSecurity {}
+impl Feature for dyn ArtistProfiles {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}
 impl Feature for Downloads {}
 impl Feature for PlainDownloads {}
+impl Feature for WholeAnswers {}
 impl Feature for Qualities {}
 impl Feature for DownloadGap {}
 impl Feature for SongArrival {}

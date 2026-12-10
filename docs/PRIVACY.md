@@ -5,9 +5,11 @@ is the native Musicat client, built on Sonora. It talks to the Musicat server it
 to other services only as this page lists.
 
 Musicat does not send a listener's library, listening history or sign-in to any outside service
-without the listener choosing it. On its own the app reaches the Musicat server, YouTube Music for
-searches, and the lyrics sources of non-Musicat tracks. Everything else on
-this page happens only after the listener does something that needs it.
+without the listener choosing it. On its own the app reaches the Musicat server, YouTube Music with
+each full search the listener runs (YouTube Music is always a source and cannot be turned
+off, see [Search](#search)), and the lyrics sources of non-Musicat tracks. The Musicat server makes
+some outside lookups of its own, described under [The Musicat server](#the-musicat-server).
+Everything else on this page happens only after the listener does something that needs it.
 
 ## The Musicat server
 
@@ -17,22 +19,74 @@ covers, likes, playlists and lyrics, and asks it for a signed link to each track
 song or editing a playlist writes to it. Signing up with an invite sends the invite code, name,
 email and password.
 
-The Musicat server is run by the library's owner on Supabase. It is the only place a private
-upload's details go.
+The Musicat server is run by the library's owner on Supabase. The app sends a private upload's
+details only to that server, except through features the listener turns on that send what is
+playing, such as Sessions, Discord rich presence and scrobbling, each described below. The server
+itself names a song to an outside service only when the
+song is shared, or when it is private and the owner allowed outside lookups for it (set for someone
+else's upload only with that uploader's agreement). For such a song, the lyrics sources the owner
+turned on may receive its title, artist, album, length and ISRC, each what its lookup needs, and
+MusicBrainz may receive its artist's name, title and ISRC for the artist lookups below. When outside
+lookups are not allowed for a private song, none of its details are sent. The audio and who is
+listening are never sent, and a lookup never changes who can see a song.
+
+Opening a Musicat artist asks the Musicat server for that artist's profile. The server, not the app,
+may then look the artist up on MusicBrainz, Wikidata, Wikipedia and Wikimedia Commons to fill the
+profile in. MusicBrainz receives the artist's name; Wikidata, Wikipedia and Commons are asked
+only for the pages MusicBrainz and Wikidata link to the artist. To tell apart artists who share a
+name, MusicBrainz also receives the titles and ISRCs of that artist's songs that are shared, or
+private with outside lookups allowed. Album titles are compared on the server and never sent; other
+private songs and who is listening are never sent either. A library artist is looked up only when
+one of its songs is shared, or when the owner allowed outside lookups for its private songs. When those songs clearly
+identify one MusicBrainz artist, the server links the profile to it on its own; a name alone, or
+songs that fit several artists of the name, wait for the owner to decide, and the owner can undo
+any link or turn automatic linking off. The owner can turn new lookups off, and can also turn on a
+slow background pass that looks up the library's artists under the same rule.
+
+Opening the artist of a YouTube Music song sends the Musicat server the artist's name and YouTube's
+own id for the artist, as the song credited them. The server keeps a profile of that artist, which
+any signed-in account can open, and looks it up the same way, except that MusicBrainz also
+receives YouTube's channel id for the artist, to find the MusicBrainz artist linked to that channel.
+Such a profile never shows which library songs credit the artist. The same page also asks YouTube
+Music, as a guest without any account, for that artist's own page by YouTube's id for the artist,
+and shows the description, picture and popular songs YouTube gives. A
+library artist's page asks YouTube Music the same way only when its profile is linked for sure to
+a YouTube artist. The profile and what YouTube Music answers are kept as text in the app's
+cache file on this device, filed under the signed-in account, so going back to the artist, even
+after a restart, shows it at once: the description, the picture's address, the popular songs'
+titles, ids and cover addresses, the credits, YouTube's id for the artist and when it was read.
+No audio, picture or address that expires is kept, so a kept picture still needs the network to
+show. At most 500 artists and 20 MiB are kept, an artist nobody opens for 30 days is dropped, and
+one read more than a day ago is asked for again in the background while it shows, never in
+offline mode. Signing out drops that account's kept artists, and Clear cache drops them all. When the library
+owner links an artist to a YouTube Music page by pasting its link, the app sends the Musicat server
+the artist's profile id and YouTube's id for the artist, and a short link is first fetched from its
+host to see where it points. An
+artist credited without YouTube's id gets no profile, asks YouTube nothing and opens on its name
+alone, so artists who only share a name are never shown as one.
+
+A profile's photo comes from Wikimedia Commons, and the app downloads it straight from Commons'
+image server (`upload.wikimedia.org`) to show it. Like any web request, that one shows the server
+the device's network address and which photo was asked for. It carries nothing from the account
+or the library.
 
 ## Search
 
 A search looks in the Musicat library, which the app keeps on the device, so the query itself goes
 nowhere for that part.
 
-YouTube Music is always on as a source. What the listener types in search is also sent to YouTube
-Music as a guest, without any account, and its results are shown under Musicat's. Nothing from the
-library is sent with it. Playing or queueing one of those results asks YouTube Music, again as a
+YouTube Music is always on as a source and cannot be turned off; an earlier build's saved choice to
+leave it out is ignored. A full search, run with Enter on the search screen or handed over from the
+quick search, is also sent to YouTube Music as a guest, without any account, and its results are shown under Musicat's. Nothing from the
+library is sent with it. The suggestions shown while typing, on the search screen or in the quick
+search, do not ask YouTube Music. Playing or queueing one of those results asks YouTube Music, again as a
 guest, for that one song's stream, just before it plays or is fetched ahead. Such a song is not
 saved to favorites, reported as played or used to start a radio. Only when the listener puts one in
 a Musicat playlist does Musicat receive it: its YouTube video id with the title, artists, album,
-length, cover address and explicit mark the listener saw, kept on that playlist's row and shown to
-whoever may open the playlist.
+length, cover address and explicit mark the listener saw, and YouTube's own id for each credited
+artist when the song carried one and named an artist rather than a plain video channel, as a fan
+upload does. At most 20 credited artists are saved and any after them are left out. All of it is
+kept on that playlist's row and shown to whoever may open the playlist. Saving asks YouTube nothing.
 
 ## Updates and the installation count
 
@@ -89,10 +143,12 @@ While YouTube Music is the current service, Musicat looks for Google Cast device
 
 ## Sessions
 
-Sessions let people listen together through a Sessions server. No server is set by default, so
-Sessions are unavailable until the listener chooses one in the settings: either their own, or
-Sonora's official server at sessions.sonorahq.org, which is run by the Sonora project rather than
-Musicat. Nothing is sent until the listener starts or joins a session.
+Sessions let people listen together through a Sessions server. Musicat has no Sessions server of
+its own yet and the settings offer no choice of one, so Sessions are unavailable in released
+builds, which also ignore the `SONORA_SESSION_SERVER` environment variable. Only a development
+build reads that variable and sends sessions to the server it names. A server chosen in the settings of an older build, Sonora's official one at
+sessions.sonorahq.org or the listener's own, is no longer used. Nothing is sent until the listener
+starts or joins a session.
 
 While in a session, the app sends the server and every other member:
 
@@ -154,6 +210,10 @@ Credentials are sent only to the relevant third-party service when required for 
 Musicat stores application data locally on the user's device, including settings, playback state, provider credentials, local-library information, and other application state required for the application to function correctly.
 
 By default, Musicat keeps the tracks you play on disk, so playing them again downloads nothing. This cache takes up to 2 GB, which can be changed in the settings, and Spotify keeps up to 1 GB more of its own files. Tracks you download are kept until you remove them. Played and downloaded tracks are encrypted with a key held in the operating system's keychain, or in a key file only the user can read when no keychain is available. Downloads from Subsonic, Jellyfin and Plex servers are the exception and are kept as ordinary audio files. Spotify's files stay encrypted under Spotify's own key. Turning off "Keep played tracks" deletes the played tracks and leaves downloads alone.
+
+Musicat songs are kept under the account that played them and play offline from this computer without asking Musicat's servers first. While online, Musicat checks behind a kept song as it plays: a cached copy is deleted when the song was removed or its file replaced, and a download is fetched again when its file was replaced. Each time it syncs online, at sign-in, on reconnecting and hourly, Musicat also asks for every downloaded song and deletes the downloads of songs that were removed. A copy stays on this computer until then, however long it was offline. Nothing is asked while Musicat plays offline, offline mode included. Signing out of Musicat deletes the songs that account kept in the cache and no other account's. Downloaded Musicat songs stay, encrypted, until you remove them, and are listed and opened only for the account that downloaded them. Removing a download moves the song, still encrypted, into the cache, where it is deleted when the cache needs room or the account signs out.
+
+Musicat also keeps your Home page and the playlists you open whole, as text, so a revisit or a restart shows them at once while they are asked for again. Home, its Quick picks included, and the playlists you opened show from this copy while your account signs back in or is offline, and the copy is checked against the account once it has signed in. They are filed under the signed-in account and the service, and another account never reads them. Home is kept for 14 days, and up to 100 playlists for 30 days after you last opened them, together at most 32 MB of each. Editing, deleting or leaving a playlist drops its copy. Signing out drops that account's copies, and Clear in Settings → Playback drops them all. No pictures or audio are kept this way.
 
 ## Logs
 

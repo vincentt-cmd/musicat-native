@@ -144,11 +144,12 @@ impl HomeView {
     }
 
     /// The page home shows in place of its shelves: the No connection state the moment the
-    /// network is gone, since every row here comes from the provider, and the reason its feed
-    /// failed otherwise. Asking for the feed again is the retry, and it starts the pauses
-    /// between tries over.
+    /// network is gone, and the reason its feed failed otherwise. A feed kept from an earlier
+    /// run stays up instead while it has anything to draw. Asking for the feed again is the
+    /// retry, and it starts the pauses between tries over.
     fn failure(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        if self.home.read(cx).is_local(cx) {
+        let shown = self.home.read(cx);
+        if shown.is_local(cx) || !shown.sections().is_empty() || !shown.quick_picks().is_empty() {
             return None;
         }
         let reason = match Network::lost(cx) {

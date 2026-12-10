@@ -106,24 +106,46 @@ impl SettingsView {
 
     /// The streaming services page: a card per provider and guest mode, then the library
     /// picker once an account that can be limited to a library is stored, since without one
-    /// there is no server to list libraries from.
+    /// there is no server to list libraries from. The Musicat account itself lives in the
+    /// Account category, apart from the services.
     pub(super) fn accounts_page_groups(&self, cx: &App) -> Vec<Group> {
-        let session = self.session.read(cx);
-        let scoped = session.offers_libraries();
-        // an account that manages its own sign-in here, as a Musicat account does
-        let own = session.changes_password();
-        let mut groups = vec![
+        let scoped = self.session.read(cx).offers_libraries();
+        vec![
             Group::untitled()
                 .cards(Slot::Accounts)
                 .rows(scoped.then_some(Slot::SubsonicLibrary)),
-        ];
-        if own {
-            groups.push(
-                Group::new("settings-group-account")
-                    .rows([Slot::AccountEmail, Slot::AccountPassword]),
-            );
-        }
-        groups
+        ]
+    }
+
+    /// The Account category, under the profile card: the email and password of an account that
+    /// manages its own sign-in here, as a Musicat account does, then the log out.
+    pub(super) fn account_groups(&self, cx: &App) -> Vec<Group> {
+        let own = self.session.read(cx).changes_password();
+        let rows = own
+            .then_some([Slot::AccountEmail, Slot::AccountPassword])
+            .into_iter()
+            .flatten()
+            .chain([Slot::SignOut]);
+        vec![Group::new("settings-group-account").rows(rows)]
+    }
+
+    /// Logs the Musicat account out and comes back to the welcome, keeping the library, the
+    /// settings and the other kept accounts, as the account button's Log Out does.
+    pub(super) fn sign_out_row(&self) -> AnyElement {
+        Row::new(
+            t!("settings-account-log-out"),
+            Button::new("account-sign-out")
+                .outline()
+                .small()
+                .icon("icons/log-out.svg")
+                .label(t!("account-log-out"))
+                .on_click(|_, _, cx| {
+                    let session = Sonora::global(cx).session.clone();
+                    session.update(cx, |session, cx| session.sign_out(cx));
+                }),
+        )
+        .detail(t!("settings-account-log-out-detail"))
+        .into_any_element()
     }
 
     /// The email the signed-in account signs in with.

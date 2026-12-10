@@ -153,7 +153,7 @@ toast-jam-ended = Jam ended
 toast-jam-left = You left the Jam
 toast-jam-leave-failed = The Jam could not be ended or left.
 toast-session-needs-provider = Sign in to a streaming service to start a Session.
-toast-session-needs-server = Choose a Sessions server in Settings to start a Session.
+toast-session-needs-server = Sessions are not available in this build yet.
 toast-session-not-found = No Session goes by that code.
 toast-session-provider = This Session plays from { $name }. Sign in to { $name } to join it.
 toast-session-full = That Session is full.
@@ -165,10 +165,6 @@ toast-session-lost = Lost the connection to the Session
 toast-session-ended = Session ended
 toast-session-left = You left the Session
 toast-session-kicked = The host removed you from the Session
-toast-sessions-server-saved = Sessions server saved
-toast-sessions-server-empty = Type the address of your server first
-toast-sessions-server-malformed = That does not read as a server address
-toast-sessions-server-silent = No Sonora Sessions server answers at this address, so it was not saved
 toast-cover-server-saved = Cover server saved
 toast-cover-server-empty = Type the address of your cover server first
 
@@ -278,3 +274,6 @@ toast-queue-saved-once = Songs in the queue more than once were saved once, at t
 toast-password-changed = Your password was changed
 
 toast-uploads-finished = Uploads finished
+toast-artist-linked = Artist linked to YouTube Music
+toast-artist-link-failed = Couldn't link the artist
+toast-artist-link-unreadable = That isn't a link to a YouTube Music artist
