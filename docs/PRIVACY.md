@@ -43,6 +43,20 @@ songs that fit several artists of the name, wait for the owner to decide, and th
 any link or turn automatic linking off. The owner can turn new lookups off, and can also turn on a
 slow background pass that looks up the library's artists under the same rule.
 
+If the owner switches artist lookups to YouTube Music, the server looks a library artist up there
+instead of on MusicBrainz, under the same rule for which artists may be looked up. YouTube Music,
+asked as a guest without any account, receives the artist's name as a search, and requests for the
+artist pages of that name it finds and their song lists. The server compares song titles and
+lengths itself: it does not send YouTube Music your song titles, ISRCs, album titles, files or who
+is listening. It links a profile on its own only when one artist page of the name, and no other,
+credits at least two of that artist's library songs with the same title and a length within three
+seconds, and the owner has not turned automatic linking off. Artist pages that fit less clearly
+are offered to the owner to review, and an artist with no YouTube Music artist page of its name is
+left without one. The owner can link or reject a page by hand, and an owner's choice is never
+overridden. What is already stored from MusicBrainz, Wikidata, Wikipedia and Commons stays stored,
+but once an artist is linked to a YouTube Music page, the artist's page shows that page's biography
+and portrait instead, unless the owner set their own.
+
 Opening the artist of a YouTube Music song sends the Musicat server the artist's name and YouTube's
 own id for the artist, as the song credited them. The server keeps a profile of that artist, which
 any signed-in account can open, and looks it up the same way, except that MusicBrainz also
