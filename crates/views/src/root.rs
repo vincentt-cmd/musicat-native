@@ -292,6 +292,8 @@ impl Root {
 
         cx.subscribe(&navigation, |this, _, event, cx| {
             let NavigationEvent::Moved(destination) = event;
+            // the screen left takes its links with it, and no link hears the pointer leave
+            state::Ahead::global(cx).update(cx, |ahead, _| ahead.release());
             this.transition_to(destination.clone(), cx);
         })
         .detach();

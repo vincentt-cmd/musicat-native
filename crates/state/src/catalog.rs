@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use moka::{future::Cache, sync::Cache as SyncCache};
+use music::features::PlaylistAhead;
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Credit,
     GenreDetail, ItemId, MusicApi, PlaylistDetail, PlaylistPreview, Track,
@@ -275,6 +276,19 @@ impl Ahead {
         true
     }
 
+    /// Whether a fresh read of `id` of the current generation is held, letting a stale one go.
+    fn holds(&mut self, id: &str) -> bool {
+        let generation = self.generation(id);
+        let fresh = self
+            .held
+            .get(id)
+            .is_some_and(|held| held.generation == generation && held.at.elapsed() < AHEAD_FRESH);
+        if !fresh {
+            self.held.remove(id);
+        }
+        fresh
+    }
+
     /// Hands the held read of `id` over once, when it is fresh and of the current generation.
     fn take(&mut self, id: &str) -> Option<Arc<PlaylistDetail>> {
         let held = self.held.remove(id)?;
@@ -414,11 +428,20 @@ impl CatalogSource {
         self.album_catalogues.invalidate(id).await;
     }
 
-    /// Reads a whole playlist before its page opens and holds it for [`AHEAD_FRESH`], unless
-    /// the playlist changed while it was read. Answers whether it is held.
-    pub(crate) async fn read_playlist_ahead(&self, id: &ItemId) -> Result<bool> {
+    /// Reads a whole playlist of at most `rows` songs through `reader` before its page opens
+    /// and holds it for [`AHEAD_FRESH`], unless the playlist changed while it was read. Answers
+    /// whether it is held: a playlist the reader declined, being longer or needing a fresh
+    /// sign-in, is not, and nothing of it is kept.
+    pub(crate) async fn read_playlist_ahead(
+        &self,
+        id: &ItemId,
+        reader: &dyn PlaylistAhead,
+        rows: u32,
+    ) -> Result<bool> {
         let generation = self.ahead().generation(id.as_str());
-        let detail = self.backend.playlist(id.as_str()).await?;
+        let Some(detail) = reader.playlist_ahead(id.as_str(), rows as usize).await? else {
+            return Ok(false);
+        };
         Ok(self.ahead().hold(id.as_str(), generation, Arc::new(detail)))
     }
 
@@ -427,9 +450,10 @@ impl CatalogSource {
         self.ahead().take(id.as_str())
     }
 
-    /// Whether a read of `id` made ahead of a press is held.
+    /// Whether a read of `id` made ahead of a press is held and still fresh. One that went
+    /// stale is let go here, so the pointer resting on the link again reads it again.
     pub(crate) fn holds_ahead(&self, id: &ItemId) -> bool {
-        self.ahead().held.contains_key(id.as_str())
+        self.ahead().holds(id.as_str())
     }
 
     /// Drops what was read of `id` ahead of a press and refuses any such read still on its way,
@@ -909,5 +933,19 @@ mod tests {
         assert_eq!(api.called("album", "empty"), 1);
         assert_eq!(api.called("playlist", "empty"), 2);
         assert_eq!(api.called("genre", "empty"), 2);
+    }
+
+    /// A playlist read ahead and left unopened past its freshness is let go when asked about,
+    /// so resting on its link again reads it again.
+    #[test]
+    fn a_stale_read_ahead_is_let_go_so_it_reads_again() {
+        let mut ahead = super::Ahead::default();
+        assert!(ahead.hold("p", 0, Arc::new(PlaylistDetail::default())));
+        assert!(ahead.holds("p"));
+
+        ahead.held.get_mut("p").unwrap().at -= super::AHEAD_FRESH;
+
+        assert!(!ahead.holds("p"));
+        assert!(ahead.held.is_empty());
     }
 }

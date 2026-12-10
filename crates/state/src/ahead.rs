@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Entity, Task};
-use music::features::ReadsAhead;
+use music::features::{PlaylistAhead, ReadsAhead};
 use music::{ItemId, MediaKind};
 use tokio::task::AbortHandle;
 
@@ -21,8 +21,11 @@ const DWELL: Duration = Duration::from_millis(180);
 const BUDGET: usize = 30;
 const WINDOW: Duration = Duration::from_secs(60);
 /// The most rows a playlist may have and still be read ahead. A playlist whose size the app does
-/// not know is not read, since only reading it would tell.
+/// not know is not read, since only reading it would tell, and the read itself stops past it.
 const ROWS: u32 = 500;
+/// How close together two pointer events come within the one pointer move that sends them, which
+/// tells a link the pointer only now came to from one it rested on before.
+const SAME_MOVE: Duration = Duration::from_millis(10);
 
 /// A page a link opens, as the pointer resting on the link names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,8 +54,8 @@ pub struct Ahead {
     io: Io,
     /// The card the pointer is over.
     card: Option<Peek>,
-    /// The link the pointer is over, which wins over the card it sits in.
-    link: Option<Peek>,
+    /// The link the pointer is over and when it came to it. It wins over the card it sits in.
+    link: Option<(Peek, Instant)>,
     /// The page the pointer rests on, while it waits out the dwell.
     resting: Option<(Peek, Task<()>)>,
     /// The read on its way.
@@ -77,7 +80,7 @@ impl Peek {
         }
     }
 
-    fn kind(&self) -> MediaKind {
+    pub(crate) fn kind(&self) -> MediaKind {
         match self {
             Peek::Album(_) => MediaKind::Album,
             Peek::Artist(_) => MediaKind::Artist,
@@ -109,6 +112,16 @@ impl Ahead {
             }
         })
         .detach();
+        // a playlist changed or gone, here or elsewhere, lets go of what was read of it ahead,
+        // whether or not any page of it was ever made
+        cx.subscribe(&library, |this, _, event, cx| {
+            if let Some(id) = crate::detail::edited(event)
+                && let Some(catalog) = this.session.read(cx).catalog(Shelf::of(id))
+            {
+                catalog.forget_ahead(id);
+            }
+        })
+        .detach();
         Self {
             session,
             library,
@@ -135,23 +148,56 @@ impl Ahead {
             self.stop();
             return;
         }
-        let over = match spot {
-            Spot::Card => &mut self.card,
-            Spot::Link => &mut self.link,
+        let now = Instant::now();
+        // a link entered in an earlier pointer move than this one is one the pointer has left,
+        // though it may have gone without saying so, as a link does when its screen goes
+        let left = |link: &Option<(Peek, Instant)>| {
+            link.as_ref()
+                .is_some_and(|(_, at)| now.duration_since(*at) > SAME_MOVE)
         };
-        match resting {
-            true => *over = Some(peek),
-            false if over.as_ref() == Some(&peek) => *over = None,
-            false => {}
+        match (spot, resting) {
+            (Spot::Card, true) => {
+                if left(&self.link) {
+                    self.link = None;
+                }
+                self.card = Some(peek);
+            }
+            (Spot::Card, false) if self.card.as_ref() == Some(&peek) => self.card = None,
+            (Spot::Card, false) => {}
+            (Spot::Link, true) => self.link = Some((peek, now)),
+            // a link that leads elsewhere now than when the pointer came to it says it is left
+            // with its new page, so any other link it names is let go, unless the pointer only
+            // now came to that one on its way from this
+            (Spot::Link, false)
+                if self.link.as_ref().is_some_and(|(held, _)| *held == peek)
+                    || left(&self.link) =>
+            {
+                self.link = None;
+            }
+            (Spot::Link, false) => {}
         }
         self.aim(cx);
+    }
+
+    /// Lets go of what the pointer was over and of the read waiting on it, for a screen that
+    /// went away under the pointer without its links hearing it leave. A read on its way goes
+    /// on, since it reads a page that is still there.
+    pub fn release(&mut self) {
+        self.card = None;
+        self.link = None;
+        self.resting = None;
+        self.next = None;
     }
 
     /// Waits out the dwell on what the pointer is over, a link before the card around it. Once
     /// the pointer is over nothing, or over another page, the wait and the page queued behind a
     /// slow read are dropped, so only a page the pointer still rests on is ever read.
     fn aim(&mut self, cx: &mut Context<Self>) {
-        let over = self.link.clone().or_else(|| self.card.clone());
+        let over = self
+            .link
+            .as_ref()
+            .map(|(peek, _)| peek.clone())
+            .or_else(|| self.card.clone());
         if self.next.is_some() && self.next != over {
             self.next = None;
         }
@@ -181,10 +227,11 @@ impl Ahead {
         self.resting = Some((peek, dwelt));
     }
 
-    /// The catalog to read `peek` into, or why it is not read: the listener turned reading
-    /// ahead off, the network is gone, the provider does not read the kind ahead, the page is
-    /// read already, or a playlist is too long or of a size nobody knows yet.
-    fn source(&self, peek: &Peek, cx: &App) -> Result<Arc<CatalogSource>, &'static str> {
+    /// The catalog to read `peek` into, with the provider's bounded read for a playlist, or why
+    /// it is not read: the listener turned reading ahead off, the network is gone, the provider
+    /// does not read the kind ahead, the page is read already, or a playlist is too long or of a
+    /// size nobody knows yet.
+    fn source(&self, peek: &Peek, cx: &App) -> Result<Source, &'static str> {
         let id = peek.id();
         if !self.settings.read(cx).read_ahead() {
             return Err("turned off");
@@ -206,6 +253,10 @@ impl Ahead {
             Peek::Album(id) if catalog.peek_album(id.as_str()).is_some() => Err("cached"),
             Peek::Playlist(id, _) if catalog.holds_ahead(id) => Err("already read"),
             Peek::Playlist(id, rows) => {
+                let reader = session
+                    .features_of(shelf)
+                    .get::<dyn PlaylistAhead>()
+                    .ok_or("the provider reads no playlist within bounds")?;
                 let listed = self
                     .library
                     .read(cx)
@@ -214,10 +265,10 @@ impl Ahead {
                 match (*rows).max(listed) {
                     0 => Err("of unknown size"),
                     rows if rows > ROWS => Err("too many rows"),
-                    _ => Ok(catalog),
+                    _ => Ok(Source::Playlist(catalog, reader)),
                 }
             }
-            Peek::Album(_) | Peek::Artist(_) => Ok(catalog),
+            Peek::Album(_) | Peek::Artist(_) => Ok(Source::Page(catalog)),
         }
     }
 
@@ -225,10 +276,12 @@ impl Ahead {
     /// spent. While another read runs it waits as the next one, in place of any page that
     /// waited before it.
     fn read(&mut self, peek: Peek, cx: &mut Context<Self>) {
-        let catalog = match self.source(&peek, cx) {
-            Ok(catalog) => catalog,
+        // the kind of page only: a page's id can carry the names of a private library
+        let kind = peek.kind();
+        let source = match self.source(&peek, cx) {
+            Ok(source) => source,
             Err(reason) => {
-                log::debug!("ahead: skip {peek:?}, {reason}");
+                log::debug!("ahead: skip a {kind:?}, {reason}");
                 return;
             }
         };
@@ -244,18 +297,26 @@ impl Ahead {
         let read = self.io.spawn({
             let peek = peek.clone();
             async move {
-                let read = match &peek {
-                    Peek::Album(id) => catalog.album(id.as_str()).await.map(|_| true),
-                    Peek::Playlist(id, _) => catalog.read_playlist_ahead(id).await,
-                    Peek::Artist(_) => Ok(false),
+                let read = match (&peek, source) {
+                    (Peek::Album(id), Source::Page(catalog)) => {
+                        catalog.album(id.as_str()).await.map(|_| true)
+                    }
+                    (Peek::Playlist(id, _), Source::Playlist(catalog, reader)) => {
+                        catalog.read_playlist_ahead(id, &*reader, ROWS).await
+                    }
+                    _ => Ok(false),
                 };
+                // an error can name the page too, so only that the read failed is told
                 match read {
                     Ok(true) => log::debug!(
-                        "ahead: read {peek:?} in {} ms",
+                        "ahead: read a {kind:?} in {} ms",
                         started.elapsed().as_millis()
                     ),
-                    Ok(false) => log::debug!("ahead: let {peek:?} go, it changed while read"),
-                    Err(error) => log::debug!("ahead: cannot read {peek:?}: {error:#}"),
+                    Ok(false) => log::debug!(
+                        "ahead: let a {kind:?} go: it changed while read, outgrew the limit or \
+                         needed a fresh sign-in"
+                    ),
+                    Err(_) => log::debug!("ahead: cannot read a {kind:?}"),
                 }
             }
         });
@@ -298,6 +359,13 @@ impl Ahead {
             reading.read.abort();
         }
     }
+}
+
+/// Where a read ahead goes: the catalog of the page's sign-in, and for a playlist the provider's
+/// bounded read.
+enum Source {
+    Page(Arc<CatalogSource>),
+    Playlist(Arc<CatalogSource>, Arc<dyn PlaylistAhead>),
 }
 
 /// Counts a read starting `now` against [`BUDGET`] within the last [`WINDOW`] of `spent`, the

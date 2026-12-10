@@ -955,7 +955,7 @@ impl Detail {
                         // a read made while the pointer rested on the link stands in for this
                         // one, unless the listener asked for the playlist afresh
                         if let Some(detail) = catalog.take_ahead(&id).filter(|_| !fresh) {
-                            log::debug!("ahead: opened {id:?} from its read ahead");
+                            log::debug!("ahead: opened a playlist from its read ahead");
                             return Ok(Some(Loaded::Playlist(detail)));
                         }
                         let detail = match preview {
@@ -1319,7 +1319,7 @@ fn playlist_header(playlist: &Playlist) -> Header {
 }
 
 /// The playlist an event says was edited, reordered or deleted.
-fn edited(event: &LibraryEvent) -> Option<&ItemId> {
+pub(crate) fn edited(event: &LibraryEvent) -> Option<&ItemId> {
     match event {
         LibraryEvent::PlaylistGone(id)
         | LibraryEvent::PlaylistChanged(id)
