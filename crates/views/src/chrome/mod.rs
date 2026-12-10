@@ -334,6 +334,11 @@ impl Chrome {
     pub fn window_room(window: &Window) -> Room {
         Room::of(window.viewport_size().width)
     }
+
+    /// How wide chrome that spans the whole window may grow, as a dialog over it does.
+    pub fn window_width(window: &Window) -> Pixels {
+        window.viewport_size().width
+    }
 }
 
 #[cfg(test)]

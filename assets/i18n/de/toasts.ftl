@@ -154,10 +154,6 @@ toast-session-lost = Verbindung zur Session verloren
 toast-session-ended = Session beendet
 toast-session-left = Du hast die Session verlassen
 toast-session-kicked = Der Host hat dich aus der Session entfernt
-toast-sessions-server-saved = Sessions-Server gespeichert
-toast-sessions-server-empty = Gib zuerst die Adresse deines Servers ein
-toast-sessions-server-malformed = Das sieht nicht nach einer Serveradresse aus
-toast-sessions-server-silent = Unter dieser Adresse antwortet kein Sonora-Sessions-Server, daher wurde sie nicht gespeichert
 
 # trouble
 trouble-offline = Keine Verbindung

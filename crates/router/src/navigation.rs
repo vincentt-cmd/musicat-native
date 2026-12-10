@@ -9,8 +9,6 @@ pub enum NavigationEvent {
 pub struct Navigation {
     trail: Vec<Destination>,
     at: usize,
-    /// The settings destination last on show, which opening settings again returns to.
-    last_settings: Option<Destination>,
 }
 
 impl EventEmitter<NavigationEvent> for Navigation {}
@@ -20,7 +18,6 @@ impl Navigation {
         Self {
             trail: vec![start],
             at: 0,
-            last_settings: None,
         }
     }
 
@@ -85,13 +82,45 @@ impl Navigation {
         }
     }
 
-    /// Opens settings on the destination last shown there, or on General the first time.
+    /// Opens settings on General. Every opening starts there, whatever was on show the last
+    /// time, and a link that names a settings page goes to it instead.
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
-        let destination = self
-            .last_settings
-            .clone()
-            .unwrap_or_else(|| Destination::Settings(crate::SettingsTab::General.lead()));
-        self.go(destination, cx);
+        self.go(
+            Destination::Settings(crate::SettingsTab::General.lead()),
+            cx,
+        );
+    }
+
+    /// Leaves settings for the page under them: the last page before the run of settings pages
+    /// that ends here. Forward still reaches the settings pages, as in a browser. Settings that
+    /// were the first page shown give way to Home, since there is nothing under them.
+    pub fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if !self.current().in_settings() {
+            return;
+        }
+        match self.trail[..self.at]
+            .iter()
+            .rposition(|destination| !destination.in_settings())
+        {
+            Some(under) => {
+                self.at = under;
+                self.arrive(cx);
+            }
+            None => self.replace(Destination::Home, cx),
+        }
+    }
+
+    /// The page settings show over: the last page before the run of settings pages that ends at
+    /// the current one, or `None` when settings are not on show or nothing came before them.
+    pub fn under_settings(&self) -> Option<Destination> {
+        if !self.current().in_settings() {
+            return None;
+        }
+        self.trail[..self.at]
+            .iter()
+            .rev()
+            .find(|destination| !destination.in_settings())
+            .cloned()
     }
 
     pub fn forward(&mut self, cx: &mut Context<Self>) {
@@ -103,9 +132,6 @@ impl Navigation {
     }
 
     fn arrive(&mut self, cx: &mut Context<Self>) {
-        if self.current().in_settings() {
-            self.last_settings = Some(self.current());
-        }
         cx.emit(NavigationEvent::Moved(self.current()));
         cx.notify();
     }

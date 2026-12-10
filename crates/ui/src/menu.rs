@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
@@ -7,8 +8,8 @@ use gpui::{
     AbsoluteLength, Anchor, AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, DefiniteLength,
     Div, ElementId, Entity, FocusHandle, Focusable as _, Global, Interactivity, Length,
     MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
-    SharedString, Size, Stateful, StyleRefinement, Window, anchored, deferred, div, phi, point, px,
-    svg,
+    SharedString, Size, Stateful, StyleRefinement, WeakEntity, Window, anchored, deferred, div,
+    phi, point, px, svg,
 };
 
 use crate::Artwork;
@@ -48,12 +49,19 @@ const NEAR: usize = Near::InnerBar as usize + 1;
 const PRIORITY: usize = 2;
 
 type Close = Rc<dyn Fn(&(), &mut Window, &mut App) + 'static>;
+type Armed = Rc<RefCell<Option<(Close, WeakEntity<Drawn>)>>>;
 type Action = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type StillHeld = Rc<dyn Fn(&App) -> bool>;
 type Header = Box<dyn FnOnce(Option<MenuPress>) -> AnyElement + 'static>;
 
+/// The close of the shielded menu drawn last, which the next Escape runs. A menu that goes away
+/// without Escape, through a pick or a press outside, stops being drawn and drops the `Drawn`
+/// its close hangs on, so neither that Escape nor a dialog's sees a menu that is no longer there.
 #[derive(Default)]
-struct Escape(Rc<RefCell<Option<Close>>>);
+struct Escape(Armed);
+
+/// Lives in a shielded menu's element state for as long as the menu is drawn.
+struct Drawn;
 
 impl Global for Escape {}
 
@@ -1372,7 +1380,17 @@ impl RenderOnce for Menu {
             .capture_any_mouse_down(|_, window, cx| crate::input::keep_focus(window, cx))
             .child(body);
         if let Some(dismiss) = dismiss.clone().filter(|_| shielded) {
-            arm(dismiss, cx);
+            let key = ElementId::NamedChild(
+                Arc::new(
+                    base.interactivity()
+                        .element_id
+                        .clone()
+                        .unwrap_or_else(|| ElementId::Name("menu".into())),
+                ),
+                "escape".into(),
+            );
+            let drawn = window.use_keyed_state(key, cx, |_, _| Drawn);
+            arm(dismiss, drawn.downgrade(), cx);
         }
 
         let rising = panel_looks.rising("menu-rise");
@@ -1458,18 +1476,20 @@ impl RenderOnce for Menu {
     }
 }
 
-fn arm(close: Close, cx: &mut App) {
+fn arm(close: Close, drawn: WeakEntity<Drawn>, cx: &mut App) {
     if cx.try_global::<Escape>().is_none() {
-        let armed: Rc<RefCell<Option<Close>>> = Rc::default();
+        let armed: Armed = Rc::default();
         let watched = armed.clone();
         cx.observe_keystrokes(move |event, window, cx| {
             if event.keystroke.key != ESCAPE_KEY {
                 return;
             }
-            let Some(close) = watched.borrow_mut().take() else {
+            let Some((close, drawn)) = watched.borrow_mut().take() else {
                 return;
             };
-            close(&(), window, cx);
+            if drawn.upgrade().is_some() {
+                close(&(), window, cx);
+            }
         })
         .detach();
 
@@ -1477,7 +1497,7 @@ fn arm(close: Close, cx: &mut App) {
     }
 
     let armed = cx.global::<Escape>().0.clone();
-    *armed.borrow_mut() = Some(close);
+    *armed.borrow_mut() = Some((close, drawn));
 }
 
 /// Picks the side a submenu of `width` opens on: the right when it fits, else the left when
@@ -1557,6 +1577,53 @@ fn step(
 /// Whether a menu is open and waiting for escape to close it, so a dialog under it leaves that
 /// escape to the menu.
 pub(crate) fn menu_open(cx: &App) -> bool {
-    cx.try_global::<Escape>()
-        .is_some_and(|escape| escape.0.borrow().is_some())
+    cx.try_global::<Escape>().is_some_and(|escape| {
+        escape
+            .0
+            .borrow()
+            .as_ref()
+            .is_some_and(|(_, drawn)| drawn.upgrade().is_some())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, VisualTestContext};
+
+    use super::*;
+    use crate::Theme;
+
+    /// Draws a shielded menu while `shown`, and nothing once it is not.
+    struct Host {
+        shown: bool,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().when(self.shown, |this| {
+                this.child(
+                    Menu::new("host-menu")
+                        .on_dismiss(|_, _, _| {})
+                        .item(MenuItem::new("host-item", "Item")),
+                )
+            })
+        }
+    }
+
+    #[gpui::test]
+    async fn a_menu_put_away_without_escape_leaves_escape_to_the_dialog(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(Theme::dark()));
+        let (host, cx) = cx.add_window_view(|_, _| Host { shown: true });
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| menu_open(cx)));
+
+        // a pick or a press outside closes the menu without an Escape
+        host.update(cx, |host, cx| {
+            host.shown = false;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| menu_open(cx)));
+    }
 }

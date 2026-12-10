@@ -20,8 +20,8 @@ use state::{
 use ui::FocusAfterFrame as _;
 use ui::{
     Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Input, Label, Lazy,
-    Popovers, Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Spin, Submit, Unfold,
-    Vacancy, ease_out_quad, paced, snapped,
+    Popovers, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Spin, Submit, Unfold, Vacancy,
+    ease_out_quad, paced, snapped,
 };
 
 use crate::chrome::{Chrome, OutputPicker};
@@ -35,32 +35,31 @@ mod appearance;
 mod connect;
 mod discord;
 mod general;
-mod header;
 mod keybinds;
 mod layout;
 mod lyrics;
+mod modal;
 mod now_playing;
 mod playback;
 mod player_bar;
 mod preview;
 mod rows;
 mod scrobbling;
-mod sessions;
 mod sound;
 mod stations;
 mod storage;
 mod studio;
 mod themes;
 
-pub use header::SettingsHeader;
 use layout::section_title;
 pub(crate) use layout::{Layout, SettingsFrame};
+pub use modal::SettingsModal;
 pub(crate) use rows::Row;
 
-/// The space between two groups of a page.
-pub(super) const GROUPS: Pixels = px(40.);
-/// How wide the column of group names beside the groups stands, in list rows.
-const LABEL_COLUMN: f32 = 2.4;
+/// How much of the secondary colour fills the surface a group's rows stand on.
+const SURFACE: f32 = 0.45;
+/// The space between the parts of a page: its preview, its groups and the next section.
+pub(super) const GROUPS: Pixels = px(28.);
 /// How much a query found in a setting's title counts over one found in its detail.
 const TITLE_WEIGHT: u32 = 2;
 /// How many settings the panel under the search field suggests.
@@ -90,6 +89,8 @@ enum Slot {
     SubsonicLibrary,
     AccountEmail,
     AccountPassword,
+    /// Logs the Musicat account out, as the account button's menu does.
+    SignOut,
     Folders,
     /// The radio stations page's list with its add, import and export buttons.
     Stations,
@@ -158,9 +159,6 @@ enum Slot {
     SpotifyConnect,
     SpotifyConnectName,
     SpotifyConnectCustom,
-    SessionsButton,
-    SessionsOfficial,
-    SessionsServer,
     /// The Discord status drawn as Discord shows it, changed by clicking its parts.
     Discord,
     /// The status's choices the card cannot show, as chips under it.
@@ -325,8 +323,6 @@ pub struct SettingsView {
     scrobble_second: Entity<Input>,
     /// The field for the custom name Sonora goes by in Spotify's device list.
     connect_name: Entity<Input>,
-    /// The address of the listener's own Sonora Sessions server.
-    sessions_server: Entity<Input>,
     /// The address of the listener's own cover server for the Discord status.
     cover_server: Entity<Input>,
     /// The service whose link dialog is open, by slug.
@@ -499,24 +495,6 @@ impl SettingsView {
         })
         .detach();
 
-        let sessions_server =
-            cx.new(|cx| Input::new("settings-sessions-server-hint", cx).compact());
-        let typed = settings.read(cx).sessions_server().to_owned();
-        sessions_server.update(cx, |input, cx| input.set_text(typed, cx));
-        // the Save button stands held while the server it saves is checked, and the field wears a
-        // red border from a save that was turned down until one goes through
-        let listening = Sonora::global(cx).listening.clone();
-        cx.observe(&listening, |this: &mut Self, listening, cx| {
-            let rejected = listening.read(cx).rejected();
-            this.sessions_server
-                .update(cx, |input, cx| input.set_invalid(rejected, cx));
-            cx.notify();
-        })
-        .detach();
-        // what is typed is kept only once the Save button finds its server answers
-        cx.observe(&sessions_server, |_, _, cx| cx.notify())
-            .detach();
-
         let cover_server =
             cx.new(|cx| Input::new("settings-discord-cover-server-hint", cx).compact());
         let typed = settings.read(cx).discord_cover_server().to_owned();
@@ -587,7 +565,6 @@ impl SettingsView {
             scrobble_first: cx.new(|cx| Input::new("common-api-key", cx)),
             scrobble_second: cx.new(|cx| Input::new("settings-scrobble-secret", cx)),
             connect_name,
-            sessions_server,
             cover_server,
             scrobble_prompt: None,
             languages,
@@ -700,7 +677,24 @@ impl SettingsView {
     /// closing stops what they keep running.
     pub(crate) fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         match open {
-            true => self.previews.opened(),
+            true => {
+                self.previews.opened();
+                // every opening starts afresh: no search, drill-in, menu or scroll is kept from
+                // the last time, while the settings themselves stay as they were saved
+                self.clear_search(cx);
+                self.query.clear();
+                self.typed.clear();
+                self.dismissed = false;
+                // a route back to a later page of a tab reveals that page's title again, even
+                // onto the page already on show, which `select` leaves as it is
+                self.reveal = (self.page.parent().is_none() && self.page != self.page.tab().lead())
+                    .then_some(Reveal::Section(self.page));
+                self.drilled_from = None;
+                self.close_dialog(cx);
+                self.popovers.close();
+                self.scrollbar.update(cx, |bar, _| bar.place(Pixels::ZERO));
+                cx.notify();
+            }
             false => {
                 self.previews.closed();
                 self.stop_recording(cx);
@@ -710,6 +704,11 @@ impl SettingsView {
 
     pub(crate) fn searching(&self) -> bool {
         !self.query.is_empty()
+    }
+
+    /// What holds the keyboard while settings are open, so keys and Tab stay in their dialog.
+    pub(crate) fn dialog_focus(&self) -> FocusHandle {
+        self.focus.clone()
     }
 
     /// The search field, which the keyboard shortcut for the page's filter focuses.
@@ -867,9 +866,13 @@ impl SettingsView {
         }
     }
 
-    /// Takes one step back out of whatever is open on the page: a dialog first, then a menu,
-    /// then the search. Returns false when nothing was open.
+    /// Takes one step back out of whatever is open on the page: a shortcut being recorded, then a
+    /// dialog, then a menu, then the search. Returns false when nothing was open.
     pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.recording.is_some() {
+            self.stop_recording(cx);
+            return true;
+        }
         if self.close_dialog(cx) {
             return true;
         }
@@ -888,6 +891,7 @@ impl SettingsView {
     /// The groups a page shows, in order.
     fn groups(&self, page: SettingsPage, cx: &App) -> Vec<Group> {
         match page {
+            SettingsPage::Account => self.account_groups(cx),
             SettingsPage::Providers => self.accounts_groups(),
             SettingsPage::Appearance => self.appearance_groups(),
             SettingsPage::PlayerBar => self.player_bar_groups(),
@@ -942,9 +946,9 @@ impl SettingsView {
     /// What a page shows between its title and its groups, built only while visible.
     fn header(&self, page: SettingsPage, cx: &mut Context<Self>) -> Option<AnyElement> {
         match page {
-            SettingsPage::Accounts | SettingsPage::About => Some(
+            SettingsPage::Account | SettingsPage::About => Some(
                 self.lazy((page.id(), 0_usize), cx, move |this, _, cx| match page {
-                    SettingsPage::Accounts => this.profile(cx).into_any_element(),
+                    SettingsPage::Account => this.profile(cx).into_any_element(),
                     _ => this.mark(cx).into_any_element(),
                 })
                 .into_any_element(),
@@ -970,7 +974,7 @@ impl SettingsView {
                     this.team(cx).into_any_element()
                 })
                 .into_any_element(),
-                Beside::new(self.notice(cx)).indent(true).into_any_element(),
+                Beside::new(self.notice(cx)).into_any_element(),
             ],
             _ => Vec::new(),
         }
@@ -1096,6 +1100,10 @@ impl SettingsView {
             Slot::AccountPassword => (
                 t!("settings-account-password"),
                 t!("settings-account-password-detail"),
+            ),
+            Slot::SignOut => (
+                t!("settings-account-log-out"),
+                t!("settings-account-log-out-detail"),
             ),
             Slot::Theme => (t!("settings-theme"), t!("settings-theme-detail")),
             Slot::Adaptive => (t!("settings-adaptive"), t!("settings-adaptive-detail")),
@@ -1329,9 +1337,6 @@ impl SettingsView {
                 t!("settings-spotify-connect-custom"),
                 t!("settings-spotify-connect-custom-detail"),
             ),
-            Slot::SessionsButton => (t!("settings-sessions-button"), SharedString::default()),
-            Slot::SessionsOfficial => (t!("settings-sessions-official"), SharedString::default()),
-            Slot::SessionsServer => (t!("common-server-address"), SharedString::default()),
             Slot::Discord => (
                 t!("settings-discord"),
                 [
@@ -1415,6 +1420,7 @@ impl SettingsView {
             Slot::SubsonicLibrary => self.subsonic_library_row(cx),
             Slot::AccountEmail => self.account_email_row(cx),
             Slot::AccountPassword => self.account_password_row(),
+            Slot::SignOut => self.sign_out_row(),
             Slot::Folders => self.folders(cx),
             Slot::RadioLink => self.radio_link_row(cx),
             Slot::Stations => self.stations(cx),
@@ -1484,9 +1490,6 @@ impl SettingsView {
             Slot::SpotifyConnect => self.spotify_connect_row(cx),
             Slot::SpotifyConnectName => self.spotify_connect_name_row(cx),
             Slot::SpotifyConnectCustom => self.spotify_connect_custom_row(cx),
-            Slot::SessionsButton => self.sessions_button_row(cx),
-            Slot::SessionsOfficial => self.sessions_official_row(cx),
-            Slot::SessionsServer => self.sessions_server_row(cx),
             Slot::Discord => self.discord_card(window, cx),
             Slot::DiscordOptions => self.discord_options(cx),
             Slot::DiscordCoverOfficial => self.discord_cover_official_row(cx),
@@ -1519,17 +1522,10 @@ impl SettingsView {
         }
     }
 
-    /// One group: its name beside it, its option cards, then its rows, all on the page itself
-    /// with no surface around them and nothing between the rows. A group with no name leaves
-    /// the name's column empty while `indent`, so its rows line up with the named groups of
-    /// the page.
-    fn group(
-        &self,
-        group: Group,
-        indent: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// One group: its name over it, its option cards, then its rows together on a surface with a
+    /// hairline between each two, the way Liner groups a section's rows.
+    fn group(&self, group: Group, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
         let Group { title, cards, rows } = group;
         // a name wider than the column wraps onto more lines, since translations often run longer
         let heading = title.map(|key| {
@@ -1553,19 +1549,29 @@ impl SettingsView {
                 self.revealing(Reveal::Slot(slot), row, cx)
             })
             .collect::<Vec<_>>();
+        // the rows stand together on a surface of their own, a hairline between each two
         let rows = (!rows.is_empty()).then(|| {
             div()
                 .flex()
                 .flex_col()
                 .when(carded, |rows| rows.mt_3())
-                .children(rows)
+                .px(theme.metrics.pad * 2.)
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.secondary.opacity(SURFACE))
+                .children(rows.into_iter().enumerate().map(|(index, row)| {
+                    div()
+                        .when(index > 0, |row| {
+                            row.border_t_1().border_color(theme.table_row_border)
+                        })
+                        .child(row)
+                }))
         });
 
         let body = div().flex().flex_col().children(cards).children(rows);
         Beside::new(body)
             .when_some(heading, Beside::label)
-            .indent(indent)
-            .centred(!carded)
             .into_any_element()
     }
 
@@ -1669,6 +1675,7 @@ impl SettingsView {
         // a section's title stands as close over its groups as the page's own title does, and
         // only as far below the section above as the title's own size sets it apart
         let inset = cx.theme().metrics.inset;
+        let near = cx.theme().metrics.pad * 1.5;
         let pages = pages
             .into_iter()
             .zip(parts)
@@ -1678,7 +1685,7 @@ impl SettingsView {
                     let control = self.title_control(page, cx);
                     let title = section_title(page, control, cx).into_any_element();
                     div()
-                        .mb(inset)
+                        .mb(near)
                         .child(self.revealing(Reveal::Section(page), title, cx))
                 });
 
@@ -1735,12 +1742,11 @@ impl SettingsView {
         part
     }
 
-    /// The groups of `page` and what it shows under them, each set apart from the one above by a
-    /// line, as the page's part draws them.
+    /// The groups of `page` and what it shows under them, each set apart from the one above by
+    /// the inset, as the page's part draws them.
     fn sections(&self, page: SettingsPage, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let groups = self.groups(page, cx);
-        let indent = groups.iter().any(|group| group.title.is_some());
         let mut blocks = groups
             .into_iter()
             .enumerate()
@@ -1751,10 +1757,10 @@ impl SettingsView {
                     .reveal
                     .is_some_and(|reveal| group.slots().any(|slot| reveal == Reveal::Slot(slot)))
                 {
-                    true => self.group(group, indent, window, cx),
+                    true => self.group(group, window, cx),
                     false => self
                         .lazy((page.id(), index + 3), cx, move |this, window, cx| {
-                            this.group(group, indent, window, cx)
+                            this.group(group, window, cx)
                         })
                         .into_any_element(),
                 }
@@ -1766,12 +1772,7 @@ impl SettingsView {
             .enumerate()
             .map(|(index, shown)| {
                 div()
-                    .when(index > 0, |this| {
-                        this.mt(theme.metrics.pad)
-                            .pt(theme.metrics.pad)
-                            .border_t_1()
-                            .border_color(theme.border)
-                    })
+                    .when(index > 0, |this| this.mt(theme.metrics.inset))
                     .child(shown)
             })
             .collect::<Vec<_>>();
@@ -2106,14 +2107,11 @@ fn result_key(page: SettingsPage, slot: Slot) -> String {
     format!("settings-result-{}-{slot:?}", page.id())
 }
 
-/// A group's body laid out beside its label where the column has the room, and under it where
-/// it does not. With no label the body takes the whole width, unless `indent` keeps the label's
-/// column empty.
+/// A group's body under its heading, as Liner sets a section's name over its rows, so the body
+/// takes the column's whole width. With no label the body stands alone.
 #[derive(IntoElement)]
 pub(super) struct Beside {
     label: Option<AnyElement>,
-    indent: bool,
-    centred: bool,
     body: AnyElement,
 }
 
@@ -2121,8 +2119,6 @@ impl Beside {
     pub(super) fn new(body: impl IntoElement) -> Self {
         Self {
             label: None,
-            indent: false,
-            centred: false,
             body: body.into_any_element(),
         }
     }
@@ -2131,60 +2127,22 @@ impl Beside {
         self.label = Some(label.into_any_element());
         self
     }
-
-    /// Keeps the label's column empty when there is no label, so the body lines up with the
-    /// groups around it.
-    pub(super) fn indent(mut self, indent: bool) -> Self {
-        self.indent = indent;
-        self
-    }
-
-    /// Stands the label level with the body's first row rather than at its top, for a body
-    /// that opens with rows rather than cards.
-    pub(super) fn centred(mut self, centred: bool) -> Self {
-        self.centred = centred;
-        self
-    }
 }
 
 impl RenderOnce for Beside {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self {
-            label,
-            indent,
-            centred,
-            body,
-        } = self;
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { label, body } = self;
         let theme = cx.theme();
-        let side = Layout::of(window, cx).room().fits(Room::Roomy);
-        if !side {
-            return div()
-                .flex()
-                .flex_col()
-                .children(label.map(|label| div().mb(theme.metrics.pad).child(label)))
-                .child(body)
-                .into_any_element();
-        }
-        if label.is_none() && !indent {
-            return body;
-        }
-
         div()
             .flex()
-            .items_start()
-            .gap(theme.metrics.pad * 2.)
-            .child(
+            .flex_col()
+            .children(label.map(|label| {
                 div()
-                    .flex_none()
-                    .w(theme.metrics.list_row * LABEL_COLUMN)
-                    .flex()
-                    .map(|column| match centred {
-                        true => column.min_h(theme.metrics.list_row).items_center(),
-                        false => column.pt(theme.metrics.pad),
-                    })
-                    .children(label),
-            )
-            .child(div().flex_1().min_w_0().child(body))
+                    .px(theme.metrics.pad * 0.5)
+                    .mb(theme.metrics.pad)
+                    .child(label)
+            }))
+            .child(body)
             .into_any_element()
     }
 }

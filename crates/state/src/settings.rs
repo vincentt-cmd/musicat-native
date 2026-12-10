@@ -501,12 +501,6 @@ struct Values {
     spotify_connect: bool,
     spotify_connect_name: ConnectName,
     spotify_connect_custom_name: String,
-    /// Whether the player bar shows the Sessions button.
-    sessions_button: bool,
-    /// Whether Sonora Sessions go through the official server rather than `sessions_server`.
-    sessions_official: bool,
-    /// The WebSocket address of the Sonora Sessions server to use instead of the official one.
-    sessions_server: String,
     discord_presence: bool,
     discord_name: DiscordName,
     discord_show_paused: bool,
@@ -909,11 +903,6 @@ impl Default for Values {
             spotify_connect: true,
             spotify_connect_name: ConnectName::Both,
             spotify_connect_custom_name: String::new(),
-            sessions_button: true,
-            // a session carries what is playing, so it goes to Sonora's server only when the
-            // listener turns that on
-            sessions_official: false,
-            sessions_server: String::new(),
             discord_presence: false,
             discord_name: DiscordName::Provider,
             discord_show_paused: false,
@@ -1450,22 +1439,8 @@ impl AppSettings {
     pub fn panels(&self) -> Panels {
         match &self.values.panels {
             Some(stored) => Panels::read(stored),
-            None => Panels::seeded(
-                &self.values.hidden_nav,
-                &self.values.added_nav,
-                self.values.sessions_button,
-            ),
+            None => Panels::seeded(&self.values.hidden_nav, &self.values.added_nav),
         }
-    }
-
-    /// Whether Sonora Sessions go through the official server.
-    pub fn sessions_official(&self) -> bool {
-        self.values.sessions_official
-    }
-
-    /// The address of the server to use instead of the official one, as typed.
-    pub fn sessions_server(&self) -> &str {
-        &self.values.sessions_server
     }
 
     /// Whether the playing track is published to a local Discord client.
@@ -2195,15 +2170,6 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    pub fn set_sessions_button(&mut self, shown: bool, cx: &mut Context<Self>) {
-        let mut panels = self.panels();
-        match shown {
-            true => _ = panels.show(Item::Sessions),
-            false => panels.hide(Item::Sessions),
-        }
-        self.set_panels(panels, cx);
-    }
-
     pub fn set_panels(&mut self, panels: Panels, cx: &mut Context<Self>) {
         let stored = Some(panels.stored());
         if self.values.panels == stored {
@@ -2213,26 +2179,12 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    /// Puts the bars back the way a first run has them, forgetting the sidebar rows, the pinned
-    /// section and the Sessions button an older Sonora hid.
+    /// Puts the bars back the way a first run has them, forgetting the sidebar rows and the
+    /// pinned section an older Sonora hid.
     pub fn reset_panels(&mut self, cx: &mut Context<Self>) {
         self.values.panels = None;
         self.values.added_nav.clear();
         self.values.hidden_nav.clear();
-        self.values.sessions_button = true;
-        self.schedule_save(cx);
-    }
-
-    pub fn set_sessions_official(&mut self, official: bool, cx: &mut Context<Self>) {
-        self.values.sessions_official = official;
-        self.schedule_save(cx);
-    }
-
-    pub fn set_sessions_server(&mut self, server: String, cx: &mut Context<Self>) {
-        if self.values.sessions_server == server {
-            return;
-        }
-        self.values.sessions_server = server;
         self.schedule_save(cx);
     }
 
