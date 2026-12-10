@@ -797,6 +797,8 @@ impl Theme {
             foreground,
             border,
             muted,
+            overlay,
+            overlay_foreground,
             muted_foreground,
             secondary,
             secondary_hover,
@@ -826,6 +828,13 @@ impl Theme {
             status_warning,
             status_info,
         );
+        // A cover's glyph is drawn straight over its overlay, so a pair whose lightness order
+        // flips switches at once rather than passing through a grey where the glyph vanishes.
+        let lighter = |theme: &Self| luminance(theme.overlay) < luminance(theme.overlay_foreground);
+        if lighter(self) != lighter(other) {
+            theme.overlay = other.overlay;
+            theme.overlay_foreground = other.overlay_foreground;
+        }
         theme
     }
 
@@ -1038,7 +1047,7 @@ fn wash(base: Hsla, tint: Hsla, strength: f32) -> Hsla {
 }
 
 /// The WCAG contrast ratio between two opaque colours, from 1 to 21.
-fn contrast(a: Hsla, b: Hsla) -> f32 {
+pub fn contrast(a: Hsla, b: Hsla) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

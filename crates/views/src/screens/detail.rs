@@ -38,6 +38,7 @@ use crate::shared::hero::{
 use crate::shared::page::Page;
 use crate::shared::shelved::Shelved;
 use crate::shared::shelves::CardRail;
+use crate::shared::stage::Stage;
 use crate::shared::table_memory::TableMemory;
 use crate::shared::tracks::{
     PlaybackStatus, TrackField, TrackSource, TrackTable as _, Tracks, playback_status,
@@ -564,6 +565,7 @@ impl DetailView {
         PageHero::new("detail-hero", title)
             .pending(header.is_none() && self.detail.read(cx).is_loading())
             .pin(pin)
+            .when(cover.is_some() && Stage::shown(cx), PageHero::shadowed)
             .cover(cover)
             .cover_preview(header.and_then(|header| header.cover_preview.clone()))
             .cover_away(self.cover_viewer.read(cx).is_open())
@@ -858,6 +860,7 @@ impl Render for DetailView {
         });
 
         let rails = self.recommended(cx);
+        let stage = self.stage(window, cx);
         let release_at = self
             .detail
             .read(cx)
@@ -878,7 +881,7 @@ impl Render for DetailView {
                     .hold()
                     .pt(inset)
                     .pb(inset)
-                    .child(div().px(inset).child(self.header(window, cx)))
+                    .child(stage)
                     // The countdown keeps its place while it is away, so the table stays the
                     // page's third child and its rows are measured from the same child each frame.
                     .child(div().when_some(countdown, |this, pill| {
@@ -903,6 +906,19 @@ impl Render for DetailView {
 }
 
 impl DetailView {
+    /// The hero with its cover washed down to its colours behind it. The banner's room is kept
+    /// while the header loads, so the skeleton stands where the hero will, and a header with no
+    /// cover goes without.
+    fn stage(&self, window: &Window, cx: &Context<Self>) -> Stage {
+        let header = self.detail.read(cx).header();
+        let cover = header.map(|header| header.cover.clone());
+        let preview = header.and_then(|header| header.cover_preview.clone());
+        Stage::new(self.header(window, cx), &self.scrollbar).map(|stage| match cover {
+            Some(None) => stage,
+            cover => stage.cover(cover.flatten(), preview),
+        })
+    }
+
     /// The page an album or a playlist shows instead of its header and its table when it cannot
     /// be read: the No connection state as soon as the network is gone, whatever rows this page
     /// happens to hold, and the failure of its own load otherwise. A downloaded album or

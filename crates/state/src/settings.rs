@@ -844,6 +844,10 @@ struct Appearance {
     theme_overrides: ThemeOverrides,
     fullscreen_controls_autohide: String,
     os_fullscreen: bool,
+    /// Whether artists, albums and playlists lay a banner or their washed cover behind the hero,
+    /// and pages without a picture a darkened accent, with the hero standing lower to leave it room.
+    /// Set only in settings.json.
+    backdrops: bool,
 }
 
 /// Which watched sources may have changed in one filesystem event.
@@ -1246,6 +1250,7 @@ impl Default for Appearance {
             theme_overrides: ThemeOverrides::default(),
             fullscreen_controls_autohide: FullscreenControlsAutohide::Automatic.id().to_owned(),
             os_fullscreen: false,
+            backdrops: true,
         }
     }
 }
@@ -1917,6 +1922,11 @@ impl AppSettings {
     /// How wide pages stretch on a wide window. An unknown saved id reads as centred.
     pub fn page_width(&self) -> PageWidth {
         PageWidth::from_id(&self.values.appearance.page_width)
+    }
+
+    /// Whether pages lay a banner, a washed cover or a darkened accent behind the hero.
+    pub fn backdrops(&self) -> bool {
+        self.values.appearance.backdrops
     }
 
     /// Whether the app paints its frosted treatments. See `ui::blurring`.

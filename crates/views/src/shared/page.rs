@@ -4,7 +4,7 @@ use gpui::{AnyElement, App, ElementId, Entity, Pixels, StyleRefinement, Window, 
 use ui::ActiveTheme as _;
 use ui::{Listing, Scrollbar, Scroller, Table, TableSource, TableState, Viewport, scrolled};
 
-use crate::chrome::Chrome;
+use crate::chrome::{Chrome, SheetTint};
 
 /// The width of the border around a framed table, which starts its rows this much lower than
 /// the box the page measures the scroll from.
@@ -187,6 +187,8 @@ impl ParentElement for Page {
 
 impl RenderOnce for Page {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // a page drawing anew lays its tint again from its stage, if it still has one
+        SheetTint::clear(cx);
         let framed = Self::framed(window, cx);
         let lead = self.lead(window);
         let top = match &self.table {

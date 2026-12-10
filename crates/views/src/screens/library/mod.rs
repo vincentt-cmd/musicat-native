@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::chrome::tools::{self, Sliders};
-use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
+use crate::chrome::{Chrome, Searchable, SheetTint, Tool, Toolbar, Tooled};
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{ItemMenu, liked_menu, new_playlist_menu};
 use crate::shared::playlist_editor::{Edit, PlaylistEditor};
@@ -36,6 +36,7 @@ use crate::shared::blend::{self, Joined};
 use crate::shared::hero::{HeroMetaStrip, HeroPlayButton, PageHero};
 use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
+use crate::shared::stage::Stage;
 use crate::shared::table_memory::TableMemory;
 use crate::shared::tracks::{
     PlaybackStatus, SONGS_COLUMNS, TrackField, TrackSource, TrackTable as _, Tracks,
@@ -737,6 +738,7 @@ impl LibraryView {
         PageHero::new("library-hero", title)
             .fallback(icon)
             .accent()
+            .when(Stage::shown(cx), PageHero::shadowed)
             .eyebrow(eyebrow)
             .meta(strip)
             .actions(
@@ -1266,6 +1268,9 @@ impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.freshen(cx);
         self.album_tiles.borrow_mut().sweep();
+        // the songs' list lays the accent again from its stage; the folder prompt and the grids
+        // draw without a page, so a folder taken away in settings leaves no accent behind
+        SheetTint::clear(cx);
 
         let theme = *cx.theme();
         let inset = theme.metrics.inset;
@@ -1309,7 +1314,7 @@ impl Render for LibraryView {
                     .when(header || Page::framed(window, cx), |page| page.pt(inset))
                     .pb(inset)
                     .when(header, |page| {
-                        page.child(div().px(inset).child(self.header(cx)))
+                        page.child(Stage::new(self.header(cx), &self.scrollbar).accent())
                     });
                 match section {
                     Section::Songs => page.table(&self.songs),
