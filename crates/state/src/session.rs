@@ -1498,7 +1498,14 @@ impl Session {
             .active
             .filter(|_| !self.local_only)
             .and_then(|_| self.features.get::<dyn AccountSecurity>());
+        // the account's kept pages go with it, whichever screens this run opened and whether it
+        // was signed in, signing back in or offline: what is asked for from now on is turned
+        // away at once, and the rows leave the disk off the main thread
+        let pages = crate::kept_pages::forget_account(self);
         self.leave(cx);
+        if let Some(forget) = pages {
+            drop(self.io.spawn_blocking(forget));
+        }
         let Some(account) = account else {
             return;
         };

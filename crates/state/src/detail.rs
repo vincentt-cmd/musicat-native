@@ -173,12 +173,9 @@ impl Detail {
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedOut => {
-                // what the account kept goes with it, and nothing still on its way lands after
-                let handles = (this.kept.take(), this.loading_kept.take());
-                if let Some(kept) = handles.0.or(handles.1) {
-                    let forget = crate::kept_pages::forget(Some(kept.scope().to_owned()));
-                    drop(this.io.spawn_blocking(forget));
-                }
+                // the session drops what the account kept; the handles go so nothing lands after
+                this.kept = None;
+                this.loading_kept = None;
                 if !this.id.as_ref().is_some_and(ItemId::is_local) {
                     this.clear();
                     cx.notify();
