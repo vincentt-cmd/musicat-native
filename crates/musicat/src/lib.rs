@@ -83,6 +83,11 @@ impl MusicProvider for MusicatProvider {
         Some(Arc::new(invite::MusicatInvites))
     }
 
+    /// The account of the stored sign-in, which is its profile id once signed in.
+    fn stored_account(&self) -> Option<String> {
+        auth::load(SLUG).map(|credentials| credentials.user_id)
+    }
+
     fn account_name(&self) -> Option<String> {
         auth::load(SLUG).map(|credentials| credentials.label())
     }

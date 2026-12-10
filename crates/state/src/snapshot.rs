@@ -115,11 +115,9 @@ impl Snapshots {
         self.retired.load(Ordering::SeqCst)
     }
 
-    /// Reads back everything kept for a provider. `None` means nothing ever was. With an
-    /// `owner`, only the parts that account wrote come back; without one, while no account has
-    /// signed in yet, the parts of whichever account wrote the first part found, which the
-    /// library checks against the account once it signs in.
-    pub fn restore(&self, provider: &str, owner: Option<&str>) -> Option<Remembered> {
+    /// Reads back what `owner` kept for a provider. `None` means that account kept nothing,
+    /// whatever another account of the provider may have kept.
+    pub fn restore(&self, provider: &str, owner: &str) -> Option<Remembered> {
         {
             let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
             self.settle(provider);
@@ -132,19 +130,6 @@ impl Snapshots {
         let artists: Option<Snapshot<SavedArtist>> =
             self.read(provider, listed, LibraryPart::Artists);
 
-        let owner = match owner {
-            Some(owner) => owner.to_owned(),
-            None => [
-                tracks.as_ref().map(|kept| &kept.owner),
-                playlists.as_ref().map(|kept| &kept.owner),
-                albums.as_ref().map(|kept| &kept.owner),
-                artists.as_ref().map(|kept| &kept.owner),
-            ]
-            .into_iter()
-            .flatten()
-            .next()?
-            .clone(),
-        };
         let tracks = tracks.filter(|kept| kept.owner == owner);
         let playlists = playlists.filter(|kept| kept.owner == owner);
         let albums = albums.filter(|kept| kept.owner == owner);
@@ -162,7 +147,7 @@ impl Snapshots {
 
         let starred = Kind::Starred;
         let mut remembered = Remembered {
-            owner: owner.clone(),
+            owner: owner.to_owned(),
             shape,
             totals: HashMap::new(),
             parts: Vec::new(),
@@ -170,9 +155,9 @@ impl Snapshots {
             playlists: Vec::new(),
             albums: Vec::new(),
             artists: Vec::new(),
-            starred_tracks: self.rows(provider, &owner, starred, LibraryPart::Tracks),
-            starred_albums: self.rows(provider, &owner, starred, LibraryPart::Albums),
-            starred_artists: self.rows(provider, &owner, starred, LibraryPart::Artists),
+            starred_tracks: self.rows(provider, owner, starred, LibraryPart::Tracks),
+            starred_albums: self.rows(provider, owner, starred, LibraryPart::Albums),
+            starred_artists: self.rows(provider, owner, starred, LibraryPart::Artists),
         };
         if let Some(kept) = tracks {
             remembered.note(LibraryPart::Tracks, kept.total);

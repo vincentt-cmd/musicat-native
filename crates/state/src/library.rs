@@ -1895,6 +1895,9 @@ pub struct Library {
     priming: [Option<Task<()>>; 2],
     /// Whether each shelf is done reading the last run's snapshot, found or not.
     primed: [bool; 2],
+    /// The account each shelf last read its snapshot for, so the session settling again on the
+    /// same account does not read it twice.
+    asked: [Option<String>; 2],
     /// Counts the accounts and folder sets each shelf has had, so an Undo made under one never
     /// acts on the next.
     epochs: [u64; 2],
@@ -2019,11 +2022,24 @@ impl Library {
             }
         })
         .detach();
-        // An account kept offline never signs in, whether at launch or after a switch, so its shelf
-        // starts from what the last run kept the moment the session settles there.
+        // An account still signing back in, or kept offline, which never signs in at all, starts
+        // from what the last run kept of the stored account the moment the session says which
+        // that is, whether at launch or after a switch.
         cx.observe(&session, |this, session, cx| {
-            let offline = matches!(session.read(cx).state(), SessionState::Offline(_));
-            if offline && matches!(this.held(Shelf::Streaming).state, LibraryState::Empty) {
+            let session = session.read(cx);
+            let settling = matches!(
+                session.state(),
+                SessionState::Restoring | SessionState::Offline(_)
+            );
+            let held = this.held(Shelf::Streaming);
+            let bare = held.primed_for.is_none()
+                && matches!(held.state, LibraryState::Empty | LibraryState::Loading);
+            let account = session.saved_account();
+            if settling
+                && bare
+                && account.is_some()
+                && account != this.asked[Shelf::Streaming.slot()]
+            {
                 this.prime(Shelf::Streaming, cx);
             }
         })
@@ -2054,6 +2070,7 @@ impl Library {
             snapshots: Snapshots::new(cache),
             priming: [None, None],
             primed: [true, true],
+            asked: [None, None],
             epochs: [0, 0],
             sweeps: HashMap::new(),
             gathering: HashMap::new(),
@@ -2090,16 +2107,20 @@ impl Library {
         let Some(provider) = provider else {
             return;
         };
-        // before an account has signed in, the snapshot is read whoever kept it, and checked
-        // against the account once it does
-        let owner = self.owner_of(shelf, cx);
+        // only the account the app is known to be using may start from its snapshot, and with
+        // none known nothing is read, rather than rows another account kept
+        let Some(owner) = self.saved_owner_of(shelf, cx) else {
+            return;
+        };
+        self.asked[shelf.slot()] = Some(owner.clone());
+        let epoch = self.epochs[shelf.slot()];
 
         let snapshots = self.snapshots.clone();
         let io = self.io.clone();
         self.primed[shelf.slot()] = false;
         self.priming[shelf.slot()] = Some(cx.spawn(async move |this, cx| {
             let remembered = io
-                .spawn_blocking(move || snapshots.restore(provider, owner.as_deref()))
+                .spawn_blocking(move || snapshots.restore(provider, &owner))
                 .await
                 .ok()
                 .flatten();
@@ -2109,6 +2130,18 @@ impl Library {
                 let Some(remembered) = remembered else {
                     return;
                 };
+                // the session may have moved to another account, or signed in or out, while
+                // the snapshot was read
+                let current = this.saved_owner_of(shelf, cx);
+                if this.epochs[shelf.slot()] != epoch
+                    || current.as_deref() != Some(remembered.owner.as_str())
+                {
+                    log::debug!(
+                        "library: the {} snapshot was read for an account no longer in use",
+                        shelf.name()
+                    );
+                    return;
+                }
                 let held = this.held_mut(shelf);
                 if !matches!(held.state, LibraryState::Empty | LibraryState::Loading) {
                     return;
@@ -2220,6 +2253,7 @@ impl Library {
         };
         self.priming[shelf.slot()] = None;
         self.primed[shelf.slot()] = true;
+        self.asked[shelf.slot()] = None;
         let snapshots = self.snapshots.clone();
         // writes still queued were the account's that is going, so none of them lands after this
         snapshots.retire();
@@ -2233,6 +2267,18 @@ impl Library {
         let session = self.session.read(cx);
         match shelf {
             Shelf::Streaming => session.account_id().map(str::to_owned),
+            Shelf::Local => Some(session.local_slug().to_owned()),
+        }
+    }
+
+    /// The account whose snapshots a shelf may start from: the signed-in account, or while a
+    /// stored sign-in signs back in or carries on offline, that stored account, for the
+    /// streaming shelf, and for the local shelf this computer's own files. `None` when the
+    /// account cannot be told, so no snapshot is read.
+    fn saved_owner_of(&self, shelf: Shelf, cx: &App) -> Option<String> {
+        let session = self.session.read(cx);
+        match shelf {
+            Shelf::Streaming => session.saved_account(),
             Shelf::Local => Some(session.local_slug().to_owned()),
         }
     }

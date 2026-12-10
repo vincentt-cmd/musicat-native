@@ -353,6 +353,18 @@ impl Session {
         }
     }
 
+    /// The account whose saved data is in use: the signed-in one, or while a stored sign-in
+    /// signs back in or carries on offline, that stored account, for a provider that can tell
+    /// which it is.
+    pub(crate) fn saved_account(&self) -> Option<String> {
+        match &self.state {
+            SessionState::Restoring | SessionState::Offline(_) => {
+                self.providers[self.active?].stored_account()
+            }
+            _ => self.account_id().map(str::to_owned),
+        }
+    }
+
     /// The signed-in account that can use a matching Soloist pairing.
     pub(crate) fn soloist_account(&self) -> Option<&str> {
         match &self.state {
