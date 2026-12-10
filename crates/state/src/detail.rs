@@ -984,12 +984,20 @@ impl Detail {
                 {
                     this.forget_kept(&id, cx);
                     this.restoring = None;
-                    match this.loaded || !this.tracks.is_empty() {
-                        true => {
+                    // a playlist the library lists goes from it as a deletion would, shown yet
+                    // or not, and the library's event leaves the page, so the page is left once
+                    let shown = this.loaded || !this.tracks.is_empty();
+                    let listed = this
+                        .library
+                        .update(cx, |library, cx| library.playlist_gone(&id, cx));
+                    match (listed, shown) {
+                        (true, _) => this.clear(),
+                        (false, true) => {
                             this.clear();
                             cx.emit(DetailEvent::PlaylistGone(id));
                         }
-                        false => this.error = Some(format!("{error:#}")),
+                        // a link to a playlist neither shown nor listed says why it opens empty
+                        (false, false) => this.error = Some(format!("{error:#}")),
                     }
                     cx.notify();
                     return;

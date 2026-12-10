@@ -4791,6 +4791,17 @@ impl Library {
         cx.notify();
     }
 
+    /// Takes out a listed playlist the provider answered is gone, as a deletion confirmed by
+    /// the provider does, without asking the provider anything. Says whether the library listed
+    /// it; one it does not list is left alone.
+    pub fn playlist_gone(&mut self, id: &ItemId, cx: &mut Context<Self>) -> bool {
+        if self.playlist(id).is_none() {
+            return false;
+        }
+        self.forget_playlist(id, cx);
+        true
+    }
+
     /// Forgets a playlist on the shelf and in the pin snapshot, notifying listeners of its removal.
     fn forget_playlist(&mut self, id: &ItemId, cx: &mut Context<Self>) {
         if let Some(targets) = self.pin_targets.as_mut() {
