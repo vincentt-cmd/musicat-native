@@ -76,6 +76,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - When your Musicat library has no matches, the YouTube Music results under them in search now scroll smoothly with the mouse wheel, show a scrollbar and stay clear of the player bar.
+- On a window too short for it, the Musicat sign-in screen now scrolls smoothly with the mouse wheel and shows a scrollbar.
+- Screen readers name the sign-in screen's scrollbar and read its position.
 - On Windows, the top of Settings no longer shows faint lines across it.
 - Musicat albums, artists and playlists you don't own no longer show a heart or a Save button that did nothing, until Musicat can save them.
 - The message for a song that could not be played stays up while it offers Find another version, until you close it or another song fails.
