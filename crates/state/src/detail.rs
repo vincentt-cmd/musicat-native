@@ -978,17 +978,24 @@ impl Detail {
                 this.loading = false;
                 this.request = None;
                 let restored = std::mem::take(&mut this.restored);
-                // the provider answered that the account has no such playlist, so the kept copy
-                // goes, and a read of it still on its way is turned away
-                let gone = loaded.as_ref().is_err_and(music::Gone::of);
-                if gone && kind == Collection::Playlist {
+                // the provider answered that the account has no such playlist: the kept copy
+                // goes, a read of it still on its way is dropped, and neither it nor a download
+                // stands in for the playlist
+                if kind == Collection::Playlist
+                    && let Err(error) = &loaded
+                    && music::Gone::of(error)
+                {
                     this.forget_kept(&id, cx);
-                    if restored {
-                        this.clear();
-                        cx.emit(DetailEvent::PlaylistGone(id));
-                        cx.notify();
-                        return;
+                    this.restoring = None;
+                    match this.loaded || !this.tracks.is_empty() {
+                        true => {
+                            this.clear();
+                            cx.emit(DetailEvent::PlaylistGone(id));
+                        }
+                        false => this.error = Some(format!("{error:#}")),
                     }
+                    cx.notify();
+                    return;
                 }
                 match crate::settled(loaded, cx) {
                     Ok(Some(detail)) => {
