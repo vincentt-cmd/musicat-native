@@ -71,6 +71,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Lyrics no longer jump a pixel as a new line settles into place.
 - Remove songs from the queue one after another without moving the mouse.
 - Moving and resizing elements glide smoothly instead of stepping a pixel at a time.
 - Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.
