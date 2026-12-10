@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
@@ -207,8 +207,9 @@ pub struct Downloads {
     playback: Entity<Playback>,
     store: Store,
     io: Io,
-    /// The provider the lists below belong to.
-    provider: Option<&'static str>,
+    /// Whose lists below these are: the provider's, and the account's within it for a
+    /// provider that keeps downloads per account, as [`Session::downloads_list`] names them.
+    provider: Option<Arc<str>>,
     tracks: HashMap<String, Entry>,
     sets: HashMap<(Collection, ItemId), Set>,
     /// The songs picked one by one this run while they are still to download, so the list of
@@ -252,6 +253,9 @@ pub struct Downloads {
     owed: VecDeque<ItemId>,
     /// Lists the owed playlists one after another and catches each download up with it.
     syncing: Option<Task<()>>,
+    /// Asks the account which downloaded songs it still serves, for a provider whose answers
+    /// are whole.
+    checking: Option<Task<()>>,
     /// Holds back a sync that a change in Sonora asked for until the changes stop coming.
     settling: Option<Task<()>>,
     /// When every downloaded playlist was last listed again.
@@ -280,7 +284,7 @@ impl Downloads {
         .detach();
         cx.subscribe(&session, |this, session, event, cx| match event {
             SessionEvent::SignedIn | SessionEvent::Reconnected => {
-                let provider = session.read(cx).provider_slug();
+                let provider = session.read(cx).downloads_list();
                 this.adopt(provider, cx);
                 this.failed.clear();
                 this.requeue();
@@ -296,7 +300,7 @@ impl Downloads {
         cx.observe(&session, |this, session, cx| {
             let session = session.read(cx);
             if this.provider.is_none() && matches!(session.state(), SessionState::Offline(_)) {
-                let provider = session.provider_slug();
+                let provider = session.downloads_list();
                 this.adopt(provider, cx);
             }
         })
@@ -335,7 +339,10 @@ impl Downloads {
         Self {
             session,
             playback,
-            store: Store { database },
+            store: Store {
+                database,
+                writes: Arc::default(),
+            },
             io,
             provider: None,
             tracks: HashMap::new(),
@@ -360,6 +367,7 @@ impl Downloads {
             unsealed: false,
             owed: VecDeque::new(),
             syncing: None,
+            checking: None,
             settling: None,
             synced_at: None,
             _hourly: hourly,
@@ -381,6 +389,12 @@ impl Downloads {
     /// tell.
     pub fn fraction(&self, id: &str) -> Option<f32> {
         self.running.get(id)?.progress.get()
+    }
+
+    /// Whether the listener downloaded track `id` on its own, rather than only as part of an
+    /// album or playlist.
+    pub fn single(&self, id: &str) -> bool {
+        self.tracks.get(id).is_some_and(|entry| entry.single)
     }
 
     /// Whether a track is downloaded and plays with no network.
@@ -640,7 +654,7 @@ impl Downloads {
 
     /// Downloads tracks the listener picked one by one.
     pub fn download_tracks(&mut self, tracks: Vec<Track>, cx: &mut Context<Self>) {
-        let Some(provider) = self.provider else {
+        let Some(provider) = self.provider.clone() else {
             return;
         };
         let tracks: Vec<Track> = tracks.into_iter().filter(downloadable).collect();
@@ -783,10 +797,40 @@ impl Downloads {
         self.fetching.insert(playlist.id.clone(), task);
     }
 
+    /// Takes back the listener's own downloads of tracks. A track a downloaded album or
+    /// playlist also holds stays downloaded for it, and the rest lose their download.
+    pub fn unpin_tracks(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        let Some(provider) = self.provider.clone() else {
+            return;
+        };
+        let held = self.held_by_sets();
+        let (kept, gone): (Vec<String>, Vec<String>) =
+            ids.iter().cloned().partition(|id| held.contains(id));
+        for id in &kept {
+            if let Some(entry) = self.tracks.get_mut(id) {
+                entry.single = false;
+            }
+            // no longer a download of its own, though its album or playlist keeps the file
+            self.songs.remove(id);
+        }
+        if !kept.is_empty() {
+            let provider = provider.clone();
+            self.write(move |store| store.unpin(&provider, &kept));
+        }
+        self.drop_tracks(provider, &gone, Removal::Unpinned, cx);
+        cx.emit(DownloadsChanged);
+        cx.notify();
+    }
+
     /// Removes the downloads of tracks, and takes them out of any downloaded album or playlist
     /// that held them. A set left with no tracks stops being downloaded.
     pub fn remove_tracks(&mut self, ids: &[String], cx: &mut Context<Self>) {
-        let Some(provider) = self.provider else {
+        self.take_out(ids, Removal::Unpinned, cx);
+    }
+
+    /// Takes tracks out of the downloads and of every downloaded set, as `removal` says.
+    fn take_out(&mut self, ids: &[String], removal: Removal, cx: &mut Context<Self>) {
+        let Some(provider) = self.provider.clone() else {
             return;
         };
         let gone: HashSet<&str> = ids.iter().map(String::as_str).collect();
@@ -805,13 +849,13 @@ impl Downloads {
         for key in &emptied {
             self.sets.remove(key);
         }
-        self.drop_tracks(provider, ids, cx);
+        self.drop_tracks(provider.clone(), ids, removal, cx);
         self.write(move |store| {
             for (kind, id, set) in &kept {
-                store.keep_set(provider, *kind, id.as_str(), set)?;
+                store.keep_set(&provider, *kind, id.as_str(), set)?;
             }
             for (kind, id) in &emptied {
-                store.forget_set(provider, *kind, id.as_str())?;
+                store.forget_set(&provider, *kind, id.as_str())?;
             }
             Ok(())
         });
@@ -821,7 +865,7 @@ impl Downloads {
 
     /// Removes a downloaded album or playlist, and every track of it nothing else keeps.
     pub fn remove_set(&mut self, kind: Collection, id: &ItemId, cx: &mut Context<Self>) {
-        let Some(provider) = self.provider else {
+        let Some(provider) = self.provider.clone() else {
             return;
         };
         let key = (kind, id.clone());
@@ -836,9 +880,9 @@ impl Downloads {
             .filter(|id| !held.contains(id))
             .filter(|id| !self.tracks.get(id).is_some_and(|entry| entry.single))
             .collect();
-        self.drop_tracks(provider, &gone, cx);
+        self.drop_tracks(provider.clone(), &gone, Removal::Unpinned, cx);
         let id = id.to_string();
-        self.write(move |store| store.forget_set(provider, kind, &id));
+        self.write(move |store| store.forget_set(&provider, kind, &id));
         cx.emit(DownloadsChanged);
         cx.notify();
     }
@@ -886,12 +930,70 @@ impl Downloads {
     fn sync_all(&mut self, cx: &mut Context<Self>) {
         let playlists = self.playlists();
         let signed_in = matches!(self.session.read(cx).state(), SessionState::SignedIn(_));
-        if playlists.is_empty() || !signed_in {
+        if !signed_in {
+            return;
+        }
+        self.check_served(cx);
+        if playlists.is_empty() {
             return;
         }
         self.synced_at = Some(Instant::now());
         self.owe(playlists);
         self.sync(cx);
+    }
+
+    /// Asks the account for every downloaded song and lets go of those it no longer serves,
+    /// their files and their places in this list together. Only a provider whose answers are
+    /// whole says a song is gone by leaving it out, and a failed answer changes nothing.
+    fn check_served(&mut self, cx: &mut Context<Self>) {
+        if self.checking.is_some() || !self.session.read(cx).answers_whole() {
+            return;
+        }
+        let (Some(provider), Some(client)) =
+            (self.provider.clone(), self.session.read(cx).client())
+        else {
+            return;
+        };
+        let asked: Vec<String> = self.tracks.keys().cloned().collect();
+        if asked.is_empty() {
+            return;
+        }
+        let request = self.io.spawn({
+            let asked = asked.clone();
+            async move { client.tracks_by_id(&asked).await }
+        });
+        self.checking = Some(cx.spawn(async move |this, cx| {
+            let read = join(request).await;
+            this.update(cx, |this, cx| {
+                this.checking = None;
+                let found = match read {
+                    Ok(found) => found,
+                    Err(error) => {
+                        return log::warn!(
+                            "downloads: cannot check the downloaded songs: {error:#}"
+                        );
+                    }
+                };
+                if this.provider.as_ref() != Some(&provider) {
+                    return;
+                }
+                let gone: Vec<String> = asked
+                    .into_iter()
+                    .filter(|id| !found.contains_key(id) && this.tracks.contains_key(id))
+                    .collect();
+                if gone.is_empty() {
+                    return;
+                }
+                log::info!(
+                    "downloads: {} downloaded songs are no longer served",
+                    gone.len()
+                );
+                // a set keeps the songs still served, and goes once none are; the songs gone
+                // leave nothing to play offline either
+                this.take_out(&gone, Removal::Revoked, cx);
+            })
+            .ok();
+        }));
     }
 
     /// Lists those of `playlists` that are downloaded again once changes stop coming for
@@ -984,10 +1086,11 @@ impl Downloads {
 
     /// Brings a downloaded playlist in line with a fresh listing of it. Tracks added since join
     /// the download with no toast, and tracks taken out lose their download unless a song pick
-    /// or another set keeps them. A listing with no tracks changes nothing, since a provider
-    /// that answers so has more likely failed than seen the playlist emptied.
+    /// or another set keeps them. A listing with no tracks empties the download only from a
+    /// provider whose listings are whole ([`music::features::WholeAnswers`]); from any other it
+    /// changes nothing, since that provider has more likely failed than seen the playlist emptied.
     fn catch_up(&mut self, detail: PlaylistDetail, cx: &mut Context<Self>) {
-        let Some(provider) = self.provider else {
+        let Some(provider) = self.provider.clone() else {
             return;
         };
         let (id, fresh) = playlist_set(detail);
@@ -998,7 +1101,8 @@ impl Downloads {
         let Some(set) = self.sets.get(&key) else {
             return;
         };
-        if fresh.tracks.is_empty() || same(set, &fresh) {
+        let whole = self.session.read(cx).answers_whole();
+        if (fresh.tracks.is_empty() && !whole) || same(set, &fresh) {
             return;
         }
         let Some(kept) = self.sets.insert(key, fresh.clone()) else {
@@ -1033,7 +1137,7 @@ impl Downloads {
                 gone.len()
             );
         }
-        self.drop_tracks(provider, &gone, cx);
+        self.drop_tracks(provider.clone(), &gone, Removal::Unpinned, cx);
         self.persist(provider, Some((Collection::Playlist, id, fresh)), added);
         self.pump(cx);
         cx.emit(DownloadsChanged);
@@ -1042,7 +1146,7 @@ impl Downloads {
 
     /// Downloads an album or playlist.
     fn download_set(&mut self, kind: Collection, id: ItemId, set: Set, cx: &mut Context<Self>) {
-        let Some(provider) = self.provider else {
+        let Some(provider) = self.provider.clone() else {
             return;
         };
         let tracks: Vec<Track> = set
@@ -1070,7 +1174,7 @@ impl Downloads {
         tracks: Vec<Track>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(provider) = self.provider else {
+        let Some(provider) = self.provider.clone() else {
             return false;
         };
         let Some(set) = self.sets.get_mut(&(kind, id.to_owned())) else {
@@ -1117,7 +1221,7 @@ impl Downloads {
     /// Writes new entries and, for a whole album or playlist, the set itself.
     fn persist(
         &mut self,
-        provider: &'static str,
+        provider: Arc<str>,
         set: Option<(Collection, ItemId, Set)>,
         tracks: Vec<Track>,
     ) {
@@ -1131,9 +1235,9 @@ impl Downloads {
             .collect();
         self.write(move |store| {
             if let Some((kind, id, set)) = &set {
-                store.keep_set(provider, *kind, id.as_str(), set)?;
+                store.keep_set(&provider, *kind, id.as_str(), set)?;
             }
-            store.enlist(provider, &rows)
+            store.enlist(&provider, &rows)
         });
     }
 
@@ -1259,11 +1363,11 @@ impl Downloads {
                 }
                 self.songs.remove(&id);
                 if let Some(entry) = self.tracks.get_mut(&id)
-                    && let Some(provider) = self.provider
+                    && let Some(provider) = self.provider.clone()
                 {
                     entry.done = true;
                     let done = id.clone();
-                    self.write(move |store| store.done(provider, &done));
+                    self.write(move |store| store.done(&provider, &done));
                     cx.emit(DownloadsChanged);
                 }
             }
@@ -1385,7 +1489,13 @@ impl Downloads {
     /// Takes tracks off the list and removes their audio. A download of one still under way is
     /// left to end, and its file is removed when it does. Its place in line goes to the next
     /// track at once.
-    fn drop_tracks(&mut self, provider: &'static str, ids: &[String], cx: &mut Context<Self>) {
+    fn drop_tracks(
+        &mut self,
+        provider: Arc<str>,
+        ids: &[String],
+        removal: Removal,
+        cx: &mut Context<Self>,
+    ) {
         if ids.is_empty() {
             return;
         }
@@ -1398,11 +1508,14 @@ impl Downloads {
             }
             self.failed.remove(id);
             self.stalled.remove(id);
-            playback.discard(id);
+            match removal {
+                Removal::Unpinned => playback.discard(id),
+                Removal::Revoked => playback.revoke(id),
+            }
         }
         self.queue.retain(|id| !ids.contains(id));
         let ids = ids.to_vec();
-        self.write(move |store| store.forget(provider, &ids));
+        self.write(move |store| store.forget(&provider, &ids));
         self.pump(cx);
     }
 
@@ -1448,8 +1561,8 @@ impl Downloads {
             .collect();
     }
 
-    /// Reads the lists of `provider` from disk, unless they are the ones already up.
-    fn adopt(&mut self, provider: Option<&'static str>, cx: &mut Context<Self>) {
+    /// Reads the lists named `provider` from disk, unless they are the ones already up.
+    fn adopt(&mut self, provider: Option<Arc<str>>, cx: &mut Context<Self>) {
         if self.provider == provider {
             return;
         }
@@ -1457,13 +1570,14 @@ impl Downloads {
         let Some(provider) = provider else {
             return;
         };
-        self.provider = Some(provider);
+        self.provider = Some(provider.clone());
         let store = self.store.clone();
-        let request = self.io.spawn_blocking(move || store.restore(provider));
+        let read = provider.clone();
+        let request = self.io.spawn_blocking(move || store.restore(&read));
         self.restore = Some(cx.spawn(async move |this, cx| {
             let restored = join(request).await;
             this.update(cx, |this, cx| {
-                if this.provider != Some(provider) {
+                if this.provider.as_ref() != Some(&provider) {
                     return;
                 }
                 match restored {
@@ -1518,6 +1632,7 @@ impl Downloads {
         self.unsealed = false;
         self.owed.clear();
         self.syncing = None;
+        self.checking = None;
         self.settling = None;
         self.synced_at = None;
         cx.emit(DownloadsChanged);
@@ -1554,16 +1669,43 @@ impl Downloads {
         }));
     }
 
-    /// Runs one write on a blocking thread and logs what went wrong. The lists in memory are
+    /// Runs one write on a blocking thread and logs what went wrong. Writes land in the order
+    /// they were asked for, since a later one may undo an earlier. The lists in memory are
     /// already right, so nothing waits on it.
     fn write(&self, edit: impl FnOnce(&Store) -> Result<()> + Send + 'static) {
         let store = self.store.clone();
+        let mut writes = store.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        writes.edits.push_back(Box::new(edit));
+        if writes.draining {
+            return;
+        }
+        writes.draining = true;
+        drop(writes);
         self.io.spawn_blocking(move || {
-            if let Err(error) = edit(&store) {
-                log::warn!("downloads: cannot save the list: {error:#}");
+            loop {
+                let edit = {
+                    let mut writes = store.writes.lock().unwrap_or_else(PoisonError::into_inner);
+                    let Some(edit) = writes.edits.pop_front() else {
+                        writes.draining = false;
+                        return;
+                    };
+                    edit
+                };
+                if let Err(error) = edit(&store) {
+                    log::warn!("downloads: cannot save the list: {error:#}");
+                }
             }
         });
     }
+}
+
+/// Why a download is taken out, which decides what becomes of its file.
+#[derive(Clone, Copy)]
+enum Removal {
+    /// The listener no longer wants it: the file may stay in the cache to play offline.
+    Unpinned,
+    /// The provider no longer serves it: the file and its cached copies go.
+    Revoked,
 }
 
 /// Whether a track is downloaded, for code with no handle on the [`Downloads`] entity.
@@ -1584,9 +1726,21 @@ struct Restored {
     sets: Vec<(Collection, ItemId, Set)>,
 }
 
+/// One edit of the downloads list, run against the store on a blocking thread.
+type Edit = Box<dyn FnOnce(&Store) -> Result<()> + Send>;
+
 #[derive(Clone)]
 struct Store {
     database: Database,
+    /// The edits not yet written, run one at a time in the order they were asked for.
+    writes: Arc<Mutex<Writes>>,
+}
+
+/// The edits waiting to be written, and whether a thread is already writing them.
+#[derive(Default)]
+struct Writes {
+    edits: VecDeque<Edit>,
+    draining: bool,
 }
 
 impl Store {
@@ -1664,6 +1818,17 @@ impl Store {
             "UPDATE downloads SET done = 1 WHERE provider = ? AND track_id = ?",
             params![provider, id],
         )?;
+        Ok(())
+    }
+
+    fn unpin(&self, provider: &str, ids: &[String]) -> Result<()> {
+        let connection = self.open()?;
+        for id in ids {
+            connection.execute(
+                "UPDATE downloads SET single = 0 WHERE provider = ? AND track_id = ?",
+                params![provider, id],
+            )?;
+        }
         Ok(())
     }
 

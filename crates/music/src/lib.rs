@@ -986,7 +986,8 @@ pub trait Player: Send + Sync {
         false
     }
 
-    /// Whether a track plays with no network, which only a download can. While the vault is
+    /// Whether a track plays with no network, which a download can, and a whole cached copy for
+    /// a provider that plays those offline. While the vault is
     /// still unlocking, a player whose downloads play offline answers yes for every track, since
     /// it cannot tell yet which are downloaded, so the caller checks its own list then.
     fn plays_offline(&self, track_id: &TrackId) -> bool {
@@ -995,6 +996,12 @@ pub trait Player: Send + Sync {
 
     /// Removes the download of a track.
     fn discard(&self, _track_id: &TrackId) {}
+
+    /// Removes the download of a track the provider no longer serves, with its cached copies,
+    /// rather than keeping it to play offline as [`discard`](Self::discard) may.
+    fn revoke(&self, track_id: &TrackId) {
+        self.discard(track_id);
+    }
 
     /// Rewrites the downloads `track_ids` that are still sealed as plain files, for a player
     /// that keeps plain downloads. The future answers once every one is done. A track already
@@ -1469,6 +1476,13 @@ pub trait MusicProvider: Send + Sync {
     /// can tell the two apart. A provider without an anonymous sign-in never says yes.
     fn stored_guest(&self) -> bool {
         false
+    }
+    /// The id of the account whose sign-in is stored, the same id its profile carries once
+    /// signed in, read from what is stored with no network, so what is kept per account can be
+    /// found before the sign-in finishes or while it cannot. `None` when the provider cannot
+    /// tell.
+    fn stored_account(&self) -> Option<String> {
+        None
     }
     /// A short name that tells this account apart from the provider's other accounts without
     /// giving away where its server is: the server's own name, or the username where the server

@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::Error;
 use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
-use music::features::{AccountSecurity, Downloads, Qualities};
+use music::features::{AccountSecurity, Downloads, Qualities, WholeAnswers};
 use music::link::Linked;
 use music::{
     Catalog, Declined, Features, Invite, ItemId, Libraries, Library, MediaKind, MusicApi,
@@ -345,11 +345,33 @@ impl Session {
         self.reopened
     }
 
+    /// Whose list of downloads is in use: the provider's, and for a provider that keeps them
+    /// per account, the stored account's within it, so one account never sees another's.
+    pub(crate) fn downloads_list(&self) -> Option<Arc<str>> {
+        let provider = &self.providers[self.active?];
+        Some(match provider.stored_account() {
+            Some(account) => format!("{}/{account}", provider.slug()).into(),
+            None => provider.slug().into(),
+        })
+    }
+
     /// The signed-in account, which the saved play queue belongs to.
     pub(crate) fn account_id(&self) -> Option<&str> {
         match &self.state {
             SessionState::SignedIn(profile) => Some(&profile.id),
             _ => None,
+        }
+    }
+
+    /// The account whose saved data is in use: the signed-in one, or while a stored sign-in
+    /// signs back in or carries on offline, that stored account, for a provider that can tell
+    /// which it is.
+    pub(crate) fn saved_account(&self) -> Option<String> {
+        match &self.state {
+            SessionState::Restoring | SessionState::Offline(_) => {
+                self.providers[self.active?].stored_account()
+            }
+            _ => self.account_id().map(str::to_owned),
         }
     }
 
@@ -917,6 +939,12 @@ impl Session {
                     .map(|qualities| qualities.0)
             })
             .unwrap_or(&[])
+    }
+
+    /// Whether an empty playlist listing or lookup by id from the signed-in provider is an
+    /// answer rather than a failure, see [`WholeAnswers`].
+    pub fn answers_whole(&self) -> bool {
+        self.features.has::<WholeAnswers>()
     }
 
     /// Whether the signed-in provider downloads tracks with the engine now in use.
