@@ -12,7 +12,6 @@ mod invite;
 mod lyrics;
 mod playback;
 mod radio;
-mod sharing;
 mod upload;
 
 use std::sync::Arc;
@@ -20,8 +19,8 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 use music::features::{
-    AccountSecurity, ArtistProfiles, Downloads, Invites, LibrarySharing, LibraryUploads,
-    OutsideInPlaylists, PlaylistOrder, WholeAnswers,
+    AccountSecurity, ArtistProfiles, Downloads, Invites, LibraryUploads, OutsideInPlaylists,
+    PlaylistOrder, WholeAnswers,
 };
 use music::{
     Catalog, Features, MediaKind, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
@@ -172,7 +171,6 @@ impl MusicProvider for MusicatProvider {
 /// changes, and only by uploading, which is offered to the owner alone.
 fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSession {
     let uploads = client.clone();
-    let sharing = client.clone();
     ProviderSession {
         profile,
         features: Features::default()
@@ -182,7 +180,6 @@ fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSessio
             .with::<dyn ArtistProfiles>(Arc::new(client.clone()))
             .with::<dyn music::features::Radio>(Arc::new(radio::MusicatRadio::new(client.clone())))
             .with_if::<dyn LibraryUploads>(client.owner(), || Arc::new(uploads))
-            .with_if::<dyn LibrarySharing>(client.owner(), || Arc::new(sharing))
             .fact(music::features::Qualities(playback::QUALITIES))
             .fact(Downloads)
             .fact(WholeAnswers),

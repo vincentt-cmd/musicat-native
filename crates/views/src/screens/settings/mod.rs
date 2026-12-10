@@ -98,8 +98,6 @@ enum Slot {
     UploadsLink,
     /// The uploads page: the queue by album with its buttons.
     Uploads,
-    /// The owner's private songs, with the button that shares them all with listeners.
-    ShareLibrary,
     Theme,
     Adaptive,
     CommunityThemes,
@@ -432,10 +430,6 @@ impl SettingsView {
         })
         .detach();
         cx.observe(&Sonora::global(cx).uploads.clone(), |this, _, cx| {
-            this.remeasure(cx)
-        })
-        .detach();
-        cx.observe(&Sonora::global(cx).sharing.clone(), |this, _, cx| {
             this.remeasure(cx)
         })
         .detach();
@@ -1053,10 +1047,6 @@ impl SettingsView {
         let meta = match slot {
             Slot::Folders | Slot::Stations | Slot::AccountsLink | Slot::Uploads => return None,
             Slot::UploadsLink => (t!("settings-uploads"), t!("settings-uploads-detail")),
-            Slot::ShareLibrary => (
-                t!("settings-share-library"),
-                t!("settings-share-library-detail"),
-            ),
             Slot::Startup => (t!("settings-startup"), t!("settings-startup-detail")),
             Slot::LaunchAtLogin => (
                 t!("settings-launch-at-login"),
@@ -1425,7 +1415,6 @@ impl SettingsView {
             Slot::RadioLink => self.radio_link_row(cx),
             Slot::Stations => self.stations(cx),
             Slot::UploadsLink => self.uploads_link_row(cx),
-            Slot::ShareLibrary => self.share_library_row(cx),
             Slot::Uploads => self.uploads(cx),
             Slot::Theme | Slot::Icons | Slot::Corners => div().into_any_element(),
             Slot::Adaptive => self.adaptive_row(cx),
