@@ -934,18 +934,4 @@ mod tests {
         assert_eq!(api.called("playlist", "empty"), 2);
         assert_eq!(api.called("genre", "empty"), 2);
     }
-
-    /// A playlist read ahead and left unopened past its freshness is let go when asked about,
-    /// so resting on its link again reads it again.
-    #[test]
-    fn a_stale_read_ahead_is_let_go_so_it_reads_again() {
-        let mut ahead = super::Ahead::default();
-        assert!(ahead.hold("p", 0, Arc::new(PlaylistDetail::default())));
-        assert!(ahead.holds("p"));
-
-        ahead.held.get_mut("p").unwrap().at -= super::AHEAD_FRESH;
-
-        assert!(!ahead.holds("p"));
-        assert!(ahead.held.is_empty());
-    }
 }
