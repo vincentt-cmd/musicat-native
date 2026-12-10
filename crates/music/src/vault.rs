@@ -498,6 +498,9 @@ pub struct Demotion {
     /// The purge count of the cache folder when the move was asked for, or `None` while the
     /// vault was locked.
     purged: Option<u64>,
+    /// The track's [`Vault::generations`] count once the move was asked for, which the copy in
+    /// the cache lands under, so a revoke since takes it away.
+    generation: u64,
 }
 
 impl fmt::Debug for Shelf {
@@ -716,12 +719,13 @@ impl Shelf {
     /// and a cache cleared since takes nothing from the move.
     pub fn demotion(&self, id: &str) -> Demotion {
         let ticket = self.vault.demotions.fetch_add(1, Ordering::Relaxed);
-        {
+        let generation = {
             let mut demoting = self.vault.demoting();
             demoting.insert(self.track_key(id), ticket);
             // a write of the track begun before this removal does not land
             self.bump(id);
-        }
+            self.generation(id)
+        };
         let purged = self
             .vault
             .keys
@@ -732,6 +736,7 @@ impl Shelf {
             id: id.to_owned(),
             ticket,
             purged,
+            generation,
         }
     }
 
@@ -867,6 +872,10 @@ impl Shelf {
             .context("the vault is locked")?;
         // a cache cleared since the move was asked for, as a sign-out does, takes nothing of it
         pending.purged = demotion.purged.context("the vault was locked")?;
+        // nor does a revoke since: the copy lands under the move's generation, not today's
+        if let Some(born) = &mut pending.born {
+            born.generation = demotion.generation;
+        }
         copy(kept, pending)?;
         log::debug!("vault: moved a {} download to the cache", self.provider);
         Ok(Some(moved))
