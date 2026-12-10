@@ -953,8 +953,11 @@ impl Detail {
                     }
                     Collection::Playlist => {
                         // a read made while the pointer rested on the link stands in for this
-                        // one, unless the listener asked for the playlist afresh
-                        if let Some(detail) = catalog.take_ahead(&id).filter(|_| !fresh) {
+                        // one, unless the listener asked for the playlist afresh, when one held
+                        // or still on its way is let go so it cannot stand in for a later open
+                        if fresh {
+                            catalog.forget_ahead(&id);
+                        } else if let Some(detail) = catalog.take_ahead(&id) {
                             log::debug!("ahead: opened a playlist from its read ahead");
                             return Ok(Some(Loaded::Playlist(detail)));
                         }
