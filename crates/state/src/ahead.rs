@@ -147,10 +147,15 @@ impl Ahead {
         self.aim(cx);
     }
 
-    /// Waits out the dwell on what the pointer is over, a link before the card around it, and
-    /// drops the wait once the pointer is over nothing.
+    /// Waits out the dwell on what the pointer is over, a link before the card around it. Once
+    /// the pointer is over nothing, or over another page, the wait and the page queued behind a
+    /// slow read are dropped, so only a page the pointer still rests on is ever read.
     fn aim(&mut self, cx: &mut Context<Self>) {
-        let Some(peek) = self.link.clone().or_else(|| self.card.clone()) else {
+        let over = self.link.clone().or_else(|| self.card.clone());
+        if self.next.is_some() && self.next != over {
+            self.next = None;
+        }
+        let Some(peek) = over else {
             self.resting = None;
             return;
         };
@@ -276,20 +281,11 @@ impl Ahead {
 
     /// Counts one more read against [`BUDGET`], or says no when the window has spent it.
     fn afford(&mut self) -> bool {
-        let now = Instant::now();
-        while self
-            .spent
-            .front()
-            .is_some_and(|at| now.duration_since(*at) >= WINDOW)
-        {
-            self.spent.pop_front();
-        }
-        if self.spent.len() >= BUDGET {
+        let afforded = afford(&mut self.spent, Instant::now());
+        if !afforded {
             log::debug!("ahead: budget spent, reading nothing ahead for now");
-            return false;
         }
-        self.spent.push_back(now);
-        true
+        afforded
     }
 
     /// Drops the wait, the read on its way and the page that waited.
@@ -302,4 +298,20 @@ impl Ahead {
             reading.read.abort();
         }
     }
+}
+
+/// Counts a read starting `now` against [`BUDGET`] within the last [`WINDOW`] of `spent`, the
+/// start times of earlier reads oldest first, or answers false and counts nothing.
+fn afford(spent: &mut VecDeque<Instant>, now: Instant) -> bool {
+    while spent
+        .front()
+        .is_some_and(|at| now.duration_since(*at) >= WINDOW)
+    {
+        spent.pop_front();
+    }
+    if spent.len() >= BUDGET {
+        return false;
+    }
+    spent.push_back(now);
+    true
 }
