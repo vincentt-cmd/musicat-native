@@ -1163,6 +1163,27 @@ impl std::fmt::Display for Throttled {
 
 impl std::error::Error for Throttled {}
 
+/// A provider answering that what was asked for is not there for this account: deleted, or no
+/// longer shared with it. Unlike a failure to reach the provider, asking again finds nothing, so
+/// whoever finds this in the error's chain may drop what it kept of the thing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gone;
+
+impl Gone {
+    /// Whether `error` is, or was caused by, a provider answering that the thing is gone.
+    pub fn of(error: &anyhow::Error) -> bool {
+        error.downcast_ref::<Self>().is_some()
+    }
+}
+
+impl std::fmt::Display for Gone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the provider has no such item for this account")
+    }
+}
+
+impl std::error::Error for Gone {}
+
 /// A service turning a request down for a reason the person who asked can fix, such as an
 /// invite code that is wrong, used or expired. Whoever asked finds it in the error's chain and
 /// words it for them.

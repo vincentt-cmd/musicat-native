@@ -978,6 +978,18 @@ impl Detail {
                 this.loading = false;
                 this.request = None;
                 let restored = std::mem::take(&mut this.restored);
+                // the provider answered that the account has no such playlist, so the kept copy
+                // goes, and a read of it still on its way is turned away
+                let gone = loaded.as_ref().is_err_and(music::Gone::of);
+                if gone && kind == Collection::Playlist {
+                    this.forget_kept(&id, cx);
+                    if restored {
+                        this.clear();
+                        cx.emit(DetailEvent::PlaylistGone(id));
+                        cx.notify();
+                        return;
+                    }
+                }
                 match crate::settled(loaded, cx) {
                     Ok(Some(detail)) => {
                         this.stale = false;
