@@ -414,10 +414,20 @@ impl Home {
                     sections: feed.sections,
                     mixed: None,
                 };
-                if !feed.sections.is_empty() || !feed.recent.is_empty() {
-                    let whole = (kept.clone(), feed.clone());
-                    io.spawn_blocking(move || kept.keep(&feed)).await.ok();
-                    this.update(cx, |this, _| this.whole = Some(whole)).ok();
+                // a provider that answered with nothing replaces what was kept, so the next run
+                // does not start from a feed the account no longer has
+                match feed.sections.is_empty()
+                    && feed.recent.is_empty()
+                    && feed.picks.as_ref().is_none_or(Vec::is_empty)
+                {
+                    true => {
+                        io.spawn_blocking(kept.forget()).await.ok();
+                    }
+                    false => {
+                        let whole = (kept.clone(), feed.clone());
+                        io.spawn_blocking(move || kept.keep(&feed)).await.ok();
+                        this.update(cx, |this, _| this.whole = Some(whole)).ok();
+                    }
                 }
             }
             this.update(cx, |this, cx| this.fed(cx)).ok();
