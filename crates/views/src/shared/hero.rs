@@ -271,10 +271,10 @@ impl HeroPlayButton {
     }
 
     /// How wide the button draws, the same whatever its label says.
-    pub(crate) fn width(&self, window: &Window) -> Pixels {
+    pub(crate) fn width(&self, window: &Window, cx: &App) -> Pixels {
         match self.shuffled {
-            true => Button::width(std::iter::empty::<SharedString>(), window),
-            false => Button::width(Self::labels(), window),
+            true => Button::width(std::iter::empty::<SharedString>(), window, cx),
+            false => Button::width(Self::labels(), window, cx),
         }
     }
 

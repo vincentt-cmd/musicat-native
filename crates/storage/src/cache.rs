@@ -34,15 +34,56 @@ const SCHEMA: &str = "
         stored INTEGER NOT NULL,
         value TEXT NOT NULL
     );
-    CREATE INDEX IF NOT EXISTS lyrics_stored ON lyrics (stored DESC);";
+    CREATE INDEX IF NOT EXISTS lyrics_stored ON lyrics (stored DESC);
+    CREATE TABLE IF NOT EXISTS artist_pages (
+        key TEXT PRIMARY KEY,
+        scope TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        read_at INTEGER NOT NULL,
+        used_at INTEGER NOT NULL,
+        value TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS artist_pages_used ON artist_pages (used_at DESC);
+    CREATE INDEX IF NOT EXISTS artist_pages_scope ON artist_pages (scope);";
 
 const READ: &str = "SELECT value FROM snapshots WHERE key = ?";
 const WRITE: &str = "INSERT INTO snapshots (key, value, saved_at) VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, saved_at = excluded.saved_at
      WHERE NOT ? OR excluded.saved_at > snapshots.saved_at";
+/// Drops the snapshots under prefix `?1` saved before `?2`.
+const TRIM_SNAPSHOTS_OLD: &str =
+    "DELETE FROM snapshots WHERE substr(key, 1, length(?1)) = ?1 AND saved_at < ?2";
+/// Drops all but the `?2` snapshots under prefix `?1` saved last.
+const TRIM_SNAPSHOTS_COUNT: &str = "DELETE FROM snapshots WHERE substr(key, 1, length(?1)) = ?1
+     AND key NOT IN (SELECT key FROM snapshots WHERE substr(key, 1, length(?1)) = ?1
+     ORDER BY saved_at DESC, key LIMIT ?2)";
+/// Drops the snapshots under prefix `?1` saved longest ago until the rest hold at most `?2`
+/// bytes of text, counted as UTF-8 bytes rather than characters.
+const TRIM_SNAPSHOTS_BYTES: &str = "DELETE FROM snapshots WHERE key IN (SELECT key FROM
+     (SELECT key, SUM(length(CAST(value AS BLOB))) OVER (ORDER BY saved_at DESC, key) AS held
+      FROM snapshots WHERE substr(key, 1, length(?1)) = ?1) WHERE held > ?2)";
 /// Drops all but the most recently stored lyrics, walking `lyrics_stored` rather than sorting.
 const TRIM_LYRICS: &str = "DELETE FROM lyrics WHERE key NOT IN
      (SELECT key FROM lyrics ORDER BY stored DESC LIMIT ?)";
+
+/// Drops the artist pages not opened since `?1` or kept in a format other than `?2`.
+const TRIM_ARTIST_PAGES_UNUSED: &str =
+    "DELETE FROM artist_pages WHERE used_at < ?1 OR version <> ?2";
+/// Drops all but the `?` artist pages opened most recently.
+const TRIM_ARTIST_PAGES_COUNT: &str = "DELETE FROM artist_pages WHERE key NOT IN
+     (SELECT key FROM artist_pages ORDER BY used_at DESC, key LIMIT ?)";
+/// Drops the artist pages opened longest ago until the rest hold at most `?` bytes of text.
+const TRIM_ARTIST_PAGES_BYTES: &str = "DELETE FROM artist_pages WHERE key IN (SELECT key FROM
+     (SELECT key, SUM(length(value)) OVER (ORDER BY used_at DESC, key) AS held
+      FROM artist_pages) WHERE held > ?)";
+
+/// How much of what an artist page showed is kept, and for how long once nobody opens it.
+#[derive(Clone, Copy, Debug)]
+pub struct ArtistPageLimits {
+    pub pages: usize,
+    pub unused_secs: i64,
+    pub bytes: usize,
+}
 
 /// The cache every part of the app shares, so they share its connections too.
 static STANDARD: LazyLock<Cache> = LazyLock::new(|| {
@@ -161,6 +202,41 @@ impl Cache {
         Ok(())
     }
 
+    /// Drops the snapshots under `prefix` saved before `before`, then all but the `count` saved
+    /// last, then the oldest until the rest hold at most `bytes` of text. The prefix is matched
+    /// as written, never as a pattern.
+    pub fn trim(&self, prefix: &str, before: i64, count: usize, bytes: usize) -> Result<()> {
+        let mut connection = self.open()?;
+        let transaction = connection
+            .transaction()
+            .context("cannot start trimming cached values")?;
+        transaction
+            .execute(TRIM_SNAPSHOTS_OLD, params![prefix, before])
+            .context("cannot drop old cached values")?;
+        transaction
+            .execute(TRIM_SNAPSHOTS_COUNT, params![prefix, count as i64])
+            .context("cannot drop cached values over the count")?;
+        transaction
+            .execute(TRIM_SNAPSHOTS_BYTES, params![prefix, bytes as i64])
+            .context("cannot drop cached values over the size")?;
+        transaction
+            .commit()
+            .context("cannot save trimmed cached values")
+    }
+
+    /// Drops every key that starts with `prefix` as written, unlike [`Self::forget`], which
+    /// reads `_` and `%` in it as patterns.
+    pub fn forget_exactly(&self, prefix: &str) -> Result<()> {
+        let connection = self.open()?;
+        connection
+            .execute(
+                "DELETE FROM snapshots WHERE substr(key, 1, length(?1)) = ?1",
+                params![prefix],
+            )
+            .context("cannot drop cached values")?;
+        Ok(())
+    }
+
     /// The lyrics stored under `key` by format `version`, as the json they were written in.
     pub fn lyrics(&self, key: &str, version: u32) -> Result<Option<String>> {
         let connection = self.open()?;
@@ -216,6 +292,90 @@ impl Cache {
         Ok(())
     }
 
+    /// What an artist page kept under `key` in format `version`, as `(read_at, text)`, marking it
+    /// opened at `now` so it is kept the longest.
+    pub fn artist_page(&self, key: &str, version: u32, now: i64) -> Result<Option<(i64, String)>> {
+        let connection = self.open()?;
+        let found = connection
+            .prepare_cached("SELECT read_at, value FROM artist_pages WHERE key = ? AND version = ?")
+            .context("cannot read a cached artist page")?
+            .query_row(params![key, version], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()
+            .context("cannot read a cached artist page")?;
+        if found.is_some() {
+            connection
+                .execute(
+                    "UPDATE artist_pages SET used_at = ? WHERE key = ?",
+                    params![now, key],
+                )
+                .context("cannot mark a cached artist page opened")?;
+        }
+        Ok(found)
+    }
+
+    /// Keeps `value`, read at `read_at`, under `key` for `scope` in format `version`, unless what
+    /// is kept was read later, then drops what `limits` leave no room for.
+    pub fn keep_artist_page(
+        &self,
+        key: &str,
+        scope: &str,
+        version: u32,
+        read_at: i64,
+        value: &str,
+        limits: ArtistPageLimits,
+    ) -> Result<()> {
+        let mut connection = self.open()?;
+        let transaction = connection
+            .transaction()
+            .context("cannot start keeping an artist page")?;
+        transaction
+            .execute(
+                "INSERT INTO artist_pages (key, scope, version, read_at, used_at, value)
+                 VALUES (?1, ?2, ?3, ?4, ?4, ?5)
+                 ON CONFLICT(key) DO UPDATE SET scope = excluded.scope,
+                     version = excluded.version, read_at = excluded.read_at,
+                     used_at = max(artist_pages.used_at, excluded.used_at), value = excluded.value
+                 WHERE excluded.read_at >= artist_pages.read_at",
+                params![key, scope, version, read_at, value],
+            )
+            .context("cannot keep an artist page")?;
+        transaction
+            .execute(
+                TRIM_ARTIST_PAGES_UNUSED,
+                params![read_at - limits.unused_secs, version],
+            )
+            .and_then(|_| {
+                transaction.execute(TRIM_ARTIST_PAGES_COUNT, params![limits.pages as i64])
+            })
+            .and_then(|_| {
+                transaction.execute(TRIM_ARTIST_PAGES_BYTES, params![limits.bytes as i64])
+            })
+            .context("cannot trim artist pages")?;
+        transaction.commit().context("cannot save an artist page")
+    }
+
+    /// Drops what an artist page kept under `key`, as when the artist is gone or relinked.
+    pub fn drop_artist_page(&self, key: &str) -> Result<()> {
+        let connection = self.open()?;
+        connection
+            .execute("DELETE FROM artist_pages WHERE key = ?", params![key])
+            .context("cannot drop a cached artist page")?;
+        Ok(())
+    }
+
+    /// Drops every artist page kept for `scope`, or for every scope when it is `None`.
+    pub fn forget_artist_pages(&self, scope: Option<&str>) -> Result<()> {
+        let connection = self.open()?;
+        match scope {
+            Some(scope) => {
+                connection.execute("DELETE FROM artist_pages WHERE scope = ?", params![scope])
+            }
+            None => connection.execute("DELETE FROM artist_pages", []),
+        }
+        .context("cannot drop cached artist pages")?;
+        Ok(())
+    }
+
     /// A connection with every cache table in place, lent from the pool until it is dropped. The
     /// local scan index reaches for this directly, the way local playlists do with
     /// [`crate::Database`].
@@ -241,4 +401,81 @@ fn migrate(connection: &Connection) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIMITS: ArtistPageLimits = ArtistPageLimits {
+        pages: 2,
+        unused_secs: 100,
+        bytes: 10,
+    };
+
+    fn cache(name: &str) -> Cache {
+        let path = std::env::temp_dir().join(format!(
+            "sonora-cache-test-{name}-{}.sqlite",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        Cache::at(path)
+    }
+
+    /// Artist pages stay within every limit at once: the most recently opened are kept, one not
+    /// opened for too long goes, and the text kept stays under its budget.
+    #[test]
+    fn artist_pages_keep_only_what_their_limits_allow() {
+        let cache = cache("artist-limits");
+        cache
+            .keep_artist_page("a", "s", 1, 10, "aaa", LIMITS)
+            .unwrap();
+        cache
+            .keep_artist_page("b", "s", 1, 20, "bbb", LIMITS)
+            .unwrap();
+        // opening `a` again makes `b` the one to go when `c` arrives
+        assert!(cache.artist_page("a", 1, 30).unwrap().is_some());
+        cache
+            .keep_artist_page("c", "s", 1, 31, "ccc", LIMITS)
+            .unwrap();
+        assert!(cache.artist_page("b", 1, 32).unwrap().is_none());
+        // too much text pushes out the one opened longest ago
+        cache
+            .keep_artist_page("d", "s", 1, 40, "dddddddd", LIMITS)
+            .unwrap();
+        assert!(cache.artist_page("d", 1, 41).unwrap().is_some());
+        assert!(cache.artist_page("c", 1, 42).unwrap().is_none());
+        // a page nobody opened for longer than the limit goes on the next write
+        cache
+            .keep_artist_page("e", "t", 1, 200, "e", LIMITS)
+            .unwrap();
+        assert!(cache.artist_page("d", 1, 201).unwrap().is_none());
+    }
+
+    /// An answer read earlier never replaces one read later, another format reads as absent, and
+    /// forgetting a scope leaves the others.
+    #[test]
+    fn artist_pages_keep_the_latest_read_and_forget_by_scope() {
+        let cache = cache("artist-scope");
+        let roomy = ArtistPageLimits {
+            pages: 10,
+            unused_secs: 1000,
+            bytes: 1000,
+        };
+        cache
+            .keep_artist_page("a", "s", 1, 20, "new", roomy)
+            .unwrap();
+        cache
+            .keep_artist_page("a", "s", 1, 10, "old", roomy)
+            .unwrap();
+        assert_eq!(
+            cache.artist_page("a", 1, 21).unwrap(),
+            Some((20, "new".to_owned()))
+        );
+        assert!(cache.artist_page("a", 2, 22).unwrap().is_none());
+        cache.keep_artist_page("b", "t", 1, 23, "b", roomy).unwrap();
+        cache.forget_artist_pages(Some("s")).unwrap();
+        assert!(cache.artist_page("a", 1, 24).unwrap().is_none());
+        assert!(cache.artist_page("b", 1, 24).unwrap().is_some());
+    }
 }

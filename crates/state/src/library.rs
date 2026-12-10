@@ -147,6 +147,9 @@ struct Held {
     /// Folder changes the provider confirmed but may not list yet, with when each was made.
     /// Every outline read plays them over the listing until it shows them or they expire.
     unlisted: Vec<(Instant, OutlineChange)>,
+    /// The account whose snapshot the shelf started from, until the shelf is cleared. A shelf
+    /// primed before any account signed in is checked against the one that does.
+    primed_for: Option<String>,
 }
 
 impl Held {
@@ -175,6 +178,7 @@ impl Held {
             outline: Outline::default(),
             outlining: None,
             unlisted: Vec::new(),
+            primed_for: None,
         }
     }
 
@@ -1891,6 +1895,9 @@ pub struct Library {
     priming: [Option<Task<()>>; 2],
     /// Whether each shelf is done reading the last run's snapshot, found or not.
     primed: [bool; 2],
+    /// The account each shelf last read its snapshot for, so the session settling again on the
+    /// same account does not read it twice.
+    asked: [Option<String>; 2],
     /// Counts the accounts and folder sets each shelf has had, so an Undo made under one never
     /// acts on the next.
     epochs: [u64; 2],
@@ -1953,6 +1960,18 @@ impl Library {
                 this.gathering.retain(|family, _| !favorite(family));
                 this.pin_targets = None;
                 this.sync_pin_targets(cx);
+                // writes queued before this sign-in were another sign-in's, which may have been
+                // another account's
+                this.snapshots.retire();
+                // rows the launch started from belong to whoever kept them, so another account
+                // signing in begins from nothing rather than from them
+                let account = session.read(cx).account_id().map(str::to_owned);
+                let held = this.held_mut(Shelf::Streaming);
+                if held.primed_for.is_some() && held.primed_for != account {
+                    let shape = held.shape;
+                    held.clear(shape);
+                    held.state = LibraryState::Loading;
+                }
                 this.prime(Shelf::Streaming, cx);
                 this.load(Shelf::Streaming, cx);
             }
@@ -2003,11 +2022,24 @@ impl Library {
             }
         })
         .detach();
-        // An account kept offline never signs in, whether at launch or after a switch, so its shelf
-        // starts from what the last run kept the moment the session settles there.
+        // An account still signing back in, or kept offline, which never signs in at all, starts
+        // from what the last run kept of the stored account the moment the session says which
+        // that is, whether at launch or after a switch.
         cx.observe(&session, |this, session, cx| {
-            let offline = matches!(session.read(cx).state(), SessionState::Offline(_));
-            if offline && matches!(this.held(Shelf::Streaming).state, LibraryState::Empty) {
+            let session = session.read(cx);
+            let settling = matches!(
+                session.state(),
+                SessionState::Restoring | SessionState::Offline(_)
+            );
+            let held = this.held(Shelf::Streaming);
+            let bare = held.primed_for.is_none()
+                && matches!(held.state, LibraryState::Empty | LibraryState::Loading);
+            let account = session.saved_account();
+            if settling
+                && bare
+                && account.is_some()
+                && account != this.asked[Shelf::Streaming.slot()]
+            {
                 this.prime(Shelf::Streaming, cx);
             }
         })
@@ -2038,6 +2070,7 @@ impl Library {
             snapshots: Snapshots::new(cache),
             priming: [None, None],
             primed: [true, true],
+            asked: [None, None],
             epochs: [0, 0],
             sweeps: HashMap::new(),
             gathering: HashMap::new(),
@@ -2074,13 +2107,20 @@ impl Library {
         let Some(provider) = provider else {
             return;
         };
+        // only the account the app is known to be using may start from its snapshot, and with
+        // none known nothing is read, rather than rows another account kept
+        let Some(owner) = self.saved_owner_of(shelf, cx) else {
+            return;
+        };
+        self.asked[shelf.slot()] = Some(owner.clone());
+        let epoch = self.epochs[shelf.slot()];
 
         let snapshots = self.snapshots.clone();
         let io = self.io.clone();
         self.primed[shelf.slot()] = false;
         self.priming[shelf.slot()] = Some(cx.spawn(async move |this, cx| {
             let remembered = io
-                .spawn_blocking(move || snapshots.restore(provider))
+                .spawn_blocking(move || snapshots.restore(provider, &owner))
                 .await
                 .ok()
                 .flatten();
@@ -2090,11 +2130,24 @@ impl Library {
                 let Some(remembered) = remembered else {
                     return;
                 };
+                // the session may have moved to another account, or signed in or out, while
+                // the snapshot was read
+                let current = this.saved_owner_of(shelf, cx);
+                if this.epochs[shelf.slot()] != epoch
+                    || current.as_deref() != Some(remembered.owner.as_str())
+                {
+                    log::debug!(
+                        "library: the {} snapshot was read for an account no longer in use",
+                        shelf.name()
+                    );
+                    return;
+                }
                 let held = this.held_mut(shelf);
                 if !matches!(held.state, LibraryState::Empty | LibraryState::Loading) {
                     return;
                 }
                 let Remembered {
+                    owner,
                     shape,
                     totals,
                     parts,
@@ -2115,6 +2168,7 @@ impl Library {
                     albums.len(),
                     artists.len()
                 );
+                held.primed_for = Some(owner);
                 held.shape = shape;
                 held.expected = totals;
                 held.stale = parts.into_iter().collect();
@@ -2144,6 +2198,10 @@ impl Library {
         let Some(provider) = self.provider_of(shelf, cx) else {
             return;
         };
+        // rows nobody can be named the owner of are not worth a launch's trust
+        let Some(owner) = self.owner_of(shelf, cx) else {
+            return;
+        };
         let held = self.held(shelf);
         let rows = match kind {
             Kind::Listed => {
@@ -2159,24 +2217,25 @@ impl Library {
         };
 
         let snapshots = self.snapshots.clone();
+        let filed = snapshots.filed(provider, owner);
         let shape = held.shape;
         let io = self.io.clone();
         drop(self.io.spawn_blocking(move || {
             let written = match rows {
                 Kept::Tracks(rows) => {
-                    snapshots.keep(provider, kind, part, shape, &rows);
+                    snapshots.keep(&filed, kind, part, shape, &rows);
                     rows.len()
                 }
                 Kept::Playlists(rows) => {
-                    snapshots.keep(provider, kind, part, shape, &rows);
+                    snapshots.keep(&filed, kind, part, shape, &rows);
                     rows.len()
                 }
                 Kept::Albums(rows) => {
-                    snapshots.keep(provider, kind, part, shape, &rows);
+                    snapshots.keep(&filed, kind, part, shape, &rows);
                     rows.len()
                 }
                 Kept::Artists(rows) => {
-                    snapshots.keep(provider, kind, part, shape, &rows);
+                    snapshots.keep(&filed, kind, part, shape, &rows);
                     rows.len()
                 }
             };
@@ -2194,8 +2253,34 @@ impl Library {
         };
         self.priming[shelf.slot()] = None;
         self.primed[shelf.slot()] = true;
+        self.asked[shelf.slot()] = None;
         let snapshots = self.snapshots.clone();
+        // writes still queued were the account's that is going, so none of them lands after this
+        snapshots.retire();
+        snapshots.doom(provider);
         drop(self.io.spawn_blocking(move || snapshots.forget(provider)));
+    }
+
+    /// The account a shelf's snapshots belong to: the signed-in account's for the streaming
+    /// shelf, and for the local shelf this computer's own files, which no account owns.
+    fn owner_of(&self, shelf: Shelf, cx: &App) -> Option<String> {
+        let session = self.session.read(cx);
+        match shelf {
+            Shelf::Streaming => session.account_id().map(str::to_owned),
+            Shelf::Local => Some(session.local_slug().to_owned()),
+        }
+    }
+
+    /// The account whose snapshots a shelf may start from: the signed-in account, or while a
+    /// stored sign-in signs back in or carries on offline, that stored account, for the
+    /// streaming shelf, and for the local shelf this computer's own files. `None` when the
+    /// account cannot be told, so no snapshot is read.
+    fn saved_owner_of(&self, shelf: Shelf, cx: &App) -> Option<String> {
+        let session = self.session.read(cx);
+        match shelf {
+            Shelf::Streaming => session.saved_account(),
+            Shelf::Local => Some(session.local_slug().to_owned()),
+        }
     }
 
     /// The provider whose name a shelf's snapshots are filed under.
@@ -2673,6 +2758,19 @@ impl Library {
 
     pub fn local_track_hidden(&self, id: &TrackId) -> bool {
         self.hidden_local_tracks.contains(id)
+    }
+
+    /// Whether this run's provider listed a part of `shelf` in full: the shelf is ready, the part
+    /// came whole, did not fail and no longer shows the last run's snapshot. Only then does a row
+    /// missing from it mean the provider no longer has it.
+    pub fn listed(&self, shelf: Shelf, part: LibraryPart) -> bool {
+        let held = self.held(shelf);
+        let LibraryState::Ready(ready) = &held.state else {
+            return false;
+        };
+        !held.awaited.contains(&part)
+            && !held.stale.contains(&part)
+            && !ready.problems.iter().any(|problem| problem.part == part)
     }
 
     pub fn loading(&self, shelf: Shelf, part: LibraryPart) -> bool {
@@ -4776,6 +4874,17 @@ impl Library {
         playlists.retain(|known| known.id != playlist.id);
         playlists.push(playlist);
         cx.notify();
+    }
+
+    /// Takes out a listed playlist the provider answered is gone, as a deletion confirmed by
+    /// the provider does, without asking the provider anything. Says whether the library listed
+    /// it; one it does not list is left alone.
+    pub fn playlist_gone(&mut self, id: &ItemId, cx: &mut Context<Self>) -> bool {
+        if self.playlist(id).is_none() {
+            return false;
+        }
+        self.forget_playlist(id, cx);
+        true
     }
 
     /// Forgets a playlist on the shelf and in the pin snapshot, notifying listeners of its removal.

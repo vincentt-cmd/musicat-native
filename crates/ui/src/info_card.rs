@@ -15,6 +15,8 @@ pub struct InfoCard {
     /// The id under which the card reaches screen readers, which it does only once given one.
     spoken: Option<ElementId>,
     children: Vec<AnyElement>,
+    /// A control drawn at the end of the title's row, such as the button of the card's menu.
+    action: Option<AnyElement>,
     borderless: bool,
     stretch: bool,
     plain: bool,
@@ -29,6 +31,7 @@ impl InfoCard {
             title: title.into(),
             spoken: None,
             children: Vec::new(),
+            action: None,
             borderless: false,
             stretch: false,
             plain: false,
@@ -67,6 +70,13 @@ impl InfoCard {
         self
     }
 
+    /// Draws `action` at the end of the title's row, such as the button of the card's menu. An
+    /// untitled card leaves it out with the title.
+    pub fn action(mut self, action: impl IntoElement) -> Self {
+        self.action = Some(action.into_any_element());
+        self
+    }
+
     /// Exposes the card to screen readers as a group named by its title, under the element id
     /// `id`. Without it the title is drawn but never read.
     pub fn spoken(mut self, id: impl Into<ElementId>) -> Self {
@@ -100,6 +110,7 @@ impl RenderOnce for InfoCard {
             title,
             spoken,
             children,
+            action,
             borderless,
             stretch,
             plain,
@@ -127,7 +138,20 @@ impl RenderOnce for InfoCard {
                     })
             })
             .when(!untitled, |this| {
-                this.child(Label::new(title.clone()).eyebrow())
+                let eyebrow = Label::new(title.clone()).eyebrow();
+                match action {
+                    Some(action) => this.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .min_w_0()
+                            .child(div().min_w_0().truncate().child(eyebrow))
+                            .child(action),
+                    ),
+                    None => this.child(eyebrow),
+                }
             })
             .children(children);
 

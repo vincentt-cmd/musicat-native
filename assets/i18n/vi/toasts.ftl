@@ -130,10 +130,6 @@ toast-session-lost = Mất kết nối với Session
 toast-session-ended = Session đã kết thúc
 toast-session-left = Bạn đã rời Session
 toast-session-kicked = Chủ phòng đã xóa bạn khỏi Session
-toast-sessions-server-saved = Đã lưu máy chủ Sessions
-toast-sessions-server-empty = Hãy nhập địa chỉ máy chủ của bạn trước
-toast-sessions-server-malformed = Đó không phải là địa chỉ máy chủ hợp lệ
-toast-sessions-server-silent = Không có máy chủ Sonora Sessions nào phản hồi tại địa chỉ này, nên địa chỉ chưa được lưu
 
 # trouble
 trouble-offline = Không có kết nối

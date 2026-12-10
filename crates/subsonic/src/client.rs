@@ -1106,6 +1106,7 @@ impl MusicApi for SubsonicClient {
             cover_large,
             banner: None,
             biography,
+            biography_credit: None,
             monthly_listeners: None,
             followers: None,
             top_tracks,

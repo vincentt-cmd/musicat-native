@@ -982,7 +982,12 @@ fn track_download_tile(tracks: &[Track], ids: &[TrackId], cx: &App) -> Option<Ti
     let sonora = Sonora::global(cx);
     let downloads = sonora.downloads.clone();
     let state = downloads.read(cx);
-    let states: Vec<Option<Progress>> = ids.iter().map(|id| state.track(id)).collect();
+    // a song is offered on its own pin: one an album or playlist holds can still be downloaded
+    // by itself, and removing it keeps the copy those hold
+    let states: Vec<Option<Progress>> = ids
+        .iter()
+        .map(|id| state.track(id).filter(|_| state.single(id)))
+        .collect();
     let progress = match () {
         () if states.iter().all(|state| *state == Some(Progress::Done)) => Some(Progress::Done),
         () if states.contains(&Some(Progress::Running)) => Some(Progress::Running),
@@ -1017,7 +1022,7 @@ fn track_download_tile(tracks: &[Track], ids: &[TrackId], cx: &App) -> Option<Ti
                 downloads.download_tracks(tracks.clone(), cx)
             })
         },
-        move |cx| removing.update(cx, |downloads, cx| downloads.remove_tracks(&ids, cx)),
+        move |cx| removing.update(cx, |downloads, cx| downloads.unpin_tracks(&ids, cx)),
     ))
 }
 

@@ -293,7 +293,7 @@ impl Render for SessionsButton {
             true => "icons/loader-circle.svg",
             false => elsewhere
                 .as_ref()
-                .map_or("icons/monitor-speaker.svg", |elsewhere| {
+                .map_or("icons/users-round-collaboration.svg", |elsewhere| {
                     icon(elsewhere.device.kind)
                 }),
         };

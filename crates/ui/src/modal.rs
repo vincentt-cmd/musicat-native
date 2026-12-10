@@ -21,6 +21,7 @@ use crate::scrollbar::Scrollbar;
 use crate::scroller::MiddleScrolling as _;
 use crate::shield::Shield;
 use crate::theme::ActiveTheme as _;
+use crate::window_drag::{CaptionButtons, WindowDrag as _};
 
 /// How many covers wide a dialog is.
 const WIDTH: f32 = 2.75;
@@ -193,6 +194,7 @@ pub struct Modal {
     dismiss: Option<Dismiss>,
     submit: Option<Dismiss>,
     close_button: bool,
+    pane: Option<AnyElement>,
 }
 
 impl Modal {
@@ -209,6 +211,7 @@ impl Modal {
             dismiss: None,
             submit: None,
             close_button: false,
+            pane: None,
         }
     }
 
@@ -234,6 +237,15 @@ impl Modal {
     /// reading the buttons.
     pub fn close_button(mut self) -> Self {
         self.close_button = true;
+        self
+    }
+
+    /// Fills the panel with `pane` in place of the title row, the scrolling body, the action row
+    /// and the close button, for a dialog that lays out its own inside, as settings do with their
+    /// categories beside their pages. The title still names the dialog for screen readers, and
+    /// the scrim, escape and entrance stay the modal's. Give the panel a size with `w` and `h`.
+    pub fn pane(mut self, pane: impl IntoElement) -> Self {
+        self.pane = Some(pane.into_any_element());
         self
     }
 
@@ -291,6 +303,7 @@ impl RenderOnce for Modal {
             dismiss,
             submit,
             close_button,
+            pane,
         } = self;
         let outside = dismiss.clone();
         let mark = LATEST.with(|latest| {
@@ -345,23 +358,32 @@ impl RenderOnce for Modal {
             .child(
                 Linger::new(
                     ElementId::NamedChild(Arc::new(id.clone()), "scrim".into()),
-                    Shield::new(id.clone())
+                    div()
                         .absolute()
                         .inset_0()
-                        .bg(theme.overlay)
-                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            cx.stop_propagation();
-                            if let Some(outside) = &outside {
-                                outside(&(), window, cx);
-                            }
-                        }),
+                        .child(
+                            Shield::new(id.clone())
+                                .absolute()
+                                .top(chrome)
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .bg(theme.overlay)
+                                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(outside) = &outside {
+                                        outside(&(), window, cx);
+                                    }
+                                }),
+                        )
+                        .child(title_band(&id, chrome, window, cx)),
                 )
                 .fading(),
             )
             .child({
                 let leaving = ElementId::NamedChild(Arc::new(id.clone()), "leave".into());
-                let mut panel = base
+                let panel = base
                     .id((id, "panel"))
                     .role(gpui::accesskit::Role::Dialog)
                     .aria_label(name)
@@ -378,116 +400,129 @@ impl RenderOnce for Modal {
                     .border_color(theme.border)
                     .bg(theme.popover)
                     .shadow_lg()
-                    .overflow_hidden()
-                    .child(
+                    .overflow_hidden();
+                let mut panel = match pane {
+                    Some(pane) => panel.child(
                         div()
+                            .relative()
                             .flex()
-                            .flex_none()
-                            .items_start()
-                            .gap_2()
-                            .pl(room)
-                            .pt(room)
-                            // the title keeps clear of the close button in the corner
-                            .pr(match close.is_some() {
-                                true => CLOSE_INSET + theme.metrics.control_small + gap,
-                                false => room,
-                            })
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex_col()
-                                    .gap_1p5()
-                                    .child(
-                                        div()
-                                            .text_size(heading)
-                                            .line_height(heading)
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(title),
-                                    )
-                                    .when_some(detail, |this, detail| {
-                                        this.child(
-                                            div()
-                                                .text_size(theme.text(Text::Body))
-                                                .text_color(theme.muted_foreground)
-                                                .child(detail),
-                                        )
-                                    }),
-                            ),
-                    )
-                    .children(close.map(|close| {
-                        div()
-                            .absolute()
-                            .top(CLOSE_INSET)
-                            .right(CLOSE_INSET)
-                            .opacity(CLOSE_FADE)
-                            .hover(|this| this.opacity(1.))
-                            .child(
-                                Button::new("modal-close")
-                                    .icon("icons/x.svg")
-                                    .small()
-                                    .ghost()
-                                    .hoverless()
-                                    .tooltip("common-dismiss")
-                                    .on_click(move |_, window, cx| close(&(), window, cx)),
-                            )
-                    }))
-                    .when(!body.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .relative()
-                                .flex()
-                                .flex_1()
-                                .w_full()
-                                .min_h_0()
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .middle_scroll(&scroller)
-                                        .id(body_id.clone())
-                                        .flex()
-                                        .flex_col()
-                                        .flex_1()
-                                        .w_full()
-                                        .min_w_0()
-                                        .min_h_0()
-                                        .gap(gap)
-                                        .px(room)
-                                        .pt(room)
-                                        .pb(tail)
-                                        .overflow_y_scroll()
-                                        .track_scroll(scroller.read(cx).scroll())
-                                        .on_scroll({
-                                            let gliding = scroller.clone();
-                                            move |event: &ScrollEvent, window, cx| {
-                                                if event.delta.precise() {
-                                                    return;
-                                                }
-                                                gliding.update(cx, |bar, _| bar.nudge(window));
-                                            }
-                                        })
-                                        .children(
-                                            body.into_iter()
-                                                .map(|child| div().flex_none().child(child)),
-                                        ),
-                                )
-                                .child(scroller.clone()),
-                        )
-                    })
-                    .when(!actions.is_empty(), |this| {
-                        this.child(
+                            .flex_1()
+                            .w_full()
+                            .min_w_0()
+                            .min_h_0()
+                            .child(pane),
+                    ),
+                    None => panel
+                        .child(
                             div()
                                 .flex()
                                 .flex_none()
-                                .justify_end()
+                                .items_start()
                                 .gap_2()
-                                .px(room)
-                                .pb(room)
-                                .pt(room - tail)
-                                .children(actions),
+                                .pl(room)
+                                .pt(room)
+                                // the title keeps clear of the close button in the corner
+                                .pr(match close.is_some() {
+                                    true => CLOSE_INSET + theme.metrics.control_small + gap,
+                                    false => room,
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex_col()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .text_size(heading)
+                                                .line_height(heading)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(title),
+                                        )
+                                        .when_some(detail, |this, detail| {
+                                            this.child(
+                                                div()
+                                                    .text_size(theme.text(Text::Body))
+                                                    .text_color(theme.muted_foreground)
+                                                    .child(detail),
+                                            )
+                                        }),
+                                ),
                         )
-                    });
+                        .children(close.map(|close| {
+                            div()
+                                .absolute()
+                                .top(CLOSE_INSET)
+                                .right(CLOSE_INSET)
+                                .opacity(CLOSE_FADE)
+                                .hover(|this| this.opacity(1.))
+                                .child(
+                                    Button::new("modal-close")
+                                        .icon("icons/x.svg")
+                                        .small()
+                                        .ghost()
+                                        .hoverless()
+                                        .tooltip("common-dismiss")
+                                        .on_click(move |_, window, cx| close(&(), window, cx)),
+                                )
+                        }))
+                        .when(!body.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .flex_1()
+                                    .w_full()
+                                    .min_h_0()
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .middle_scroll(&scroller)
+                                            .id(body_id.clone())
+                                            .flex()
+                                            .flex_col()
+                                            .flex_1()
+                                            .w_full()
+                                            .min_w_0()
+                                            .min_h_0()
+                                            .gap(gap)
+                                            .px(room)
+                                            .pt(room)
+                                            .pb(tail)
+                                            .overflow_y_scroll()
+                                            .track_scroll(scroller.read(cx).scroll())
+                                            .on_scroll({
+                                                let gliding = scroller.clone();
+                                                move |event: &ScrollEvent, window, cx| {
+                                                    if event.delta.precise() {
+                                                        return;
+                                                    }
+                                                    gliding.update(cx, |bar, _| bar.nudge(window));
+                                                }
+                                            })
+                                            .children(
+                                                body.into_iter()
+                                                    .map(|child| div().flex_none().child(child)),
+                                            ),
+                                    )
+                                    .child(scroller.clone()),
+                            )
+                        })
+                        .when(!actions.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .justify_end()
+                                    .gap_2()
+                                    .px(room)
+                                    .pb(room)
+                                    .pt(room - tail)
+                                    .children(actions),
+                            )
+                        }),
+                };
                 panel.style().refine(&overrides);
                 Linger::new(leaving, panel.rising("modal-rise"))
             });
@@ -520,6 +555,43 @@ impl RenderOnce for Modal {
             None => popup.into_any_element(),
         }
     }
+}
+
+/// The scrim over the title bar, `height` tall. It moves the window as the bar under it does, so
+/// a dialog never pins the window in place, and it neither dismisses the dialog nor lets a press
+/// through to the bar's buttons. Windows' caption buttons stay uncovered and keep working.
+fn title_band(id: &ElementId, height: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = *cx.theme();
+    let caption = CaptionButtons::room(height, window, cx);
+    let gap = |leading: bool| {
+        caption
+            .filter(|(side, _)| *side == leading)
+            .map(|(_, width)| div().flex_none().w(width).h_full().bg(theme.overlay))
+    };
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(height)
+        .flex()
+        .children(gap(true))
+        .child(
+            div()
+                .id(ElementId::NamedChild(Arc::new(id.clone()), "band".into()))
+                .flex_1()
+                .h_full()
+                .bg(theme.overlay)
+                .occlude()
+                .window_drag(
+                    ElementId::NamedChild(Arc::new(id.clone()), "band-grab".into()),
+                    window,
+                    cx,
+                )
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()),
+        )
+        .children(gap(false))
+        .into_any_element()
 }
 
 /// The corner radius of a large floating surface for a theme radius: `ROUNDING` times it, capped
