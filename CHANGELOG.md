@@ -62,6 +62,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Settings group each section's options on a panel under its heading, with less empty space, and pages use more of the dialog's width.
 - Settings open in a window over the page you were on, with the categories and search down the side, and close back onto that page with Escape, the close button or a click outside. They always open on General at the top, or on the page a link names. A new Account category holds your Musicat profile, email, password and Log out, apart from your streaming services.
 - The account button opens Profile, Settings and Log Out: Log Out signs you out of Musicat and back to the welcome screen. Other services are managed in Settings.
+- The Sessions button in the player bar shows a group of people instead of a speaker, and still turns into the device playing while playback is on another one.
 - Musicat no longer looks for or installs updates, since the updates it followed were Sonora's. It returns once Musicat has its own update service.
 - Musicat no longer offers to count its installation on Sonora's server.
 - Settings no longer have a Sessions section, so the Sessions button cannot be switched off there and there is no server to pick. Sessions stay unavailable until Musicat has its own server, and a server chosen in an older version is no longer used.
