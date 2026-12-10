@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::Error;
 use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
-use music::features::{AccountSecurity, Downloads, Qualities};
+use music::features::{AccountSecurity, Downloads, Qualities, WholeAnswers};
 use music::link::Linked;
 use music::{
     Catalog, Declined, Features, Invite, ItemId, Libraries, Library, MediaKind, MusicApi,
@@ -343,6 +343,16 @@ impl Session {
     /// wipe the saved queue.
     pub(crate) fn reopened(&self) -> bool {
         self.reopened
+    }
+
+    /// Whose list of downloads is in use: the provider's, and for a provider that keeps them
+    /// per account, the stored account's within it, so one account never sees another's.
+    pub(crate) fn downloads_list(&self) -> Option<Arc<str>> {
+        let provider = &self.providers[self.active?];
+        Some(match provider.stored_account() {
+            Some(account) => format!("{}/{account}", provider.slug()).into(),
+            None => provider.slug().into(),
+        })
     }
 
     /// The signed-in account, which the saved play queue belongs to.
@@ -929,6 +939,12 @@ impl Session {
                     .map(|qualities| qualities.0)
             })
             .unwrap_or(&[])
+    }
+
+    /// Whether an empty playlist listing or lookup by id from the signed-in provider is an
+    /// answer rather than a failure, see [`WholeAnswers`].
+    pub fn answers_whole(&self) -> bool {
+        self.features.has::<WholeAnswers>()
     }
 
     /// Whether the signed-in provider downloads tracks with the engine now in use.

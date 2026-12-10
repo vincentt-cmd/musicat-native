@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Musicat songs you played are kept on this computer, so they play again with no download and play offline. Signing out clears the songs kept for your account, and a song removed from the library is let go the next time it plays online.
+- Download Musicat songs, albums and playlists to keep them whatever the cache size. A song downloaded on its own and within an album or playlist stays until every one of those downloads is removed, then stays in the cache like any song you played. A downloaded playlist follows the songs added to it or taken out, a downloaded song whose file was replaced is downloaded again the next time it plays online, and each Musicat account on a computer has its own downloads.
+- Starting Musicat with no connection brings back the queue you left, so the songs kept on this computer can be played again. The queue is checked with your account once you are back online.
 - Home and the playlists you open show at once on a revisit and after a restart, from what they showed last, and update behind it. Home, with its Quick picks, also shows while your account signs back in or is offline, and a playlist you opened before opens offline too, read only; songs not downloaded still need a connection to play. A playlist you edit, delete or leave is asked for whole again.
 - Close a running Musicat from the command line with `quit`, which saves your queue and settings just like Quit in the app.
 - Settings → About shows the commit an installed Musicat build was made from beside its version, so two builds of the same version can be told apart.
@@ -53,6 +56,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Removing the download of a song that a downloaded album or playlist also holds keeps it downloaded for that album or playlist.
 - The account button opens Profile, Settings and Log Out: Profile shows your Musicat email and password settings, and Log Out signs you out of Musicat and back to the welcome screen. Other services are managed in Settings.
 - Musicat no longer looks for or installs updates, since the updates it followed were Sonora's. It returns once Musicat has its own update service.
 - Musicat no longer offers to count its installation on Sonora's server.
