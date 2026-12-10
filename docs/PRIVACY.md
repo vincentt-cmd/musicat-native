@@ -49,8 +49,8 @@ be looked up. YouTube Music, asked as a guest without any account, will receive 
 a search, and requests for the artist pages of that name it finds and their song lists. The server
 compares song titles and lengths itself: it will not send YouTube Music your song titles, ISRCs,
 album titles, files or who is listening. It will link a profile on its own only when one artist page
-of the name credits at least two of that artist's library songs of the same title and length;
-anything less waits for the owner, who can link or reject a page by hand, and an owner's choice is
+of the name, and no other, credits at least two of that artist's library songs with the same
+title and a length within three seconds; anything less waits for the owner, who can link or reject a page by hand, and an owner's choice is
 never overridden. Profiles already filled in from MusicBrainz, Wikidata, Wikipedia and Commons will
 keep what they show.
 
