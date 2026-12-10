@@ -3,8 +3,8 @@
 //! outside service they are linked to. Only text and addresses are kept, never audio, pictures or
 //! addresses that expire, and every entry belongs to one account of one provider.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use music::ItemId;
@@ -30,9 +30,13 @@ pub(crate) const FRESH_SECS: i64 = 24 * 60 * 60;
 /// asks, and a write checks the count under `WRITES`, so an answer that arrives after a
 /// sign-out never puts its page back.
 static EPOCH: AtomicU64 = AtomicU64::new(0);
-/// Taken by every write and every forgetting, so a write that passed the check lands before
-/// the forgetting that follows it, which then drops it.
-static WRITES: Mutex<()> = Mutex::new(());
+/// Taken by every read, write and forgetting, so a write that passed the check lands before the
+/// forgetting that follows it, which then drops it. It holds the forgettings whose pages are
+/// still on disk: until one is done no entry of its accounts is read, and the first write to
+/// one of them does it first, so the forgetting that follows never erases that write.
+static WRITES: Mutex<Vec<Purge>> = Mutex::new(Vec::new());
+/// Counts forgettings, so each one finds its own place in `WRITES`.
+static PURGES: AtomicU64 = AtomicU64::new(0);
 
 /// Which account the kept pages are filed under, the provider's slug and the account's id, and
 /// the cache they are kept in.
@@ -40,6 +44,14 @@ static WRITES: Mutex<()> = Mutex::new(());
 pub(crate) struct Scope {
     name: String,
     cache: Cache,
+}
+
+/// A forgetting of kept pages whose rows may still be on disk: the cache they are in, and the
+/// account they belong to, or every account when it is `None`.
+struct Purge {
+    id: u64,
+    cache: Cache,
+    scope: Option<String>,
 }
 
 /// Where one kept entry lives, and the times kept pages were forgotten when it was asked for.
@@ -85,12 +97,17 @@ impl Entry {
     /// What is kept here and when it was read. A missing, unreadable or outdated entry is
     /// absent rather than a failure. Blocks on the disk.
     pub(crate) fn read<T: DeserializeOwned>(&self) -> Option<(i64, T)> {
+        let writing = writes();
+        if epoch() != self.epoch || writing.iter().any(|purge| purge.covers(&self.scope.name)) {
+            return None;
+        }
         let kept = self
             .scope
             .cache
             .artist_page(&self.key, VERSION, now())
             .inspect_err(|error| log::warn!("artist: cannot read a kept page: {error:#}"))
             .ok()??;
+        drop(writing);
         serde_json::from_str(&kept.1)
             .inspect_err(|error| log::debug!("artist: a kept page no longer parses: {error:#}"))
             .ok()
@@ -103,12 +120,14 @@ impl Entry {
         let Ok(text) = serde_json::to_string(value) else {
             return;
         };
-        let _writing = WRITES
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut writing = writes();
         if epoch() != self.epoch {
             return;
         }
+        writing.retain(|purge| match purge.covers(&self.scope.name) {
+            true => !purge.run(),
+            false => true,
+        });
         let kept = self.scope.cache.keep_artist_page(
             &self.key,
             &self.scope.name,
@@ -135,18 +154,47 @@ impl Entry {
 /// kept for `scope`, or for every account when it is `None`, which blocks on the disk and so
 /// runs on the blocking pool.
 pub(crate) fn forget(scope: Option<Scope>) -> impl FnOnce() + Send + 'static {
-    EPOCH.fetch_add(1, Ordering::SeqCst);
+    let id = PURGES.fetch_add(1, Ordering::SeqCst);
+    {
+        let mut writing = writes();
+        EPOCH.fetch_add(1, Ordering::SeqCst);
+        writing.push(match scope {
+            Some(scope) => Purge {
+                id,
+                cache: scope.cache,
+                scope: Some(scope.name),
+            },
+            None => Purge {
+                id,
+                cache: Cache::standard(),
+                scope: None,
+            },
+        });
+    }
     move || {
-        let _writing = WRITES
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let dropped = match &scope {
-            Some(scope) => scope.cache.forget_artist_pages(Some(&scope.name)),
-            None => Cache::standard().forget_artist_pages(None),
-        };
-        if let Err(error) = dropped {
+        let mut writing = writes();
+        if let Some(at) = writing.iter().position(|purge| purge.id == id)
+            && writing[at].run()
+        {
+            writing.remove(at);
+        }
+    }
+}
+
+impl Purge {
+    /// Whether the pages of the account `scope` go with this forgetting.
+    fn covers(&self, scope: &str) -> bool {
+        self.scope.as_deref().is_none_or(|own| own == scope)
+    }
+
+    /// Drops the pages from disk, answering whether it did. One that could not stays pending,
+    /// so nothing of its accounts is read until a later write or its own turn tries again.
+    fn run(&self) -> bool {
+        let dropped = self.cache.forget_artist_pages(self.scope.as_deref());
+        if let Err(error) = &dropped {
             log::warn!("artist: cannot drop the kept pages: {error:#}");
         }
+        dropped.is_ok()
     }
 }
 
@@ -156,6 +204,12 @@ pub(crate) fn now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64
+}
+
+fn writes() -> MutexGuard<'static, Vec<Purge>> {
+    WRITES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn epoch() -> u64 {
