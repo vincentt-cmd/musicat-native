@@ -108,6 +108,12 @@ pub trait Fetch: Send + Sync + 'static {
         None
     }
 
+    /// Every variant a cached copy of a track may be kept under, so a track the provider no
+    /// longer serves leaves none behind. The default names none.
+    fn variants(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// What a kept copy with `facts` is cached under, the way [`variant`](Self::variant) names
     /// the copy a fetch makes. A removed download is then moved to the cache rather than
     /// deleted. The default deletes it.
@@ -246,6 +252,7 @@ pub fn start<F: Fetch>(
         let fetch = fetch.clone();
         Arc::new(move |facts| fetch.kept_variant(facts))
     };
+    let variants = fetch.variants();
     let spawned = std::thread::Builder::new()
         .name(format!("{name}-playback"))
         .spawn(move || run(fetch, config, command_rx, events, engine_spectrum));
@@ -261,6 +268,7 @@ pub fn start<F: Fetch>(
             ask,
             variant,
             kept_variant,
+            variants,
         }),
         Box::new(Events(event_rx)),
     )
@@ -360,6 +368,8 @@ struct Handle {
     ask: Mutex<Ask>,
     variant: VariantOf,
     kept_variant: KeptVariant,
+    /// Every variant a cached copy may be kept under, as [`Fetch::variants`] named them.
+    variants: Vec<String>,
 }
 
 impl Player for Handle {
@@ -504,6 +514,15 @@ impl Player for Handle {
         if let Err(error) = moving {
             log::warn!("playback: cannot move a download to the cache: {error}");
         }
+    }
+
+    /// Removes the download of a track no longer served and its cached copies at every
+    /// variant the provider caches under.
+    fn revoke(&self, track_id: &TrackId) {
+        let Some(shelf) = self.shelf.clone() else {
+            return;
+        };
+        shelf.revoke(&track_id.to_string(), &self.variants);
     }
 }
 

@@ -817,7 +817,7 @@ impl Downloads {
             let provider = provider.clone();
             self.write(move |store| store.unpin(&provider, &kept));
         }
-        self.drop_tracks(provider, &gone, cx);
+        self.drop_tracks(provider, &gone, Removal::Unpinned, cx);
         cx.emit(DownloadsChanged);
         cx.notify();
     }
@@ -825,6 +825,11 @@ impl Downloads {
     /// Removes the downloads of tracks, and takes them out of any downloaded album or playlist
     /// that held them. A set left with no tracks stops being downloaded.
     pub fn remove_tracks(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        self.take_out(ids, Removal::Unpinned, cx);
+    }
+
+    /// Takes tracks out of the downloads and of every downloaded set, as `removal` says.
+    fn take_out(&mut self, ids: &[String], removal: Removal, cx: &mut Context<Self>) {
         let Some(provider) = self.provider.clone() else {
             return;
         };
@@ -844,7 +849,7 @@ impl Downloads {
         for key in &emptied {
             self.sets.remove(key);
         }
-        self.drop_tracks(provider.clone(), ids, cx);
+        self.drop_tracks(provider.clone(), ids, removal, cx);
         self.write(move |store| {
             for (kind, id, set) in &kept {
                 store.keep_set(&provider, *kind, id.as_str(), set)?;
@@ -875,7 +880,7 @@ impl Downloads {
             .filter(|id| !held.contains(id))
             .filter(|id| !self.tracks.get(id).is_some_and(|entry| entry.single))
             .collect();
-        self.drop_tracks(provider.clone(), &gone, cx);
+        self.drop_tracks(provider.clone(), &gone, Removal::Unpinned, cx);
         let id = id.to_string();
         self.write(move |store| store.forget_set(&provider, kind, &id));
         cx.emit(DownloadsChanged);
@@ -983,8 +988,9 @@ impl Downloads {
                     "downloads: {} downloaded songs are no longer served",
                     gone.len()
                 );
-                // a set keeps the songs still served, and goes once none are
-                this.remove_tracks(&gone, cx);
+                // a set keeps the songs still served, and goes once none are; the songs gone
+                // leave nothing to play offline either
+                this.take_out(&gone, Removal::Revoked, cx);
             })
             .ok();
         }));
@@ -1131,7 +1137,7 @@ impl Downloads {
                 gone.len()
             );
         }
-        self.drop_tracks(provider.clone(), &gone, cx);
+        self.drop_tracks(provider.clone(), &gone, Removal::Unpinned, cx);
         self.persist(provider, Some((Collection::Playlist, id, fresh)), added);
         self.pump(cx);
         cx.emit(DownloadsChanged);
@@ -1483,7 +1489,13 @@ impl Downloads {
     /// Takes tracks off the list and removes their audio. A download of one still under way is
     /// left to end, and its file is removed when it does. Its place in line goes to the next
     /// track at once.
-    fn drop_tracks(&mut self, provider: Arc<str>, ids: &[String], cx: &mut Context<Self>) {
+    fn drop_tracks(
+        &mut self,
+        provider: Arc<str>,
+        ids: &[String],
+        removal: Removal,
+        cx: &mut Context<Self>,
+    ) {
         if ids.is_empty() {
             return;
         }
@@ -1496,7 +1508,10 @@ impl Downloads {
             }
             self.failed.remove(id);
             self.stalled.remove(id);
-            playback.discard(id);
+            match removal {
+                Removal::Unpinned => playback.discard(id),
+                Removal::Revoked => playback.revoke(id),
+            }
         }
         self.queue.retain(|id| !ids.contains(id));
         let ids = ids.to_vec();
@@ -1682,6 +1697,15 @@ impl Downloads {
             }
         });
     }
+}
+
+/// Why a download is taken out, which decides what becomes of its file.
+#[derive(Clone, Copy)]
+enum Removal {
+    /// The listener no longer wants it: the file may stay in the cache to play offline.
+    Unpinned,
+    /// The provider no longer serves it: the file and its cached copies go.
+    Revoked,
 }
 
 /// Whether a track is downloaded, for code with no handle on the [`Downloads`] entity.

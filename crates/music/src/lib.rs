@@ -997,6 +997,12 @@ pub trait Player: Send + Sync {
     /// Removes the download of a track.
     fn discard(&self, _track_id: &TrackId) {}
 
+    /// Removes the download of a track the provider no longer serves, with its cached copies,
+    /// rather than keeping it to play offline as [`discard`](Self::discard) may.
+    fn revoke(&self, track_id: &TrackId) {
+        self.discard(track_id);
+    }
+
     /// Rewrites the downloads `track_ids` that are still sealed as plain files, for a player
     /// that keeps plain downloads. The future answers once every one is done. A track already
     /// plain, or not downloaded, costs a lookup.

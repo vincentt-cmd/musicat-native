@@ -4144,6 +4144,14 @@ impl Playback {
         }
     }
 
+    /// Removes the download of a streaming track the provider no longer serves, with its
+    /// cached copies, so it does not play offline either.
+    pub fn revoke(&self, id: &str) {
+        if let Some(engine) = self.engine.as_deref() {
+            engine.revoke(&TrackId::Provider(id.to_owned()));
+        }
+    }
+
     /// The vault downloads and the cache share, for removing every download at once.
     pub fn vault(&self) -> &Arc<Vault> {
         &self.vault

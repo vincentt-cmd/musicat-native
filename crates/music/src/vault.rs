@@ -39,7 +39,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::mem::DropGuard;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -80,6 +80,9 @@ const UNLOCK_WAIT: Duration = Duration::from_secs(5);
 /// The file in the cache folder listing the cache clears a locked vault still owes, one
 /// provider and scope per line, carried out once the vault has its key.
 const OWED: &str = ".owed-clears";
+/// What a removal ticket reads for a track the provider no longer serves, whose download and
+/// cached copies go rather than move. Tickets count up from zero and never reach it.
+const REVOKED: u64 = u64::MAX;
 
 /// The vault the app plays through, see [`Vault::share`].
 static SHARED: Mutex<Weak<Vault>> = Mutex::new(Weak::new());
@@ -119,18 +122,27 @@ pub struct Vault {
     settled: watch::Sender<bool>,
     /// What the cache takes on disk, once a sweep has counted it.
     used: Mutex<Option<u64>>,
-    /// The tracks being downloaded, by shelf and id, with what to call a plain download's file.
+    /// The tracks being downloaded, by shelf, scope and id, with what to call a plain download's file.
     /// Whatever arrives for one of them goes to the downloads rather than the cache.
-    wanted: Mutex<HashMap<(&'static str, String), Option<String>>>,
+    wanted: Mutex<HashMap<Generation, Option<String>>>,
     /// How many times each cache folder was cleared by [`Shelf::forget_cache`], by folder. Held
     /// while a cache entry is moved into place, so a clear and a keep never interleave.
     purges: Mutex<HashMap<PathBuf, u64>>,
-    /// The downloads on their way into the cache, by shelf and id, with the ticket of the move.
+    /// The downloads on their way into the cache, by shelf, scope and id, with the ticket of the move.
     /// A download of the track asked for since takes its entry, so the move leaves the file.
-    demoting: Mutex<HashMap<(&'static str, String), u64>>,
+    demoting: Mutex<HashMap<Generation, u64>>,
     /// Hands out the tickets of [`demoting`](Self::demoting).
     demotions: AtomicU64,
+    /// How many times each track's audio was removed or revoked, by shelf, scope and id. An
+    /// entry lands only when its track's count is still the one it began under, so a write
+    /// begun before a removal never brings the track back. Moved only under
+    /// [`demoting`](Self::demoting).
+    generations: Mutex<HashMap<Generation, u64>>,
 }
+
+/// Names a track in the vault's coordination maps: its shelf, the scope of the account it is
+/// kept for, and its id.
+type Generation = (&'static str, String, String);
 
 impl fmt::Debug for Vault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -158,6 +170,7 @@ impl Vault {
             purges: Mutex::new(HashMap::new()),
             demoting: Mutex::new(HashMap::new()),
             demotions: AtomicU64::new(0),
+            generations: Mutex::new(HashMap::new()),
         }
     }
 
@@ -358,7 +371,13 @@ impl Vault {
         *self.used.lock().unwrap_or_else(|held| held.into_inner()) = None;
     }
 
-    fn demoting(&self) -> std::sync::MutexGuard<'_, HashMap<(&'static str, String), u64>> {
+    fn generations(&self) -> MutexGuard<'_, HashMap<Generation, u64>> {
+        self.generations
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+    }
+
+    fn demoting(&self) -> std::sync::MutexGuard<'_, HashMap<Generation, u64>> {
         self.demoting
             .lock()
             .unwrap_or_else(|held| held.into_inner())
@@ -421,7 +440,7 @@ impl Vault {
         }
     }
 
-    fn wanted(&self) -> std::sync::MutexGuard<'_, HashMap<(&'static str, String), Option<String>>> {
+    fn wanted(&self) -> std::sync::MutexGuard<'_, HashMap<Generation, Option<String>>> {
         self.wanted.lock().unwrap_or_else(|held| held.into_inner())
     }
 
@@ -588,14 +607,12 @@ impl Shelf {
     /// Marks track `id` as being downloaded, so the next fetch of it is kept as a download.
     /// `label` names the file when the download is plain, and `None` names it after a hash.
     pub fn want(&self, id: &str, label: Option<String>) {
-        self.vault
-            .wanted()
-            .insert((self.provider, id.to_owned()), label);
+        self.vault.wanted().insert(self.track_key(id), label);
     }
 
     /// Ends what [`want`](Self::want) started.
     pub fn unwant(&self, id: &str) {
-        self.vault.wanted().remove(&(self.provider, id.to_owned()));
+        self.vault.wanted().remove(&self.track_key(id));
     }
 
     /// Whether track `id` has been downloaded. It answers no while the vault is still unlocking,
@@ -699,9 +716,12 @@ impl Shelf {
     /// and a cache cleared since takes nothing from the move.
     pub fn demotion(&self, id: &str) -> Demotion {
         let ticket = self.vault.demotions.fetch_add(1, Ordering::Relaxed);
-        self.vault
-            .demoting()
-            .insert((self.provider, id.to_owned()), ticket);
+        {
+            let mut demoting = self.vault.demoting();
+            demoting.insert(self.track_key(id), ticket);
+            // a write of the track begun before this removal does not land
+            self.bump(id);
+        }
         let purged = self
             .vault
             .keys
@@ -717,9 +737,7 @@ impl Shelf {
 
     /// Whether the download of track `id` is being moved into the cache, its removal under way.
     pub fn demoting(&self, id: &str) -> bool {
-        self.vault
-            .demoting()
-            .contains_key(&(self.provider, id.to_owned()))
+        self.vault.demoting().contains_key(&self.track_key(id))
     }
 
     /// Takes the download of track `id` back from a move into the cache still under way, so the
@@ -728,8 +746,63 @@ impl Shelf {
     /// stays.
     pub fn claim(&self, id: &str) -> bool {
         let mut demoting = self.vault.demoting();
-        demoting.remove(&(self.provider, id.to_owned()));
+        demoting.remove(&self.track_key(id));
         self.holds(id)
+    }
+
+    /// Removes the download of track `id` and its cached copies under `cached`, for a track
+    /// the provider no longer serves, rather than moving it into the cache as a removal does.
+    /// A move into the cache still under way drops what it copied, and a download still
+    /// arriving does not land, until a download of the track is asked for anew.
+    pub fn revoke(&self, id: &str, cached: &[String]) {
+        let mut demoting = self.vault.demoting();
+        demoting.insert(self.track_key(id), REVOKED);
+        // a download or cached copy still arriving does not land
+        self.bump(id);
+        self.discard(id);
+        for variant in cached {
+            self.forget_cached(id, variant);
+        }
+    }
+
+    /// The removal lock, held while a download of track `id` begun at `generation` lands, when
+    /// the download is still the track's: nothing removed the track since it began, nothing is
+    /// removing it, and it is being downloaded or replaces the download on disk. `None` when it
+    /// is not, and it must not land.
+    fn landing(
+        &self,
+        id: &str,
+        generation: u64,
+    ) -> Option<MutexGuard<'_, HashMap<Generation, u64>>> {
+        let demoting = self.vault.demoting();
+        let removing = demoting.contains_key(&self.track_key(id));
+        let current = self.generation(id) == generation;
+        (current && !removing && (self.is_wanted(id) || self.holds(id))).then_some(demoting)
+    }
+
+    /// How many times the audio of track `id` was removed or revoked on this shelf.
+    fn generation(&self, id: &str) -> u64 {
+        self.vault
+            .generations()
+            .get(&self.track_key(id))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// What the vault's coordination maps name track `id` of this shelf by: its provider, the
+    /// scope of the account it is kept for, and the id, so one account never stands in for
+    /// another that has a track of the same id.
+    fn track_key(&self, id: &str) -> Generation {
+        (self.provider, self.scope.clone(), id.to_owned())
+    }
+
+    /// Counts a removal of the audio of track `id`. Called holding the removal lock.
+    fn bump(&self, id: &str) {
+        *self
+            .vault
+            .generations()
+            .entry(self.track_key(id))
+            .or_insert(0) += 1;
     }
 
     /// Moves the download `demotion` names into the cache, where it plays like any track that
@@ -746,36 +819,48 @@ impl Shelf {
                 self.provider
             );
         }
-        let key = (self.provider, demotion.id);
+        let id = demotion.id.as_str();
+        let key = self.track_key(id);
         // the decision and the removal hold the lock a claim takes, so a download that claims the
         // file either keeps it or finds it gone; the lock order is demoting, then wanted
         let mut demoting = self.vault.demoting();
+        if demoting.get(&key) == Some(&REVOKED) {
+            // no longer served while it moved: neither the download nor its copy stays
+            self.discard(id);
+            if let Ok(Some(variant)) = &demoted {
+                self.forget_cached(id, variant);
+            }
+            return;
+        }
         if demoting.get(&key) != Some(&demotion.ticket) {
             return;
         }
         demoting.remove(&key);
         // downloaded again while it moved: the download stays
-        if !self.is_wanted(&key.1) {
-            self.discard(&key.1);
+        if !self.is_wanted(id) {
+            self.discard(id);
         }
     }
 
+    /// Copies the download `demotion` names into the cache, and says which variant it copied
+    /// it under, if any.
     fn move_to_cache(
         &self,
         demotion: &Demotion,
         variant: impl FnOnce(&[u8]) -> Option<String>,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         let id = demotion.id.as_str();
         let caching = self.vault.caching.load(Ordering::Relaxed);
         let Some(prk) = self.vault.keys.get().filter(|_| caching && !self.plain) else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(kept) = self.find_in(prk, Place::Pinned, id, "") else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(variant) = variant(&kept.facts) else {
-            return Ok(());
+            return Ok(None);
         };
+        let moved = variant.clone();
         let facts = kept.facts.clone();
         let mut pending = self
             .begin(Place::Cache, id, &variant, Box::new(move || Some(facts)))?
@@ -784,7 +869,7 @@ impl Shelf {
         pending.purged = demotion.purged.context("the vault was locked")?;
         copy(kept, pending)?;
         log::debug!("vault: moved a {} download to the cache", self.provider);
-        Ok(())
+        Ok(Some(moved))
     }
 
     /// Whether a whole cached copy of track `id` as `variant` describes it is on disk, while
@@ -827,9 +912,7 @@ impl Shelf {
 
     /// Whether track `id` is being downloaded, so what arrives for it goes to the downloads.
     pub fn is_wanted(&self, id: &str) -> bool {
-        self.vault
-            .wanted()
-            .contains_key(&(self.provider, id.to_owned()))
+        self.vault.wanted().contains_key(&self.track_key(id))
     }
 
     fn find_in(&self, prk: &hkdf::Prk, place: Place, id: &str, variant: &str) -> Option<Kept> {
@@ -1058,6 +1141,12 @@ impl Shelf {
             purged: cache.as_ref().map_or(0, |vault| vault.purged(&folder)),
             fence: folder,
             cache,
+            born: Some(Born {
+                shelf: self.clone(),
+                id: id.to_owned(),
+                generation: self.generation(id),
+                pinned: place == Place::Pinned,
+            }),
             path,
             name,
             file,
@@ -1087,11 +1176,17 @@ impl Shelf {
         let label = self
             .vault
             .wanted()
-            .get(&(self.provider, id.to_owned()))
+            .get(&self.track_key(id))
             .cloned()
             .flatten();
         Ok(Pending {
             cache: None,
+            born: Some(Born {
+                shelf: self.clone(),
+                id: id.to_owned(),
+                generation: self.generation(id),
+                pinned: true,
+            }),
             purged: 0,
             fence: PathBuf::new(),
             path: folder,
@@ -1355,6 +1450,9 @@ impl<S: Source> Source for Recording<S> {
 struct Pending {
     /// The vault whose cache the entry counts against, or `None` for a download.
     cache: Option<Arc<Vault>>,
+    /// The track the entry is for, and the removals it began after, which it lands only while
+    /// no other has happened.
+    born: Option<Born>,
     /// The purge count of its cache folder when the entry began. A cache entry is dropped rather
     /// than kept once that folder was cleared since.
     purged: u64,
@@ -1377,6 +1475,16 @@ struct Pending {
     written: u64,
     /// The most one entry may take before it is given up on.
     ceiling: u64,
+}
+
+/// The track an entry is written for, as it was when the entry began.
+struct Born {
+    shelf: Shelf,
+    id: String,
+    /// The track's [`Vault::generations`] count when the entry began.
+    generation: u64,
+    /// Whether the entry is a download, which also has to still be the track's.
+    pinned: bool,
 }
 
 /// What a plain download needs beyond what every entry has.
@@ -1434,8 +1542,9 @@ impl Pending {
             .take()
             .and_then(|facts| facts())
             .context("the provider cannot vouch for the whole track")?;
+        let born = self.born.take();
         if let Some(plain) = self.plain.take() {
-            return self.commit_plain(plain, told);
+            return self.commit_plain(plain, told, born);
         }
         let length = self.written - SALT as u64;
         self.seal(Block::Last)?;
@@ -1463,10 +1572,36 @@ impl Pending {
         {
             bail!("the cache was cleared while the track arrived");
         }
+        // a download lands only while it is still the track's, and any entry only while its
+        // track was not removed since it began; the lock is held until it is in place
+        let mut cached = None;
+        let landing = match &born {
+            Some(born) if born.pinned => Some(
+                born.shelf
+                    .landing(&born.id, born.generation)
+                    .context("the download was removed while it arrived")?,
+            ),
+            Some(born) => {
+                let generations = born.shelf.vault.generations();
+                if generations
+                    .get(&born.shelf.track_key(&born.id))
+                    .copied()
+                    .unwrap_or(0)
+                    != born.generation
+                {
+                    bail!("the track was removed while it arrived");
+                }
+                cached = Some(generations);
+                None
+            }
+            None => None,
+        };
         self.file
             .persist(&self.path)
             .map_err(io::Error::from)
             .context("cannot move the entry into place")?;
+        drop(landing);
+        drop(cached);
         drop(purges);
         log::debug!(
             "vault: kept a track, {:.1} MiB",
@@ -1480,8 +1615,17 @@ impl Pending {
 
     /// Moves a plain download into place under a free name after its label, then writes the
     /// index that finds it, and removes any older file the index named.
-    fn commit_plain(mut self, plain: Plain, told: Vec<u8>) -> Result<()> {
+    fn commit_plain(mut self, plain: Plain, told: Vec<u8>, born: Option<Born>) -> Result<()> {
         self.file.flush()?;
+        // the download lands only while it is still the track's, held until its index names it
+        let landing = match &born {
+            Some(born) => Some(
+                born.shelf
+                    .landing(&born.id, born.generation)
+                    .context("the download was removed while it arrived")?,
+            ),
+            None => None,
+        };
         let stem = plain
             .label
             .map(|label| file_stem(&label))
@@ -1533,6 +1677,7 @@ impl Pending {
         if let Some(older) = older.filter(|older| *older != file_name && !older.contains('/')) {
             fs::remove_file(self.path.join(older)).ok();
         }
+        drop(landing);
         log::debug!(
             "vault: kept a plain download, {:.1} MiB",
             self.written as f64 / (1024.0 * 1024.0)

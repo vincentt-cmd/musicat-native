@@ -336,6 +336,9 @@ impl ranged::Renew for Renewal {
     }
 }
 
+/// Every tier Musicat serves, and so caches a copy under.
+const TIERS: [&str; 5] = [UPLOAD, "veryhigh", "high", "normal", "low"];
+
 /// The tier the media function knows a level by, after it is moved onto one Musicat serves.
 fn tier(quality: Quality) -> &'static str {
     match quality.within(QUALITIES) {
@@ -349,9 +352,7 @@ fn tier(quality: Quality) -> &'static str {
 
 /// The tier a kept copy names, when it is one Musicat serves.
 fn named(tier: &str) -> Option<&'static str> {
-    [UPLOAD, "veryhigh", "high", "normal", "low"]
-        .into_iter()
-        .find(|known| *known == tier)
+    TIERS.into_iter().find(|known| *known == tier)
 }
 
 /// A signed address without its query, which names the file in storage and not the signature.
@@ -397,6 +398,10 @@ impl Fetch for Musicat {
     }
 
     /// A removed download stays in the cache at the tier it was downloaded at.
+    fn variants(&self) -> Vec<String> {
+        TIERS.iter().map(|tier| (*tier).to_owned()).collect()
+    }
+
     fn kept_variant(&self, facts: &[u8]) -> Option<String> {
         serde_json::from_slice::<Facts>(facts).ok()?.tier
     }
