@@ -4068,13 +4068,16 @@ impl Playback {
         self.remove(cx, move || vault.forget_downloads());
     }
 
-    /// Removes every cached track, downloads aside, and measures the vault again after.
+    /// Removes every cached track and every kept artist page, downloads aside, and measures the
+    /// vault again after.
     pub fn clear_cache(&mut self, cx: &mut Context<Self>) {
         let vault = self.vault.clone();
         let pages = crate::kept_pages::forget(None);
+        let artist_pages = crate::artist_cache::forget(None);
         self.remove(cx, move || {
             vault.forget();
             pages();
+            artist_pages();
         });
     }
 

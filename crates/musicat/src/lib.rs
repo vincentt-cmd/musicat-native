@@ -3,6 +3,7 @@
 //! way Musicat Desktop does and changes nothing there.
 
 mod account;
+mod artists;
 pub(crate) mod auth;
 mod client;
 mod collection;
@@ -19,8 +20,8 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 use music::features::{
-    AccountSecurity, Downloads, Invites, LibrarySharing, LibraryUploads, OutsideInPlaylists,
-    PlaylistOrder, WholeAnswers,
+    AccountSecurity, ArtistProfiles, Downloads, Invites, LibrarySharing, LibraryUploads,
+    OutsideInPlaylists, PlaylistOrder, WholeAnswers,
 };
 use music::{
     Catalog, Features, MediaKind, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
@@ -178,6 +179,7 @@ fn session(client: MusicatClient, profile: music::UserProfile) -> ProviderSessio
             .with::<dyn PlaylistOrder>(Arc::new(client.clone()))
             .with::<dyn OutsideInPlaylists>(Arc::new(client.clone()))
             .with::<dyn AccountSecurity>(Arc::new(client.clone()))
+            .with::<dyn ArtistProfiles>(Arc::new(client.clone()))
             .with::<dyn music::features::Radio>(Arc::new(radio::MusicatRadio::new(client.clone())))
             .with_if::<dyn LibraryUploads>(client.owner(), || Arc::new(uploads))
             .with_if::<dyn LibrarySharing>(client.owner(), || Arc::new(sharing))

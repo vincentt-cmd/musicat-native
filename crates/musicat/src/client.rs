@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -7,9 +7,9 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::vault::Shelf;
 use music::{
-    Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, HomeFeed, ItemId, MediaKind, MusicApi,
-    Playlist, PlaylistDetail, ReleaseDate, SavedArtist, SignInFailure, SignInProblem, Track,
-    TrackId, UserProfile,
+    Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, ArtistRef, HomeFeed, ItemId,
+    MediaKind, MusicApi, Playlist, PlaylistDetail, ReleaseDate, SavedArtist, SignInFailure,
+    SignInProblem, Track, TrackId, UserProfile,
 };
 use reqwest::header::AUTHORIZATION;
 use reqwest::{Method, StatusCode};
@@ -24,6 +24,8 @@ pub(crate) const APIKEY: &str = "apikey";
 /// account read for the tracks it may see.
 pub(crate) const COLUMNS: &str = "id,title,artist,album_artist,album,track_no,disc_no,duration,format,\
                        lossless,sample_rate,bit_depth,bitrate,explicit,year,created_at";
+/// The artist credits a track row embeds, which a project with artist profiles keeps.
+const CREDITS: &str = "track_artists(role,position,artist_id,credited_as)";
 /// How many rows one listing request asks for, the page Musicat Desktop reads by.
 const PAGE: usize = 1000;
 /// How many ids one lookup of tracks by id sends, which keeps its address well under any limit.
@@ -32,12 +34,24 @@ const BY_ID: usize = 100;
 const LISTING_AGE: Duration = Duration::from_secs(60);
 /// How long before an access token runs out it is swapped for a fresh one.
 const TOKEN_MARGIN: i64 = 60;
-/// What an album or artist id starts with. Musicat keeps neither as a row, so both are made
-/// from the names its tracks carry.
+/// What an album id starts with. Musicat keeps no album rows, so an album is made from the
+/// names its tracks carry.
 const ALBUM: &str = "al:";
-const ARTIST: &str = "ar:";
-/// What parts the artist from the album in an album id.
-const PART: char = '\u{1f}';
+/// What the id of an artist starts with on a project without artist profiles, ahead of the
+/// name its tracks credit.
+pub(crate) const ARTIST: &str = "ar:";
+/// What the id of an artist Musicat keeps a profile of starts with, ahead of the profile's
+/// stable id, which outlives renames, splits and corrections.
+pub(crate) const PROFILE: &str = "ma:";
+/// What the id of an artist of another service starts with, ahead of the service, its own id
+/// for the artist (empty when it gave none) and the name, parted by [`PART`].
+pub(crate) const OUTSIDE: &str = "ox:";
+/// What parts the pieces of an album id or an outside artist id.
+pub(crate) const PART: char = '\u{1f}';
+/// Whether the project keeps artist credits: not asked yet, yes, or no.
+const CREDITS_UNKNOWN: u8 = 0;
+const CREDITS_KEPT: u8 = 1;
+const CREDITS_NONE: u8 = 2;
 
 /// The sessions open in this process, by account slug, so the library, playback and lyrics of
 /// one account share one pair of tokens. A refresh token works once, so two holders refreshing
@@ -73,6 +87,8 @@ struct Shared {
     shelf: Mutex<Option<Shelf>>,
     /// Set as the account signs out, after which nothing more of it is kept.
     left: AtomicBool,
+    /// Whether the project keeps artist credits, asked once a session.
+    credits: AtomicU8,
 }
 
 /// The media function served no address for a track, because it is gone or this account may no
@@ -109,6 +125,19 @@ pub(crate) struct Row {
     year: Option<f64>,
     /// When the song was uploaded, as Supabase writes the time.
     pub created_at: Option<String>,
+    /// Who the song is credited to, by artist profile, on a project that keeps profiles.
+    track_artists: Vec<Credit>,
+}
+
+/// One artist credit of a track: the role (`primary` for the track's artist, `album` for the
+/// album's), its place among credits of the role, the profile and the name the song carried.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Credit {
+    role: String,
+    position: i32,
+    pub artist_id: String,
+    pub credited_as: String,
 }
 
 /// Where one track plays from, as the media function's `play-batch` answers. Both addresses are
@@ -244,6 +273,7 @@ impl MusicatClient {
             owner: AtomicBool::new(false),
             shelf: Mutex::new(None),
             left: AtomicBool::new(false),
+            credits: AtomicU8::new(CREDITS_UNKNOWN),
         }));
         open.retain(|(held, _)| held != slug);
         open.push((slug.to_owned(), client.clone()));
@@ -500,10 +530,19 @@ impl MusicatClient {
     /// Calls the `media` function with `body`, the one endpoint Musicat's clients ask for
     /// links and lyrics.
     pub(crate) async fn media(&self, body: serde_json::Value) -> Result<reqwest::Response> {
+        self.function("media", body).await
+    }
+
+    /// Calls the project's edge function `name` with `body`, as this account.
+    pub(crate) async fn function(
+        &self,
+        name: &str,
+        body: serde_json::Value,
+    ) -> Result<reqwest::Response> {
         let token = self.token().await?;
         self.0
             .http
-            .post(format!("{}/functions/v1/media", self.0.server))
+            .post(format!("{}/functions/v1/{name}", self.0.server))
             .header(APIKEY, &self.0.key)
             .header(AUTHORIZATION, format!("Bearer {token}"))
             .json(&body)
@@ -556,13 +595,14 @@ impl MusicatClient {
         {
             return Ok(rows);
         }
+        let columns = self.columns().await;
         let mut rows: Vec<Row> = Vec::new();
         loop {
             let page: Vec<Row> = self
                 .rows(
                     "tracks",
                     &[
-                        ("select", COLUMNS.to_owned()),
+                        ("select", columns.clone()),
                         ("order", "id.asc".to_owned()),
                         ("offset", rows.len().to_string()),
                         ("limit", PAGE.to_string()),
@@ -584,6 +624,49 @@ impl MusicatClient {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), rows.clone()));
         Ok(rows)
+    }
+
+    /// The columns a track row is read with: [`COLUMNS`], and the artist credits when the
+    /// project keeps them. Whether it does is asked once a session; a project without the table,
+    /// or one that forbids reading it, has none, while an unreachable or busy one is asked again
+    /// next time.
+    pub(crate) async fn columns(&self) -> String {
+        let kept = match self.0.credits.load(Ordering::Relaxed) {
+            CREDITS_KEPT => true,
+            CREDITS_NONE => false,
+            _ => {
+                let asked = self
+                    .rows::<serde_json::Value>(
+                        "track_artists",
+                        &[
+                            ("select", "artist_id".to_owned()),
+                            ("limit", "1".to_owned()),
+                        ],
+                    )
+                    .await;
+                match asked {
+                    Ok(_) => {
+                        self.0.credits.store(CREDITS_KEPT, Ordering::Relaxed);
+                        true
+                    }
+                    Err(error)
+                        if Refused::of(&error)
+                            .is_some_and(|refused| refused.missing() || refused.forbidden()) =>
+                    {
+                        self.0.credits.store(CREDITS_NONE, Ordering::Relaxed);
+                        false
+                    }
+                    Err(error) => {
+                        log::warn!("musicat: cannot ask for artist credits: {error:#}");
+                        false
+                    }
+                }
+            }
+        };
+        match kept {
+            true => format!("{COLUMNS},{CREDITS}"),
+            false => COLUMNS.to_owned(),
+        }
     }
 
     /// Drops the last listing, so the next one reads a song added since.
@@ -610,7 +693,7 @@ impl MusicatClient {
         let found: Vec<Row> = self
             .rows(
                 "tracks",
-                &[("select", COLUMNS.to_owned()), ("id", format!("eq.{id}"))],
+                &[("select", self.columns().await), ("id", format!("eq.{id}"))],
             )
             .await?;
         found
@@ -621,22 +704,36 @@ impl MusicatClient {
 
     /// The public cover of a track, which the `cover` function serves for shared tracks without
     /// a token, so the address stays the same from one launch to the next.
-    fn cover(&self, id: &str) -> String {
+    pub(crate) fn cover(&self, id: &str) -> String {
         format!("{}/functions/v1/cover?id={id}", self.0.server)
     }
 
     pub(crate) fn track_of(&self, row: &Row) -> Track {
         let artist = row.artist.clone().unwrap_or_default();
         let album_artist = row.album_artist();
+        // The artist link opens the song's own artist, so a compilation's song does not open
+        // "Various Artists". A credit that starts with the album artist, as "A feat. B" on A's
+        // album does, opens the album artist, whose page holds the song.
+        let page = match artist
+            .to_lowercase()
+            .starts_with(&album_artist.to_lowercase())
+        {
+            true => album_artist.clone(),
+            false => artist.clone(),
+        };
         Track {
             id: Some(TrackId::Provider(row.id.clone())),
             name: row.title.clone().unwrap_or_default(),
             playable: true,
-            artist_refs: vec![ArtistRef {
-                name: artist.clone(),
-                id: Some(ItemId::provider(format!("{ARTIST}{album_artist}"))),
-                channel: false,
-            }]
+            artist_refs: match row.credited("primary").as_slice() {
+                [] => vec![ArtistRef {
+                    name: artist.clone(),
+                    id: (!page.trim().is_empty())
+                        .then(|| ItemId::provider(format!("{ARTIST}{page}"))),
+                    channel: false,
+                }],
+                credits => credits.iter().map(|credit| credit.artist_ref()).collect(),
+            }
             .into(),
             artists: artist.into(),
             album: row.album.clone().unwrap_or_default().into(),
@@ -665,11 +762,14 @@ impl MusicatClient {
                     albums.push(Album {
                         id,
                         name: row.album.clone().unwrap_or_default(),
-                        artist_refs: vec![ArtistRef {
-                            name: artist.clone(),
-                            id: Some(ItemId::provider(format!("{ARTIST}{artist}"))),
-                            channel: false,
-                        }],
+                        artist_refs: match row.credited("album").as_slice() {
+                            [] => vec![ArtistRef {
+                                name: artist.clone(),
+                                id: Some(ItemId::provider(format!("{ARTIST}{artist}"))),
+                                channel: false,
+                            }],
+                            credits => credits.iter().map(|credit| credit.artist_ref()).collect(),
+                        },
                         artists: artist,
                         cover: Some(self.cover(&row.id)),
                         cover_large: Some(self.cover(&row.id)),
@@ -699,7 +799,51 @@ impl MusicatClient {
     }
 }
 
+impl Credit {
+    pub(crate) fn artist_ref(&self) -> ArtistRef {
+        ArtistRef {
+            name: self.credited_as.clone(),
+            id: Some(ItemId::provider(format!("{PROFILE}{}", self.artist_id))),
+            channel: false,
+        }
+    }
+}
+
 impl Row {
+    /// The track's own artist as the row names it.
+    pub(crate) fn artist(&self) -> Option<&str> {
+        self.artist.as_deref()
+    }
+
+    /// The credits of `role`, in their order.
+    pub(crate) fn credited(&self, role: &str) -> Vec<&Credit> {
+        let mut credits: Vec<&Credit> = self
+            .track_artists
+            .iter()
+            .filter(|credit| credit.role == role && !credit.artist_id.is_empty())
+            .collect();
+        credits.sort_by_key(|credit| credit.position);
+        credits
+    }
+
+    /// Whether any credit of the row names the profile `artist_id`.
+    pub(crate) fn credits(&self, artist_id: &str) -> bool {
+        self.track_artists
+            .iter()
+            .any(|credit| credit.artist_id == artist_id)
+    }
+
+    /// The name the row credits the profile `artist_id` by, the track's own credit first.
+    pub(crate) fn credited_name(&self, artist_id: &str) -> Option<&str> {
+        let mut credits: Vec<&Credit> = self
+            .track_artists
+            .iter()
+            .filter(|credit| credit.artist_id == artist_id)
+            .collect();
+        credits.sort_by_key(|credit| (credit.role != "primary", credit.position));
+        credits.first().map(|credit| credit.credited_as.as_str())
+    }
+
     pub(crate) fn length(&self) -> Option<Duration> {
         self.duration
             .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
@@ -708,7 +852,7 @@ impl Row {
 
     /// Who the album is credited to, which is the track's own artist when the row names no
     /// album artist.
-    fn album_artist(&self) -> String {
+    pub(crate) fn album_artist(&self) -> String {
         self.album_artist
             .clone()
             .filter(|name| !name.trim().is_empty())
@@ -791,27 +935,11 @@ impl MusicApi for MusicatClient {
     }
 
     async fn artist(&self, artist_id: &str) -> Result<Artist> {
-        let name = artist_id.strip_prefix(ARTIST).unwrap_or(artist_id);
-        let rows = self.listing().await?;
-        let theirs: Vec<Row> = rows
-            .iter()
-            .filter(|row| row.album_artist() == name || row.artist.as_deref() == Some(name))
-            .cloned()
-            .collect();
-        if theirs.is_empty() {
-            anyhow::bail!("musicat has no artist {name}");
-        }
-        Ok(Artist {
-            name: name.to_owned(),
-            cover_large: theirs.first().map(|row| self.cover(&row.id)),
-            banner: None,
-            biography: None,
-            monthly_listeners: None,
-            followers: None,
-            top_tracks: theirs.iter().map(|row| self.track_of(row)).collect(),
-            albums: self.albums_of(&theirs),
-            upcoming_release: None,
-        })
+        self.artist_page(artist_id).await
+    }
+
+    async fn artist_catalogue(&self, artist_id: &str, _known: &[Track]) -> Result<ArtistCatalogue> {
+        self.artist_rest(artist_id).await
     }
 
     async fn artist_profile(&self, artist_id: &str) -> Result<ArtistProfile> {
@@ -936,12 +1064,21 @@ impl MusicApi for MusicatClient {
         let rows = self.listing().await?;
         let mut artists: Vec<SavedArtist> = Vec::new();
         for row in rows.iter() {
-            let name = row.album_artist();
-            if name.is_empty() || artists.iter().any(|artist| artist.name == name) {
+            let (id, name) = match row.credited("album").first() {
+                Some(credit) => (
+                    ItemId::provider(format!("{PROFILE}{}", credit.artist_id)),
+                    credit.credited_as.clone(),
+                ),
+                None => {
+                    let name = row.album_artist();
+                    (ItemId::provider(format!("{ARTIST}{name}")), name)
+                }
+            };
+            if name.is_empty() || artists.iter().any(|artist| artist.id == id) {
                 continue;
             }
             artists.push(SavedArtist {
-                id: ItemId::provider(format!("{ARTIST}{name}")),
+                id,
                 name,
                 cover: Some(self.cover(&row.id)),
                 added_at: None,

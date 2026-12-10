@@ -477,6 +477,7 @@ impl MusicApi for LocalClient {
             cover_large: artist.cover,
             banner: scanned.banners.get(artist_id).cloned(),
             biography: None,
+            biography_credit: None,
             monthly_listeners: None,
             followers: None,
             top_tracks: scanned

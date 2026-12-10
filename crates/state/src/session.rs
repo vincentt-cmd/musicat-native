@@ -1514,12 +1514,22 @@ impl Session {
             .active
             .filter(|_| !self.local_only)
             .and_then(|_| self.features.get::<dyn AccountSecurity>());
-        // the account's kept pages go with it, whichever screens this run opened and whether it
-        // was signed in, signing back in or offline: what is asked for from now on is turned
-        // away at once, and the rows leave the disk off the main thread
+        // the account's kept pages and artist pages go with it, whichever screens this run
+        // opened and whether it was signed in, signing back in or offline: what is asked for
+        // from now on is turned away at once, and the rows leave the disk off the main thread
         let pages = crate::kept_pages::forget_account(self);
+        let artist_pages = match self.local_only {
+            true => None,
+            false => self.provider_slug().zip(self.saved_account()),
+        }
+        .map(|(provider, account)| {
+            crate::artist_cache::forget(Some(crate::artist_cache::Scope::of(provider, &account)))
+        });
         self.leave(cx);
         if let Some(forget) = pages {
+            drop(self.io.spawn_blocking(forget));
+        }
+        if let Some(forget) = artist_pages {
             drop(self.io.spawn_blocking(forget));
         }
         let Some(account) = account else {

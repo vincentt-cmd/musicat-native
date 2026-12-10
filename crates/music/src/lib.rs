@@ -1464,8 +1464,9 @@ pub trait MusicProvider: Send + Sync {
     }
 
     /// The provider's public catalog, searched with no account and keeping nothing on disk, so
-    /// it can be asked beside another provider's session. Only `search` and `share_url` are
-    /// asked of it. Only a provider with a public catalog answers.
+    /// it can be asked beside another provider's session. Only `search`, `share_url` and, for
+    /// the page of an artist of one of its songs, `artist` are asked of it. Only a provider with
+    /// a public catalog answers.
     fn catalog(&self) -> Option<Arc<dyn MusicApi>> {
         None
     }
