@@ -158,7 +158,7 @@ impl Styled for Banner {
 }
 
 impl RenderOnce for Banner {
-    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let overrides = std::mem::take(self.base.style());
         let (height, hero) = (self.height, self.hero);
         let theme = cx.theme();
@@ -192,7 +192,7 @@ impl RenderOnce for Banner {
         let layers = match picture.washed.is_some() && !effects() {
             true => Vec::new(),
             false => {
-                let mut layers = picture.layers(width, height, hero, window, cx);
+                let mut layers = picture.layers(width, height, hero);
                 layers.push(shade.into_any_element());
                 layers
             }
@@ -212,14 +212,7 @@ impl Picture {
     /// The copies of the picture a banner `width` by `height` lays down, sharp with blurs
     /// stepping in below `hero`, or washed down to its colours from a square decode at `washed`.
     /// The steps and the copy spread under the sharp picture come only with blurs on.
-    fn layers(
-        self,
-        width: Pixels,
-        height: Pixels,
-        hero: Pixels,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Vec<AnyElement> {
+    fn layers(self, width: Pixels, height: Pixels, hero: Pixels) -> Vec<AnyElement> {
         let Self {
             url,
             washed,
@@ -254,13 +247,20 @@ impl Picture {
         if let Some(sample) = washed {
             // The wash is a square copy at the hero cover's decode, centred and cropped to the
             // picture's box the way the wide picture would be, so the blur only covers that box.
-            // Under a blur this heavy no detail of a larger decode would show.
-            let shown = match preview {
-                Some(preview) if !Artwork::decoded(&url, sample, window, cx) => preview,
-                _ => url.clone(),
-            };
+            // Under a blur this heavy no detail of a larger decode would show. The preview lies
+            // beneath, so it shows while the picture loads and stays if the picture fails, as
+            // the hero's cover does.
             let (wide, high) = (across + bleed * 2., tall + bleed * 2.);
             let edge = wide.max(high);
+            let cover = |url: String| {
+                Artwork::new(Some(url))
+                    .size(edge)
+                    .sampled_at(sample)
+                    .overlay()
+                    .absolute()
+                    .left((wide - edge) / 2.)
+                    .top((high - edge) / 2.)
+            };
             let washed = div()
                 .absolute()
                 .left(relative(0.5))
@@ -271,15 +271,8 @@ impl Picture {
                 .overflow_hidden()
                 .fade_sides(side, side)
                 .blur(WASH)
-                .child(
-                    Artwork::new(Some(shown))
-                        .size(edge)
-                        .sampled_at(sample)
-                        .overlay()
-                        .absolute()
-                        .left((wide - edge) / 2.)
-                        .top((high - edge) / 2.),
-                );
+                .children(preview.map(cover))
+                .child(cover(url));
             return vec![washed.into_any_element()];
         }
         let effects = effects();
