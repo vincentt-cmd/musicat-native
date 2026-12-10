@@ -25,22 +25,24 @@ pub(crate) struct SheetTint {
     pub(crate) color: Hsla,
 }
 
-/// The tint laid for the frame being drawn.
+/// The tint the shown page laid when it last drew. A page reused from its cache lays nothing, so
+/// it is kept until that page draws again or another page is shown.
 #[derive(Default)]
 struct Tinted(Option<SheetTint>);
 
 impl Global for Tinted {}
 
 impl SheetTint {
-    /// Asks the sheet to paint this tint in the frame being drawn. Call it from prepaint, which
-    /// runs before the sheet paints. A frame that lays none paints the plain page colour.
+    /// Asks the sheet to paint this tint under the page drawing it. Call it from prepaint, which
+    /// runs after every page has cleared it and before the sheet paints. A page that draws
+    /// without laying one shows the plain page colour.
     pub(crate) fn lay(self, cx: &mut App) {
         cx.set_global(Tinted(Some(self)));
     }
 
-    /// Forgets the tint of the last frame. The workspace calls it as it renders, before any page
-    /// inside it prepaints, so a tint laid under a sheet that was hidden, or by a page since left,
-    /// never reaches a later frame.
+    /// Forgets the tint laid so far. A page calls it as it renders, before anything in it
+    /// prepaints, and the workspace when it shows another page, so a tint outlives neither the
+    /// page that laid it nor a frame in which that page drew without it.
     pub(crate) fn clear(cx: &mut App) {
         if cx
             .try_global::<Tinted>()
@@ -50,20 +52,19 @@ impl SheetTint {
         }
     }
 
-    /// The tint laid for this frame, forgotten once read.
-    fn take(cx: &mut App) -> Option<Self> {
-        cx.try_global::<Tinted>()?;
-        cx.global_mut::<Tinted>().0.take()
+    /// The tint the shown page laid, if any.
+    fn laid(cx: &App) -> Option<Self> {
+        cx.try_global::<Tinted>()?.0
     }
 }
 
-/// The sheet's own fill in `page`, rounded at `corners`, with the tint a page laid this frame
+/// The sheet's own fill in `page`, rounded at `corners`, with the tint the shown page laid
 /// faded into it from the top. Lay it as the sheet's first child, filling it.
 pub(crate) fn sheet_fill(page: Hsla, corners: Corners<Pixels>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, cx| {
-            let background = match SheetTint::take(cx) {
+            let background = match SheetTint::laid(cx) {
                 Some(tint) if bounds.size.height > Pixels::ZERO => {
                     let height = bounds.size.height;
                     let from = (tint.top - bounds.top()) / height;

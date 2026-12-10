@@ -203,6 +203,7 @@ impl Workspace {
     pub fn set_content(&mut self, content: AnyView, cached: bool, cx: &mut Context<Self>) {
         self.content = content;
         self.cached = cached;
+        SheetTint::clear(cx);
         cx.notify();
     }
 
@@ -278,7 +279,6 @@ impl Shell for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        SheetTint::clear(cx);
         let reserved = self.sidebar_right.read(cx).reserved_width();
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.adapt(reserved, window, cx));
