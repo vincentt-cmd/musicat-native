@@ -37,9 +37,9 @@ const ENTRY_BYTES: usize = 4 * 1024 * 1024;
 /// Moves on every time pages are dropped, so a write asked for before that is turned away.
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 /// Held across every write and drop, so a write that passed its checks lands before a drop that
-/// comes after it. It holds, for each page dropped on its own this run, when it was dropped, so a
-/// write through a handle made before that is turned away.
-static WRITES: Mutex<Option<HashMap<String, Dropped>>> = Mutex::new(None);
+/// comes after it. It holds the drops whose rows may still be on disk, so neither an older copy
+/// is read nor a newer write is erased by them.
+static WRITES: Mutex<Option<Fences>> = Mutex::new(None);
 /// Counts handles and single drops, so each can be told to come before or after the other.
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
@@ -53,6 +53,23 @@ pub(crate) struct Kept {
     epoch: u64,
     /// When the handle was made, against the serial a drop of its page was made at.
     made: u64,
+}
+
+/// What has been dropped this run, as `WRITES` holds it.
+#[derive(Default)]
+struct Fences {
+    /// For each page dropped on its own, when it was dropped, so a write through a handle made
+    /// before that is turned away.
+    dropped: HashMap<String, Dropped>,
+    /// The drops of an account's pages, or of every page, whose rows may still be on disk.
+    purges: Vec<Purge>,
+}
+
+/// A drop of every page under `prefixes` not yet done on disk. Until it is, no page under them
+/// is read, and the first write to one does it first, so the drop that follows never erases it.
+struct Purge {
+    id: u64,
+    prefixes: Vec<String>,
 }
 
 /// A page dropped on its own this run: the serial it was dropped at, and whether its row has left
@@ -126,10 +143,10 @@ impl Kept {
 
     /// [`current`](Self::current) against the drops of single pages, for a caller that already
     /// holds them.
-    fn current_in(&self, dropped: &Option<HashMap<String, Dropped>>) -> bool {
-        let gone = dropped
+    fn current_in(&self, fences: &Option<Fences>) -> bool {
+        let gone = fences
             .as_ref()
-            .and_then(|dropped| dropped.get(&self.key))
+            .and_then(|fences| fences.dropped.get(&self.key))
             .is_some_and(|dropped| dropped.at > self.made);
         EPOCH.load(Ordering::SeqCst) == self.epoch && !gone
     }
@@ -173,6 +190,9 @@ impl Kept {
         if !self.current_in(&writing) {
             return;
         }
+        if !self.run_purges(&mut writing) {
+            return;
+        }
         self.remove_dropped(&mut writing);
         if text.len() > ENTRY_BYTES {
             self.drop_entry();
@@ -201,27 +221,45 @@ impl Kept {
             let at = SERIAL.fetch_add(1, Ordering::SeqCst);
             let dropped = Dropped { at, removed: false };
             writing
-                .get_or_insert_with(HashMap::new)
+                .get_or_insert_with(Fences::default)
+                .dropped
                 .insert(self.key.clone(), dropped);
         }
         move || self.remove_dropped(&mut writes())
     }
 
-    /// Whether the page was dropped and its row is still in sqlite, so reading it now could
-    /// bring back the copy that was dropped.
-    fn removing(&self, dropped: &Option<HashMap<String, Dropped>>) -> bool {
-        dropped
-            .as_ref()
-            .and_then(|dropped| dropped.get(&self.key))
-            .is_some_and(|dropped| !dropped.removed)
+    /// Whether the page was dropped, on its own or with its account, and its row may still be
+    /// in sqlite, so reading it now could bring back the copy that was dropped.
+    fn removing(&self, fences: &Option<Fences>) -> bool {
+        let Some(fences) = fences else {
+            return false;
+        };
+        let alone = fences
+            .dropped
+            .get(&self.key)
+            .is_some_and(|dropped| !dropped.removed);
+        alone || fences.purges.iter().any(|purge| purge.covers(&self.key))
+    }
+
+    /// Does every pending drop of the page's account or of every page now, ahead of a write,
+    /// so the drop never erases what is written after it. A drop that fails stays pending, and
+    /// the answer is false then, so the write is left out rather than erased by a later retry.
+    fn run_purges(&self, fences: &mut Option<Fences>) -> bool {
+        let Some(fences) = fences else {
+            return true;
+        };
+        fences
+            .purges
+            .retain(|purge| !(purge.covers(&self.key) && purge.run(&self.cache)));
+        !fences.purges.iter().any(|purge| purge.covers(&self.key))
     }
 
     /// Takes the row of a dropped page out of sqlite once, whichever of the drop and a newer
     /// write gets there first, so a row written after it is never erased.
-    fn remove_dropped(&self, dropped: &mut Option<HashMap<String, Dropped>>) {
-        let Some(entry) = dropped
+    fn remove_dropped(&self, fences: &mut Option<Fences>) {
+        let Some(entry) = fences
             .as_mut()
-            .and_then(|dropped| dropped.get_mut(&self.key))
+            .and_then(|fences| fences.dropped.get_mut(&self.key))
         else {
             return;
         };
@@ -250,19 +288,52 @@ impl Kept {
 /// `scope`, or of every page when it is `None`, to run off the main thread. Signing out passes
 /// the account's scope and clearing the cache passes `None`.
 pub(crate) fn forget(scope: Option<String>) -> impl FnOnce() + Send + 'static {
-    EPOCH.fetch_add(1, Ordering::SeqCst);
+    forget_in(Cache::standard(), scope)
+}
+
+/// [`forget`] for the pages kept in `cache`.
+fn forget_in(cache: Cache, scope: Option<String>) -> impl FnOnce() + Send + 'static {
+    let prefixes = match &scope {
+        Some(scope) => vec![format!("{HOME}{scope}"), format!("{PLAYLISTS}{scope}/")],
+        None => vec![HOME.to_owned(), PLAYLISTS.to_owned()],
+    };
+    let id = SERIAL.fetch_add(1, Ordering::SeqCst);
+    {
+        let mut writing = writes();
+        EPOCH.fetch_add(1, Ordering::SeqCst);
+        writing
+            .get_or_insert_with(Fences::default)
+            .purges
+            .push(Purge { id, prefixes });
+    }
     move || {
-        let cache = Cache::standard();
-        let _writing = writes();
-        let prefixes = match &scope {
-            Some(scope) => vec![format!("{HOME}{scope}"), format!("{PLAYLISTS}{scope}/")],
-            None => vec![HOME.to_owned(), PLAYLISTS.to_owned()],
+        let mut writing = writes();
+        let Some(fences) = writing.as_mut() else {
+            return;
         };
-        for prefix in prefixes {
-            if let Err(error) = cache.forget_exactly(&prefix) {
-                log::warn!("kept pages: cannot drop kept pages: {error:#}");
-            }
-        }
+        fences
+            .purges
+            .retain(|purge| !(purge.id == id && purge.run(&cache)));
+    }
+}
+
+impl Purge {
+    /// Whether the page filed under `key` goes with this drop.
+    fn covers(&self, key: &str) -> bool {
+        self.prefixes.iter().any(|prefix| key.starts_with(prefix))
+    }
+
+    /// Drops the pages from `cache`, answering whether every one went.
+    fn run(&self, cache: &Cache) -> bool {
+        self.prefixes
+            .iter()
+            .fold(true, |done, prefix| match cache.forget_exactly(prefix) {
+                Ok(()) => done,
+                Err(error) => {
+                    log::warn!("kept pages: cannot drop kept pages: {error:#}");
+                    false
+                }
+            })
     }
 }
 
@@ -277,7 +348,7 @@ fn scope(session: &Session) -> Option<String> {
     Some(format!("{provider}/{account}"))
 }
 
-fn writes() -> MutexGuard<'static, Option<HashMap<String, Dropped>>> {
+fn writes() -> MutexGuard<'static, Option<Fences>> {
     WRITES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
