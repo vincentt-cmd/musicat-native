@@ -128,6 +128,10 @@ impl Entry {
             true => !purge.run(),
             false => true,
         });
+        // a drop that failed stays pending and would erase this write when it is tried again
+        if writing.iter().any(|purge| purge.covers(&self.scope.name)) {
+            return;
+        }
         let kept = self.scope.cache.keep_artist_page(
             &self.key,
             &self.scope.name,
