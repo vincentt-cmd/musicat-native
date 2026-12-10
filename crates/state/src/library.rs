@@ -2675,6 +2675,19 @@ impl Library {
         self.hidden_local_tracks.contains(id)
     }
 
+    /// Whether this run's provider listed a part of `shelf` in full: the shelf is ready, the part
+    /// came whole, did not fail and no longer shows the last run's snapshot. Only then does a row
+    /// missing from it mean the provider no longer has it.
+    pub fn listed(&self, shelf: Shelf, part: LibraryPart) -> bool {
+        let held = self.held(shelf);
+        let LibraryState::Ready(ready) = &held.state else {
+            return false;
+        };
+        !held.awaited.contains(&part)
+            && !held.stale.contains(&part)
+            && !ready.problems.iter().any(|problem| problem.part == part)
+    }
+
     pub fn loading(&self, shelf: Shelf, part: LibraryPart) -> bool {
         let held = self.held(shelf);
         matches!(held.state, LibraryState::Loading) || held.awaited.contains(&part)
@@ -4776,6 +4789,17 @@ impl Library {
         playlists.retain(|known| known.id != playlist.id);
         playlists.push(playlist);
         cx.notify();
+    }
+
+    /// Takes out a listed playlist the provider answered is gone, as a deletion confirmed by
+    /// the provider does, without asking the provider anything. Says whether the library listed
+    /// it; one it does not list is left alone.
+    pub fn playlist_gone(&mut self, id: &ItemId, cx: &mut Context<Self>) -> bool {
+        if self.playlist(id).is_none() {
+            return false;
+        }
+        self.forget_playlist(id, cx);
+        true
     }
 
     /// Forgets a playlist on the shelf and in the pin snapshot, notifying listeners of its removal.
