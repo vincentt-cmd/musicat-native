@@ -24,6 +24,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The library owner can link an artist to their YouTube Music page by pasting its link, and the owner's own corrections still come first.
 - Artist pages you opened before show their profile at once, even after a restart, and refresh it in the background once it is a day old.
 - Artist pages no longer label where their biography and photo come from: the About dialog keeps the credits their licences ask for under Credits, with links to the source and the licence. The Wikipedia line at the end of YouTube Music biographies moves there too.
+- Remove songs you already played from the queue history.
 - Close a running Musicat from the command line with `quit`, which saves your queue and settings just like Quit in the app.
 - Settings → About shows the commit an installed Musicat build was made from beside its version, so two builds of the same version can be told apart.
 - Choose Musicat's streaming quality from the Streaming quality menu under Settings → Playback: Low, Normal, High or Very high (Opus at 32, 96, 160 or 320 kbps) to use less data, or Original, the file as uploaded, which stays the default. A song without a copy at your level plays the nearest one it has, or the original file.
@@ -96,6 +97,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When your Musicat library has no matches, the YouTube Music results under them in search now scroll smoothly with the mouse wheel, show a scrollbar and stay clear of the player bar.
 - On a window too short for it, the Musicat sign-in screen now scrolls smoothly with the mouse wheel and shows a scrollbar.
 - Screen readers name the sign-in screen's scrollbar and read its position.
+- Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.
+- The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
 - On Windows, the top of Settings no longer shows faint lines across it.
 - The window can be dragged by its top edge again while Settings, Profile or another dialog is open, and the window buttons keep working.
 - Musicat albums, artists and playlists you don't own no longer show a heart or a Save button that did nothing, until Musicat can save them.
