@@ -53,6 +53,9 @@ pub enum Request {
     Lyrics,
     /// Reads or changes whether the current track is a favorite. Stands for `sonora like`
     Like(Option<Switch>),
+    /// Closes the running Sonora the way its own Quit does, so it saves what it holds first.
+    /// Stands for `sonora quit`
+    Quit,
 }
 
 impl Request {

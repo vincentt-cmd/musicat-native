@@ -221,15 +221,31 @@ function Test-MusicatIsolation {
     [pscustomobject]@{ Verified = $true; Detail = "isolated $kind '$computer' as '$user', session $mine" }
 }
 
+function Get-MusicatPipeName {
+    <#
+    The instance pipe of a Musicat started with MUSICAT_INSTANCE=$Instance, by the rule of
+    crates/instance: unset is "dev" for a debug build and the person's own Musicat otherwise, and
+    "default" is the person's own. A name the app would refuse throws.
+    #>
+    param([string]$Instance, [switch]$DebugBuild)
+    $name = "$Instance".Trim()
+    if (-not $name) { $name = if ($DebugBuild) { 'dev' } else { 'default' } }
+    if ($name -eq 'default') { return 'musicat-prototype.sock' }
+    if ($name -cnotmatch '^[a-z0-9][a-z0-9-]{0,31}$') { throw "MUSICAT_INSTANCE='$Instance' is not an instance name Musicat accepts." }
+    "musicat-prototype-$name.sock"
+}
+
 function Connect-MusicatTest {
     <#
     Attaches to the already-running Musicat test instance with this process id and returns the
     handle every other helper takes. -IsolatedSession asks for UI Automation actions; each one
     runs only if Test-MusicatIsolation verifies the environment for this process right before it.
     IsolationVerified records the check at connect time and is never used to allow an action.
-    Refuses when the calling script names a forbidden API.
+    Refuses when the calling script names a forbidden API. -Instance is the MUSICAT_INSTANCE the
+    test instance was started with; left out, it is "dev" for a debug build and the person's own
+    Musicat for a release build, as the app decides. It picks the instance pipe.
     #>
-    param([Parameter(Mandatory)][int]$ProcessId, [switch]$IsolatedSession)
+    param([Parameter(Mandatory)][int]$ProcessId, [switch]$IsolatedSession, [string]$Instance)
     Assert-CallerIsSafe
     $proc = Get-Process -Id $ProcessId -ErrorAction Stop
     if ($proc.ProcessName -ne 'sonora') { throw "Pid $ProcessId is '$($proc.ProcessName)', not a Musicat (sonora) instance." }
@@ -237,9 +253,10 @@ function Connect-MusicatTest {
     $hwnd = [MusicatGui.Native]::AppWindowOf($ProcessId)
     if ($hwnd -eq [IntPtr]::Zero) { throw "Musicat pid $ProcessId has no visible main window (hidden to the tray?). Not showing it." }
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+    $pipeName = Get-MusicatPipeName -Instance $Instance -DebugBuild:($proc.Path -like '*\debug\*')
     [pscustomobject]@{
         PSTypeName = 'MusicatGui.Test'; ProcessId = $ProcessId; Hwnd = $hwnd; Root = $root
-        Class = [MusicatGui.Native]::ClassOf($hwnd); ExePath = $proc.Path
+        Class = [MusicatGui.Native]::ClassOf($hwnd); ExePath = $proc.Path; PipeName = $pipeName
         IsolationRequested = [bool]$IsolatedSession; IsolationVerified = $isolation.Verified; IsolationDetail = $isolation.Detail
     }
 }
@@ -341,6 +358,8 @@ function ConvertTo-MusicatRequest {
     param([Parameter(Mandatory)][string]$Command, [string[]]$Arguments = @())
     $arg = if ($Arguments.Count) { $Arguments[0] } else { $null }
     if ($Arguments.Count -gt 1) { return $null }
+    # quit closes the instance the way its own Quit does, so it saves the queue and settings
+    if ($Command -eq 'quit') { if ($null -eq $arg) { return [pscustomobject]@{ Body = '"quit"'; Changes = $true } } else { return $null } }
     $onOff = { param($v) if ($v -in 'on', 'off', 'toggle') { '"' + $v + '"' } }
     $body = switch ($Command) {
         'current' { if ($null -eq $arg) { '"current-track"' } }
@@ -425,7 +444,8 @@ function Invoke-MusicatCli {
     $request = ConvertTo-MusicatRequest -Command $Command -Arguments $Arguments
     if (-not $request) { return & $out 'Blocked' "'$label' is not a command the pid-checked pipe client speaks; nothing sent" $null 0 }
     if ($request.Changes -and -not $Verify) { throw "'$label' changes app state; pass -Verify to check the result." }
-    if (-not $PipeName) { $PipeName = if ($Test.ExePath -like '*\debug\*') { 'musicat-prototype-dev.sock' } else { 'musicat-prototype.sock' } }
+    if (-not $PipeName) { $PipeName = $Test.PipeName }
+    if ($Command -eq 'quit' -and $PipeName -eq (Get-MusicatPipeName -Instance default)) { return & $out 'Blocked' "quit is only sent to a named test instance, never to the person's own Musicat; nothing sent" $null 0 }
     Assert-NotForeground $Test "before $label"
     $sent = Send-MusicatPipeRequest -PipeName $PipeName -ExpectedPid $Test.ProcessId -Body $request.Body
     if ($sent.Status -ne 'Sent') { return & $out $sent.Status $sent.Detail $null $sent.ServerPid }
@@ -474,5 +494,5 @@ function Save-MusicatScreenshot {
     [pscustomobject]@{ Status = 'Unavailable'; Method = $null; Detail = $why }
 }
 
-Export-ModuleMember -Function Connect-MusicatTest, Find-MusicatElement,
+Export-ModuleMember -Function Connect-MusicatTest, Get-MusicatPipeName, Find-MusicatElement,
     Invoke-MusicatAction, Invoke-MusicatCli, ConvertTo-MusicatRequest, Send-MusicatPipeRequest, Save-MusicatScreenshot, Test-MusicatIsolation, Test-GuiSafetyText, Test-GuiSafetyFile, Get-ForegroundProcessId

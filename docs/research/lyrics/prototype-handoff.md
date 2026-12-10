@@ -9,6 +9,23 @@ December 6, 2026. This snapshot records the latest reported local results and th
 - The local Postgres worker found lyrics with Desktop closed, coalesced requests for the same track, recovered after a lease expired, preserved an owner correction, and kept current lyrics during provider failures.
 - Live Musicat still needs a backend path that stores and serves TTML. The renderer change and prototype were reported local and unpublished.
 
+## Verification note, December 7, 2026: saved TTML end to end
+
+Status: **verified on the local stack** (`musicat-lyrics-prototype/local-backend/real-stack.mjs`, real local Deno and PostgREST) with music-app's unmerged `lyrics-candidates` branch. Not verified in production. No code change was needed.
+
+- Commits tested: musicat-native `234bf22a1fd9fd7ae74e84107ed44df7cd242e1c` (`origin/main`, built unchanged into a test copy with its own profile) and music-app `cc618b8f421c0d471244bcb1194e0d308cf39b3f` (`lyrics-candidates`).
+- Track: the local upload `8e657781-a3e4-4432-919a-ea9ded1b681a`, *Cowboys and Angels - Remastered* (434.7 s). Its chosen candidate is lrc.red TTML, syllable-timed, verdict `exact`, chosen by the worker.
+- Path traced: the `media` function's `lyrics` action reads the `track_lyrics` choice, then `lyrics_candidates.raw`. `crates/musicat/src/lyrics.rs` asks with `v: 2` and parses `format: "ttml"` with `lyrics::ttml::parse`, which keeps every `begin` and `end`. `lrc::normalize` fills only missing ends. The lyrics panel fills each word to its own `end` (`crates/views/src/chrome/aside.rs`).
+- v2 answer, read as the local listener: `status: "ready"`, `format: "ttml"`, `timing: "syllable"`, source lrc.red. The text equals the stored candidate byte for byte (20,210 characters, 378 `begin` and 378 `end` attributes).
+- Legacy answer (no `v`, what the Tauri client in music-app `src/lib/cloud.ts` reads): only the keys `lyrics` and `source`. `lyrics` is a 49-line LRC string with no TTML, and `source` is `lrcred`.
+- Native read, windowless `crates/musicat/examples/flow.rs` with a seek to 150 s: the seek took 1 ms; the lyrics arrived as synced TTML, 49 lines all with word times, in 21 ms. The active line at 150 s started at 147.83 s, as in the TTML.
+- Seek in the window, with timings from the stored TTML: the line holding “say?” runs from 2:27.834 to 2:32.623. Its final span runs from 2:30.125 to 2:32.623, and the next line begins at 2:39.540.
+  - At 2:31 (window capture after seeking to 2:29), the fill was inside “say?”.
+  - At 2:33, after that end, the line was drawn as sung and the instrumental-break marker was active. The fill did not continue through the 6.9-second pause.
+  - The CLI reports position in whole seconds, so both capture times are accurate to about a second.
+- The stored source's own end for “say?” is 152.623 s. That matches the 152.6-second alternate in the benchmark table below, not the prototype's 150.9-second estimate.
+- Pending: audible alignment, since nobody checked by ear whether the words match the singing; production deployment of `lyrics-candidates`, because production's `media` was last recorded on December 6 as v17, music-app `4a07965`, and was not rechecked here; and the full `cargo test` and installer build.
+
 ## What the benchmark tells us
 
 | Result | Evidence and limits |
@@ -18,7 +35,7 @@ December 6, 2026. This snapshot records the latest reported local results and th
 | Wrong recording | LiriQo's top result was the wrong cut on 4 of 8. Examples include Bedroom Session vs studio and album vs edit. Evaluate the returned candidates independently. |
 | Shared provenance | Kuwo, QQ Music, and KuGou returned identical timing in the test. Count overlapping datasets once when measuring unique gains. |
 | Timing by ear | Zero candidates were verified by listening in the reported benchmark. Duration and version evidence support a match, and playback screenshots prove renderer behavior. Audible alignment and disputed words remain open. |
-| End times | Enhanced LRC lacks explicit ends on this path, causing the last syllable to keep filling into silence. TTML fixes the rendering mechanism. The prototype's short-ending repair is a heuristic. Compare the repaired 150.9-second end with the 152.6-second alternate for “say?” in the 435-second album cut of *Cowboys and Angels*. |
+| End times | Enhanced LRC lacks explicit ends on this path, causing the last syllable to keep filling into silence. TTML fixes the rendering mechanism. The prototype's short-ending repair is a heuristic. Compare the repaired 150.9-second end (a prototype estimate, not a source time) with the 152.6-second alternate for “say?” in the 435-second album cut of *Cowboys and Angels*. |
 
 ## Sources and what to borrow
 
