@@ -5,6 +5,7 @@ members-picked = Queued the song playing now
 # welcome (Musicat)
 welcome-title = Sign in to Musicat
 welcome-intro = Use the email and password of your Musicat account.
+welcome-scroll = Sign-in form
 welcome-join-title = Join Musicat
 welcome-join-intro = Enter the code you were sent, then choose how you'll sign in.
 welcome-email = Email

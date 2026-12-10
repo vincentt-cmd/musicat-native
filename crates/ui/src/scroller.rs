@@ -47,6 +47,8 @@ pub struct Scroller {
     reflowed: bool,
     /// The child held where it stands on screen in place of what is at the top.
     keep: Option<usize>,
+    /// Whether a mouse wheel's steps glide rather than land at once.
+    wheel_glides: bool,
 }
 
 impl Scroller {
@@ -70,6 +72,7 @@ impl Scroller {
             hold: None,
             reflowed: false,
             keep: None,
+            wheel_glides: true,
         }
     }
 
@@ -98,6 +101,13 @@ impl Scroller {
     /// top, when a held region reflows. Lyrics keep the line being sung in view this way.
     pub fn keep(mut self, place: Option<usize>) -> Self {
         self.keep = place;
+        self
+    }
+
+    /// Lets a mouse wheel's steps land at once rather than glide, for a reader who asked for
+    /// reduced motion. A trackpad's precise scroll never glides either way.
+    pub fn wheel_glides(mut self, glides: bool) -> Self {
+        self.wheel_glides = glides;
         self
     }
 
@@ -218,6 +228,7 @@ impl RenderOnce for Scroller {
             hold,
             reflowed,
             keep,
+            wheel_glides,
         } = self;
         let hold = hold.filter(|_| owns_scroll);
         let children: Vec<AnyElement> = match hold {
@@ -276,7 +287,7 @@ impl RenderOnce for Scroller {
             })
             .on_scroll(move |event: &ScrollEvent, window, cx| {
                 mark_scrolling(cx);
-                match event.delta.precise() {
+                match event.delta.precise() || !wheel_glides {
                     true => gliding.update(cx, |bar, _| bar.stirred()),
                     false => gliding.update(cx, |bar, _| bar.nudge(window)),
                 }

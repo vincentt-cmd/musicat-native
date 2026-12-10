@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use music::vault::Shelf;
 use music::{
     Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, ArtistRef, HomeFeed, ItemId,
     MediaKind, MusicApi, Playlist, PlaylistDetail, ReleaseDate, SavedArtist, SignInFailure,
@@ -27,6 +28,8 @@ pub(crate) const COLUMNS: &str = "id,title,artist,album_artist,album,track_no,di
 const CREDITS: &str = "track_artists(role,position,artist_id,credited_as)";
 /// How many rows one listing request asks for, the page Musicat Desktop reads by.
 const PAGE: usize = 1000;
+/// How many ids one lookup of tracks by id sends, which keeps its address well under any limit.
+const BY_ID: usize = 100;
 /// How long a listing is reused before the project is asked again.
 const LISTING_AGE: Duration = Duration::from_secs(60);
 /// How long before an access token runs out it is swapped for a fresh one.
@@ -80,9 +83,26 @@ struct Shared {
     /// Whether the profile last read says this account is the library's owner. Only decides
     /// what is offered: the project checks the owner again on every change.
     owner: AtomicBool,
+    /// Where the account's songs are kept, once an engine has started with a vault.
+    shelf: Mutex<Option<Shelf>>,
+    /// Set as the account signs out, after which nothing more of it is kept.
+    left: AtomicBool,
     /// Whether the project keeps artist credits, asked once a session.
     credits: AtomicU8,
 }
+
+/// The media function served no address for a track, because it is gone or this account may no
+/// longer play it. A kept copy of it is let go.
+#[derive(Debug)]
+pub(crate) struct Unserved(pub String);
+
+impl std::fmt::Display for Unserved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "musicat has no track {}, or it is not shared", self.0)
+    }
+}
+
+impl std::error::Error for Unserved {}
 
 /// One row of `tracks`. Duration is in seconds and bitrate in kilobits a second.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -141,9 +161,10 @@ struct Served {
     kbps: Option<u32>,
 }
 
+/// What `play-batch` answers. `links` is required, so an answer without it is an error rather
+/// than one that serves nothing.
 #[derive(Deserialize)]
 struct Links {
-    #[serde(default)]
     links: HashMap<String, Served>,
 }
 
@@ -250,6 +271,8 @@ impl MusicatClient {
             no_item_call: AtomicBool::new(false),
             no_externals: AtomicBool::new(false),
             owner: AtomicBool::new(false),
+            shelf: Mutex::new(None),
+            left: AtomicBool::new(false),
             credits: AtomicU8::new(CREDITS_UNKNOWN),
         }));
         open.retain(|(held, _)| held != slug);
@@ -267,6 +290,50 @@ impl MusicatClient {
             .find(|(held, _)| held == slug)
             .map(|(_, client)| client.clone());
         held.or_else(|| auth::load(slug).map(|credentials| Self::open(slug, &credentials)))
+    }
+
+    /// Ends the session of the account `slug` in this process and removes the songs it kept in
+    /// the cache: a keep still arriving is refused at once, and the files go off the main
+    /// thread. Other accounts' caches are not touched. Its downloads stay, sealed under this
+    /// account.
+    pub fn sign_out(slug: &str) {
+        // the kept sign-in names the account when this run never opened it
+        let held = Self::kept(slug);
+        Self::close(slug);
+        let Some(client) = held else {
+            return;
+        };
+        client.0.left.store(true, Ordering::SeqCst);
+        let shelf = client
+            .0
+            .shelf
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .or_else(|| {
+                music::vault::Vault::shared()
+                    .map(|vault| vault.shelf("musicat").within(client.identity()))
+            });
+        // this account's cache alone, refused to every keep still in flight from here on
+        if let Some(shelf) = shelf {
+            shelf.forget_cache();
+        }
+    }
+
+    /// The shelf this account's songs are kept on, for the engine that starts now. `None` once
+    /// the account has signed out.
+    pub(crate) fn shelf_in(&self, vault: Option<&Arc<music::vault::Vault>>) -> Option<Shelf> {
+        if self.left() {
+            return None;
+        }
+        let shelf = vault.map(|vault| vault.shelf("musicat").within(self.identity()))?;
+        *self.0.shelf.lock().unwrap_or_else(PoisonError::into_inner) = Some(shelf.clone());
+        Some(shelf)
+    }
+
+    /// Whether the account has signed out, so nothing more of it may be kept.
+    pub(crate) fn left(&self) -> bool {
+        self.0.left.load(Ordering::SeqCst)
     }
 
     /// Drops the session of the account `slug` from this process.
@@ -501,7 +568,7 @@ impl MusicatClient {
         let served = answer
             .links
             .remove(id)
-            .with_context(|| format!("musicat has no track {id}, or it is not shared"))?;
+            .ok_or_else(|| Unserved(id.to_owned()))?;
         let copy = match (served.lossless, served.kbps) {
             (true, _) => None,
             (false, Some(kbps)) if kbps > 0 => Some(kbps),
@@ -905,6 +972,39 @@ impl MusicApi for MusicatClient {
         Ok(self.track_of(&self.row(track_id).await?))
     }
 
+    /// Asks for the songs a hundred ids a request and fails when any request does or answers a
+    /// row it was not asked for, so a song left out of the answer is one the account may no
+    /// longer play. An id no upload could have is never sent.
+    async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {
+        let ids: Vec<&str> = ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| upload_id(id))
+            .collect();
+        let mut found = HashMap::with_capacity(ids.len());
+        for chunk in ids.chunks(BY_ID) {
+            let rows: Vec<Row> = self
+                .rows(
+                    "tracks",
+                    &[
+                        ("select", COLUMNS.to_owned()),
+                        ("id", format!("in.({})", chunk.join(","))),
+                    ],
+                )
+                .await
+                .context("cannot look up musicat tracks")?;
+            // a row naming no song asked for is a broken answer, not a song left out
+            if let Some(row) = rows.iter().find(|row| !chunk.contains(&row.id.as_str())) {
+                anyhow::bail!(
+                    "musicat answered a track it was not asked for: {:?}",
+                    row.id
+                );
+            }
+            found.extend(rows.iter().map(|row| (row.id.clone(), self.track_of(row))));
+        }
+        Ok(found)
+    }
+
     async fn playlists(&self) -> Result<Vec<Playlist>> {
         self.listed_playlists().await
     }
@@ -1142,6 +1242,14 @@ impl std::error::Error for Refused {}
 /// A request that never got an answer, without the address it went to.
 pub(crate) fn lost(error: reqwest::Error) -> anyhow::Error {
     anyhow::Error::new(error.without_url()).context("could not reach musicat")
+}
+
+/// Whether `id` has the shape of an upload's id, a uuid, so it can go into a request as it is.
+fn upload_id(id: &str) -> bool {
+    id.len() == 36
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
 }
 
 #[cfg(test)]

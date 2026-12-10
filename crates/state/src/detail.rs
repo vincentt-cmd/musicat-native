@@ -8,13 +8,15 @@ use music::{
     Album, AlbumCatalogue, AlbumDetail, ArtistRef, Contributor, ItemId, Playlist, PlaylistDetail,
     PlaylistPreview, ReleaseType, SavedArtist, Track, TrackId,
 };
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
 use crate::catalog::album_release_ended;
+use crate::kept_pages::Kept;
 use crate::{
-    Io, Library, LibraryEvent, Network, Outcome, Session, SessionEvent, SessionState, Shelf,
-    Sonora, Toasts, join, mosaic,
+    Io, Library, LibraryEvent, LibraryPart, Network, Outcome, Session, SessionEvent, SessionState,
+    Shelf, Sonora, Toasts, join, mosaic,
 };
 
 /// How long a released album waits before asking again while its provider still holds tracks
@@ -32,6 +34,16 @@ pub enum Collection {
 enum Loaded {
     Album(Arc<AlbumDetail>),
     Playlist(Arc<PlaylistDetail>),
+}
+
+/// A playlist whose every row came from the provider, as `cache.sqlite` keeps it for the next
+/// visit. `listed` says the library listed the playlist then, so a library that no longer does
+/// means it was deleted, unfollowed or taken away.
+#[derive(Serialize, Deserialize)]
+struct KeptPlaylist {
+    playlist: Playlist,
+    tracks: Vec<Track>,
+    listed: bool,
 }
 
 /// Whether the tracks on a page can be dragged into a new order.
@@ -95,6 +107,9 @@ pub struct Header {
 /// or that it never existed because the opened file is not in the library.
 pub enum DetailEvent {
     AlbumGone(ItemId),
+    /// A saved playlist on the page turned out to be gone from the library, so the page has
+    /// nothing left to show.
+    PlaylistGone(ItemId),
 }
 
 pub struct Detail {
@@ -129,6 +144,22 @@ pub struct Detail {
     /// Whether a load of the playlist was put off while its new order waits to be written, so it
     /// runs once the order is written.
     reload_after_order: bool,
+    /// Where the open playlist is kept between visits.
+    kept: Option<Kept>,
+    /// Where the load under way keeps the playlist once it is whole: a handle made as the load
+    /// started, so a drop while it ran turns its rows away rather than keeping them again.
+    loading_kept: Option<Kept>,
+    /// Reads the kept playlist while the provider's is on its way.
+    restoring: Option<Task<()>>,
+    /// Whether the page shows the kept playlist while the provider's is on its way. The
+    /// provider's first rows then wait for the whole list rather than add to the kept ones.
+    restored: bool,
+    /// Whether the page shows a kept playlist the provider could not be asked again for, so its
+    /// rows may be out of date and nothing edits them.
+    stale: bool,
+    /// Whether the kept playlist on the page was in the library when it was kept, so a full
+    /// listing that no longer holds it drops the copy.
+    kept_listed: bool,
 }
 
 impl EventEmitter<DetailEvent> for Detail {}
@@ -142,6 +173,9 @@ impl Detail {
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedOut => {
+                // the session drops what the account kept; the handles go so nothing lands after
+                this.kept = None;
+                this.loading_kept = None;
                 if !this.id.as_ref().is_some_and(ItemId::is_local) {
                     this.clear();
                     cx.notify();
@@ -180,6 +214,15 @@ impl Detail {
             if this.loading && this.task.is_none() && !restoring {
                 this.loading = false;
                 cx.notify();
+            }
+        })
+        .detach();
+
+        // A kept playlist that was edited, reordered or deleted is out of date, whichever page is
+        // open; the open one is kept again once it has loaded whole.
+        cx.subscribe(&library, |this, _, event, cx| {
+            if let Some(id) = edited(event) {
+                this.forget_kept(id, cx);
             }
         })
         .detach();
@@ -246,6 +289,20 @@ impl Detail {
                 return;
             };
             let Some(mut playlist) = library.read(cx).playlist(&id).cloned() else {
+                // a kept copy of a playlist a full listing no longer holds goes
+                let gone = this.kept_listed
+                    && (this.restored || this.stale)
+                    && library
+                        .read(cx)
+                        .listed(Shelf::of(&id), LibraryPart::Playlists);
+                if gone {
+                    if let Some(kept) = this.kept.take() {
+                        drop(this.io.spawn_blocking(kept.forget()));
+                    }
+                    this.clear();
+                    cx.emit(DetailEvent::PlaylistGone(id));
+                    cx.notify();
+                }
                 return;
             };
             if playlist.cover.is_none() {
@@ -294,6 +351,12 @@ impl Detail {
             release: None,
             release_tries: 0,
             reload_after_order: false,
+            kept: None,
+            loading_kept: None,
+            restoring: None,
+            restored: false,
+            stale: false,
+            kept_listed: false,
         }
     }
 
@@ -352,6 +415,12 @@ impl Detail {
         self.loading
     }
 
+    /// Whether the page shows a playlist kept from an earlier visit that the provider could not
+    /// be asked again for. Its rows are read only and may be out of date.
+    pub fn is_stale(&self) -> bool {
+        self.stale
+    }
+
     /// Whether the playlist is showing only the first rows of its initial load.
     pub fn previewing_playlist(&self) -> bool {
         self.kind == Some(Collection::Playlist) && self.loading && !self.tracks.is_empty()
@@ -365,6 +434,8 @@ impl Detail {
             && !self.loading_more
             && self.continuation.is_none()
             && self.error.is_none()
+            && !self.restored
+            && !self.stale
     }
 
     /// Appends provider pages in sequence while keeping the first page immediately usable.
@@ -405,6 +476,7 @@ impl Detail {
                             this.header = Some(playlist_header(playlist));
                         }
                         this.load_more(cx);
+                        this.keep_complete(cx);
                     }
                     Err(error) => log::warn!("detail: cannot load more playlist tracks: {error:#}"),
                 }
@@ -666,6 +738,9 @@ impl Detail {
             // Signing back in reopens the page, so until then it reads as loading.
             let restoring = matches!(self.session.read(cx).state(), SessionState::Restoring);
             self.loading = restoring && !offline && self.tracks.is_empty();
+            if kind == Collection::Playlist && !self.loaded {
+                self.restore_unreached(id, cx);
+            }
             cx.notify();
             return true;
         };
@@ -680,7 +755,145 @@ impl Detail {
         }
 
         self.load(kind, id.to_owned(), false, cx);
+        if kind == Collection::Playlist {
+            self.restore(id, cx);
+        }
         true
+    }
+
+    /// Puts the playlist kept from an earlier visit on the page while the provider's is on its
+    /// way, or read only in its place when the provider already failed, unless the provider's
+    /// rows landed first, pages were dropped since it was asked for, or the library has since let
+    /// go of a playlist it listed, which drops it instead.
+    fn restore(&mut self, id: &ItemId, cx: &mut Context<Self>) {
+        self.kept = Kept::playlist(self.session.read(cx), id);
+        let Some(kept) = self.kept.clone() else {
+            return;
+        };
+        let id = id.clone();
+        let io = self.io.clone();
+        self.restoring = Some(cx.spawn(async move |this, cx| {
+            let read = {
+                let kept = kept.clone();
+                io.spawn_blocking(move || kept.read::<KeptPlaylist>()).await
+            };
+            let Ok(Some((_, page))) = read else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                // the provider's answer is still coming, or it failed with nothing to show
+                let failed = !this.loading && this.error.is_some();
+                let waiting = this.id.as_ref() == Some(&id) && (this.loading || failed);
+                if !waiting || !this.tracks.is_empty() || !kept.current() {
+                    return;
+                }
+                if this.let_go(&id, &page, cx) {
+                    drop(this.io.spawn_blocking(kept.forget()));
+                    return;
+                }
+                this.show_kept(page, cx);
+                match failed {
+                    true => {
+                        this.error = None;
+                        this.stale = true;
+                    }
+                    false => this.restored = true,
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Puts the kept playlist on the page when the provider cannot be asked: offline, or while
+    /// the stored account signs back in. It is read only, and signing in again opens the page
+    /// afresh. Nothing reaches the network, and a playlist the library let go of is dropped.
+    fn restore_unreached(&mut self, id: &ItemId, cx: &mut Context<Self>) {
+        let Some(kept) = Kept::playlist(self.session.read(cx), id) else {
+            return;
+        };
+        let id = id.clone();
+        let io = self.io.clone();
+        self.restoring = Some(cx.spawn(async move |this, cx| {
+            let read = io
+                .spawn_blocking(move || kept.read::<KeptPlaylist>().map(|(_, page)| (kept, page)))
+                .await;
+            let Ok(Some((kept, page))) = read else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let waiting = this.id.as_ref() == Some(&id) && !this.loaded;
+                if !waiting || this.task.is_some() || !kept.current() {
+                    return;
+                }
+                if this.let_go(&id, &page, cx) {
+                    drop(this.io.spawn_blocking(kept.forget()));
+                    return;
+                }
+                this.show_kept(page, cx);
+                this.kept = Some(kept);
+                this.loading = false;
+                this.stale = true;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Whether the library, listed in full this run, no longer holds a playlist it listed when
+    /// the copy was kept. A listing that failed or still shows the last run's snapshot proves
+    /// nothing, so the copy stays.
+    fn let_go(&self, id: &ItemId, page: &KeptPlaylist, cx: &App) -> bool {
+        let library = self.library.read(cx);
+        page.listed
+            && library.listed(Shelf::of(id), LibraryPart::Playlists)
+            && library.playlist(id).is_none()
+    }
+
+    /// Puts a kept playlist on the page as it was kept: whole, with no page left to ask for.
+    fn show_kept(&mut self, page: KeptPlaylist, cx: &Context<Self>) {
+        self.kept_listed = page.listed;
+        let mut playlist = page.playlist;
+        playlist.cover = self.playlist_cover(&playlist, cx);
+        self.header = Some(playlist_header(&playlist));
+        self.playlist = Some(playlist);
+        self.tracks = page.tracks;
+        self.continuation = None;
+        self.loaded = true;
+    }
+
+    /// Keeps the open playlist for the next visit once every row of it came from the provider,
+    /// through the handle its load started with.
+    fn keep_complete(&self, cx: &App) {
+        if !self.playlist_tracks_complete() {
+            return;
+        }
+        let (Some(kept), Some(playlist)) = (self.loading_kept.clone(), self.playlist.clone())
+        else {
+            return;
+        };
+        if self.id.as_ref() != Some(&playlist.id) {
+            return;
+        }
+        let page = KeptPlaylist {
+            listed: self.library.read(cx).playlist(&playlist.id).is_some(),
+            playlist,
+            tracks: self.tracks.clone(),
+        };
+        drop(self.io.spawn_blocking(move || kept.keep(&page)));
+    }
+
+    /// Drops the kept copy of playlist `id`.
+    fn forget_kept(&mut self, id: &ItemId, cx: &App) {
+        let session = self.session.read(cx);
+        if let Some(kept) = Kept::playlist(session, id) {
+            drop(self.io.spawn_blocking(kept.forget()));
+        }
+        // the open page is read through a handle made after the drop, and kept again once a load
+        // started after it is whole
+        if self.id.as_ref() == Some(id) && self.kept.is_some() {
+            self.kept = Kept::playlist(session, id);
+        }
     }
 
     /// Fetches the page from the catalog. A `fresh` load drops the cached page first, and an
@@ -699,6 +912,10 @@ impl Detail {
 
         self.loading = true;
         self.error = None;
+        self.loading_kept = match kind {
+            Collection::Playlist => Kept::playlist(self.session.read(cx), &id),
+            Collection::Album => None,
+        };
         cx.notify();
 
         let local = id
@@ -757,11 +974,50 @@ impl Detail {
             this.update(cx, |this, cx| {
                 this.loading = false;
                 this.request = None;
+                let restored = std::mem::take(&mut this.restored);
+                // the provider answered that the account has no such playlist: the kept copy
+                // goes, a read of it still on its way is dropped, and neither it nor a download
+                // stands in for the playlist
+                if kind == Collection::Playlist
+                    && let Err(error) = &loaded
+                    && music::Gone::of(error)
+                {
+                    this.forget_kept(&id, cx);
+                    this.restoring = None;
+                    // a playlist the library lists goes from it as a deletion would, shown yet
+                    // or not, and the library's event leaves the page, so the page is left once
+                    let shown = this.loaded || !this.tracks.is_empty();
+                    let listed = this
+                        .library
+                        .update(cx, |library, cx| library.playlist_gone(&id, cx));
+                    match (listed, shown) {
+                        (true, _) => this.clear(),
+                        (false, true) => {
+                            this.clear();
+                            cx.emit(DetailEvent::PlaylistGone(id));
+                        }
+                        // a link to a playlist neither shown nor listed says why it opens empty
+                        (false, false) => this.error = Some(format!("{error:#}")),
+                    }
+                    cx.notify();
+                    return;
+                }
                 match crate::settled(loaded, cx) {
-                    Ok(Some(detail)) => this.adopt(detail, cx),
+                    Ok(Some(detail)) => {
+                        this.stale = false;
+                        this.adopt(detail, cx);
+                        this.keep_complete(cx);
+                    }
                     Ok(None) => {
                         this.clear();
                         cx.emit(DetailEvent::AlbumGone(id));
+                    }
+                    // the kept rows stay up when the provider cannot be asked, read only
+                    Err(reason) if restored => {
+                        log::warn!(
+                            "detail: cannot load the playlist, showing the kept one: {reason}"
+                        );
+                        this.stale = true;
                     }
                     Err(reason) => match kept(kind, &id, cx) {
                         Some(kept) => this.adopt(kept, cx),
@@ -779,6 +1035,9 @@ impl Detail {
 
     /// Adds ready rows while retaining the load in progress until the full snapshot arrives.
     fn preview_playlist(&mut self, batch: PlaylistPreview, cx: &mut Context<Self>) {
+        if self.restored {
+            return;
+        }
         if self.tracks.is_empty() {
             let mut playlist = batch.playlist;
             playlist.cover = self.playlist_cover(&playlist, cx);
@@ -916,6 +1175,13 @@ impl Detail {
         self.loaded = false;
         self.filling = false;
         self.error = None;
+        self.restoring = None;
+        // a page's handle names that page alone, so the next page never writes through it
+        self.kept = None;
+        self.loading_kept = None;
+        self.restored = false;
+        self.stale = false;
+        self.kept_listed = false;
     }
 
     /// Asks the provider for the rest of an album page once its tracks are up: related
@@ -1040,6 +1306,19 @@ fn playlist_header(playlist: &Playlist) -> Header {
         track_count: playlist.track_count,
         cover: playlist.cover.clone(),
         cover_preview: None,
+    }
+}
+
+/// The playlist an event says was edited, reordered or deleted.
+fn edited(event: &LibraryEvent) -> Option<&ItemId> {
+    match event {
+        LibraryEvent::PlaylistGone(id)
+        | LibraryEvent::PlaylistChanged(id)
+        | LibraryEvent::PlaylistChangedRemotely(id, _)
+        | LibraryEvent::PlaylistReordered(id)
+        | LibraryEvent::TrackAdded { playlist: id }
+        | LibraryEvent::TracksDropped { playlist: id, .. } => Some(id),
+        _ => None,
     }
 }
 

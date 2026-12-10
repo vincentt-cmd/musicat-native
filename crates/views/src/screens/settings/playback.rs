@@ -64,7 +64,6 @@ impl SettingsView {
         if self.soloist.read(cx).shown(cx) {
             groups.push(Group::new("settings-group-soloist").rows([Slot::Soloist]));
         }
-        groups.extend(self.sessions_groups(cx));
         groups.extend(self.connect_groups(cx));
         groups
     }
@@ -211,13 +210,12 @@ impl SettingsView {
         let encoding = offers
             .iter()
             .find(|offer| offer.quality == current)
-            .map(encoding_label)
-            .unwrap_or_default();
+            .and_then(encoding_label);
 
         if offers.len() < 2 {
             return Row::new(
                 i18n::lookup(quality_key(current), None),
-                Label::new(encoding)
+                Label::new(encoding.unwrap_or_default())
                     .spoken("settings-stream-quality-encoding")
                     .text_color(theme.muted_foreground)
                     .text_size(theme.text(Text::Label)),
@@ -235,15 +233,18 @@ impl SettingsView {
         .width(Picker::REGULAR)
         .items(ladder.into_iter().map(|offer| {
             let quality = offer.quality;
+            let encoding = encoding_label(&offer);
             MenuItem::new(quality.id(), i18n::lookup(quality_key(quality), None))
                 .selected(quality == current)
-                .description(encoding_label(&offer))
-                .detail(
-                    div()
-                        .text_color(theme.muted_foreground)
-                        .text_size(theme.text(Text::Small))
-                        .child(encoding_label(&offer)),
-                )
+                .when_some(encoding.clone(), MenuItem::description)
+                .when_some(encoding, |item, encoding| {
+                    item.detail(
+                        div()
+                            .text_color(theme.muted_foreground)
+                            .text_size(theme.text(Text::Small))
+                            .child(encoding),
+                    )
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.playback
                         .update(cx, |playback, cx| playback.set_quality(quality, cx));
@@ -252,7 +253,7 @@ impl SettingsView {
         }));
 
         Row::picker(t!("settings-stream-quality"), picker)
-            .status(encoding)
+            .when_some(encoding, Row::status)
             .detail(t!("settings-stream-quality-detail"))
             .into_any_element()
     }
@@ -624,8 +625,10 @@ pub(super) fn quality_key(quality: Quality) -> &'static str {
     }
 }
 
-/// What a level streams as, such as "FLAC, up to 24-bit 192 kHz" or "AAC, 320 kbps".
-pub(super) fn encoding_label(offer: &Offer) -> SharedString {
+/// What a level streams as, such as "FLAC, up to 24-bit 192 kHz" or "AAC, 320 kbps", or `None`
+/// for the upload itself, which comes in whatever format it was uploaded in and says nothing
+/// under its name.
+pub(super) fn encoding_label(offer: &Offer) -> Option<SharedString> {
     let lossy = |codec: &str, kbps: u32| match offer.up_to {
         true => t!(
             "settings-stream-quality-lossy-up-to",
@@ -638,11 +641,10 @@ pub(super) fn encoding_label(offer: &Offer) -> SharedString {
             kbps = i64::from(kbps)
         ),
     };
-    // the upload itself comes in whatever format it was uploaded in, so it names no codec
     if offer.quality == Quality::Original {
-        return t!("settings-stream-quality-as-uploaded");
+        return None;
     }
-    match offer.encoding {
+    Some(match offer.encoding {
         Encoding::Flac { depth, rate } => {
             // 44100 reads as 44.1 and 192000 as 192
             let khz = match rate % 1000 {
@@ -670,7 +672,7 @@ pub(super) fn encoding_label(offer: &Offer) -> SharedString {
         Encoding::Alac { .. } => t!("signal-path-codec-alac"),
         Encoding::Pcm { .. } => t!("signal-path-codec-pcm"),
         Encoding::Other => t!("signal-path-codec-other"),
-    }
+    })
 }
 
 pub(super) fn codec_key(codec: Option<Codec>) -> &'static str {

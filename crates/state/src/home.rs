@@ -11,9 +11,11 @@ use music::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::kept_pages::Kept;
 use crate::releases::account;
 use crate::{
-    Io, Library, LibraryPart, LibraryState, Network, Releases, Session, SessionEvent, Shelf, join,
+    Io, Library, LibraryPart, LibraryState, Network, Releases, Session, SessionEvent, SessionState,
+    Shelf, join,
 };
 
 const GROUP_SIZE: usize = 10;
@@ -87,6 +89,45 @@ pub struct Home {
     pending: Option<HomeFeed>,
     task: Option<Task<()>>,
     naming: Option<Task<()>>,
+    /// Where this account's feed is kept between runs, from the moment a fetch started for it.
+    kept: Option<Kept>,
+    /// The provider and account whose pages were last in use, signed in, signing back in or
+    /// offline, which is what signing out drops even when no fetch ever started for it.
+    owner: Option<String>,
+    /// Reads the kept feed while the provider's is on its way.
+    restoring: Option<Task<()>>,
+    /// Whether the page shows the kept feed. The provider's then lands whole once it has all
+    /// come, so a first lot of one shelf never stands in for a page of many.
+    restored: bool,
+    /// The provider's feed so far, held while the page shows the kept one.
+    fresh: Option<HomeFeed>,
+    /// The provider and account the kept feed on the page belongs to.
+    primed: Option<String>,
+    /// Reads the feed kept last while the stored account is not known yet.
+    priming: Option<Task<()>>,
+    /// The feed this run kept whole and where, so Quick picks mixed from the library are kept
+    /// with it.
+    whole: Option<(Kept, KeptFeed)>,
+    /// The mix last kept with the feed, so the same one is not written twice.
+    mix_kept: Rc<Vec<Track>>,
+    /// Whether Quick picks are a mix kept from an earlier run that the library has not been
+    /// checked against yet.
+    kept_mix: bool,
+    /// Whether a new mix waits for the page to go out of sight, so the kept one does not change
+    /// under the listener's eyes.
+    remix: bool,
+}
+
+/// Home's feed as `cache.sqlite` keeps it between runs.
+#[derive(Clone, Serialize, Deserialize)]
+struct KeptFeed {
+    recent: Vec<GenreItem>,
+    picks: Option<Vec<Track>>,
+    sections: Vec<GenreSection>,
+    /// The Quick picks mixed from the library, for a provider with no picks of its own, so the
+    /// next run shows the same ones before its library is ready.
+    #[serde(default)]
+    mixed: Option<Vec<Track>>,
 }
 
 /// The shelf of editors' picks as `cache.sqlite` keeps it.
@@ -107,8 +148,22 @@ impl Home {
         let picks_seed = fastrand::u64(..);
 
         cx.subscribe(&session, |this, _, event, cx| match event {
-            SessionEvent::SignedIn => this.reload(cx),
+            // a feed put up while the account signed back in stays when it is the account's,
+            // and the provider's takes its place once it has all come
+            SessionEvent::SignedIn => {
+                let scope = Kept::home(this.session.read(cx)).map(|kept| kept.scope().to_owned());
+                match this.restored && this.primed.is_some() && this.primed == scope {
+                    true => this.fetch(true, cx),
+                    false => this.reload(cx),
+                }
+            }
             SessionEvent::SignedOut => {
+                // what the account kept goes with it, and nothing still on its way lands after
+                let kept = this.kept.take().map(|kept| kept.scope().to_owned());
+                if let Some(scope) = this.owner.take().or(kept) {
+                    let forget = crate::kept_pages::forget(Some(scope));
+                    drop(this.io.spawn_blocking(forget));
+                }
                 this.clear();
                 cx.notify();
             }
@@ -133,7 +188,21 @@ impl Home {
         })
         .detach();
         // A restore that ends offline sends no event of its own, and Quick picks wait for it.
-        cx.observe(&session, |this, _, cx| {
+        // While the stored account signs back in, or carries on offline, the feed it kept goes
+        // up; one that fails to sign back in takes it down again.
+        cx.observe(&session, |this, session, cx| {
+            if let Some(kept) = Kept::home(session.read(cx)) {
+                this.owner = Some(kept.scope().to_owned());
+            }
+            if this.primed.is_some()
+                && matches!(
+                    session.read(cx).state(),
+                    SessionState::Failed(_) | SessionState::SignedOut
+                )
+            {
+                this.clear();
+            }
+            this.prime(cx);
             this.mix(cx);
             cx.notify();
         })
@@ -162,8 +231,20 @@ impl Home {
             pending: None,
             task: None,
             naming: None,
+            kept: None,
+            owner: None,
+            restoring: None,
+            restored: false,
+            fresh: None,
+            primed: None,
+            priming: None,
+            whole: None,
+            mix_kept: Rc::new(Vec::new()),
+            kept_mix: false,
+            remix: false,
         };
         home.feed(cx);
+        home.prime(cx);
         home
     }
 
@@ -221,6 +302,15 @@ impl Home {
         self.error = None;
         self.failures = 0;
         self.pending = None;
+        self.restoring = None;
+        self.restored = false;
+        self.fresh = None;
+        self.primed = None;
+        self.priming = None;
+        self.whole = None;
+        self.mix_kept = Rc::new(Vec::new());
+        self.kept_mix = false;
+        self.remix = false;
     }
 
     /// Drops the feed and asks the provider for it again, showing the loading shelves meanwhile.
@@ -238,11 +328,21 @@ impl Home {
             true => library.reload(shelf, cx),
             false => library.refresh(shelf, cx),
         });
-        self.reload(cx);
+        self.clear();
+        self.fetch(false, cx);
+        cx.notify();
     }
 
+    /// Fetches the feed unless one is on its way or already on the page, showing the one kept
+    /// from an earlier run meanwhile.
     pub fn feed(&mut self, cx: &mut Context<Self>) {
-        if self.feeding || !self.sections.is_empty() {
+        self.fetch(true, cx);
+    }
+
+    /// Fetches the feed. With `restore`, the feed kept for the account goes up first and the
+    /// provider's takes its place once it has all come.
+    fn fetch(&mut self, restore: bool, cx: &mut Context<Self>) {
+        if self.feeding || (!self.sections.is_empty() && !self.restored) {
             return;
         }
         let Some(client) = self.client(cx) else {
@@ -251,6 +351,14 @@ impl Home {
 
         self.feeding = true;
         self.error = None;
+        let kept = Kept::home(self.session.read(cx));
+        if restore
+            && self.recent.is_empty()
+            && let Some(kept) = kept.clone()
+        {
+            self.restore(kept, cx);
+        }
+        self.kept = kept.clone();
         self.pick(cx);
         self.released = self.releases.update(cx, |releases, cx| {
             releases.peek(cx);
@@ -273,13 +381,23 @@ impl Home {
             };
 
             // Every lot is the whole feed so far, so each one replaces the last on the page.
+            let mut whole = None;
             while let Some(lot) = feed.recv().await {
                 let landed = this.update(cx, |this, cx| {
                     match lot {
-                        Ok(feed) => this.land(feed, cx),
+                        Ok(feed) if this.restored => {
+                            this.error = None;
+                            whole = Some(feed.clone());
+                            this.fresh = Some(feed);
+                        }
+                        Ok(feed) => {
+                            whole = Some(feed.clone());
+                            this.land(feed, cx);
+                        }
                         Err(error) => {
                             log::warn!("home: cannot load the feed: {error:#}");
                             this.error = Some(crate::blamed(&error, cx));
+                            whole = None;
                         }
                     }
                     cx.notify();
@@ -288,8 +406,123 @@ impl Home {
                     return;
                 }
             }
+            // Only a feed that came whole is kept, so a later run never starts from part of one.
+            if let (Some(feed), Some(kept)) = (whole, kept) {
+                let feed = KeptFeed {
+                    recent: feed.listen_again,
+                    picks: feed.quick_picks,
+                    sections: feed.sections,
+                    mixed: None,
+                };
+                // a provider that answered with nothing replaces what was kept, so the next run
+                // does not start from a feed the account no longer has
+                match feed.sections.is_empty()
+                    && feed.recent.is_empty()
+                    && feed.picks.as_ref().is_none_or(Vec::is_empty)
+                {
+                    true => {
+                        io.spawn_blocking(kept.forget()).await.ok();
+                    }
+                    false => {
+                        let whole = (kept.clone(), feed.clone());
+                        io.spawn_blocking(move || kept.keep(&feed)).await.ok();
+                        this.update(cx, |this, _| this.whole = Some(whole)).ok();
+                    }
+                }
+            }
             this.update(cx, |this, cx| this.fed(cx)).ok();
         }));
+    }
+
+    /// Puts the feed kept for the account on the page, unless the provider's started landing
+    /// first or pages were dropped since it was asked for.
+    fn restore(&mut self, kept: Kept, cx: &mut Context<Self>) {
+        let io = self.io.clone();
+        self.restoring = Some(cx.spawn(async move |this, cx| {
+            let read = {
+                let kept = kept.clone();
+                io.spawn_blocking(move || kept.read::<KeptFeed>()).await
+            };
+            let Ok(Some((_, feed))) = read else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                // a fetch that already failed leaves the kept feed to stand in for it
+                let landed = !this.sections.is_empty() || !this.recent.is_empty();
+                let given_up = !this.feeding && this.error.is_none();
+                if given_up || landed || !kept.current() {
+                    return;
+                }
+                this.show_kept(feed, kept.scope().to_owned());
+                if !this.feeding {
+                    this.error = None;
+                    this.failures = 0;
+                }
+                this.mix(cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Puts up the feed kept for the stored account while it signs back in or carries on
+    /// offline. A provider that cannot tell which account is stored puts up none.
+    fn prime(&mut self, cx: &mut Context<Self>) {
+        let landed = !self.sections.is_empty() || !self.recent.is_empty();
+        if landed || self.priming.is_some() || self.feeding {
+            return;
+        }
+        let Some(kept) = Kept::stored_home(self.session.read(cx)) else {
+            return;
+        };
+        let io = self.io.clone();
+        self.priming = Some(cx.spawn(async move |this, cx| {
+            let read = io
+                .spawn_blocking({
+                    let kept = kept.clone();
+                    move || kept.read::<KeptFeed>()
+                })
+                .await;
+            let Ok(Some((_, feed))) = read else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let landed = !this.sections.is_empty() || !this.recent.is_empty();
+                if this.feeding || landed || !kept.current() {
+                    return;
+                }
+                // still the stored account, still not signed in
+                let now = Kept::stored_home(this.session.read(cx));
+                if now.as_ref().map(Kept::scope) != Some(kept.scope()) {
+                    return;
+                }
+                this.show_kept(feed, kept.scope().to_owned());
+                this.mix(cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Puts a kept feed on the page as it was, marking it kept, so the provider's lands whole
+    /// in its place.
+    fn show_kept(&mut self, feed: KeptFeed, scope: String) {
+        self.restored = true;
+        self.primed = Some(scope);
+        let mut recent = feed.recent;
+        recent.truncate(RECENT_LIMIT);
+        self.recent = Rc::new(recent);
+        match (feed.picks, feed.mixed) {
+            (Some(picks), _) => self.picks = Rc::new(picks),
+            (None, Some(mixed)) if !mixed.is_empty() => {
+                self.picks = Rc::new(mixed);
+                self.kept_mix = true;
+            }
+            (None, _) => {}
+        }
+        self.merge();
+        self.sections = Rc::new(pruned(&feed.sections));
+        self.compose();
     }
 
     /// Puts a lot on the page. With the page in view only what is missing lands: a shelf
@@ -346,6 +579,9 @@ impl Home {
         self.recent = Rc::new(recent);
         if let Some(quick_picks) = feed.quick_picks {
             self.picks = Rc::new(quick_picks);
+            // the provider's picks are not a kept mix to check against the library
+            self.kept_mix = false;
+            self.remix = false;
         }
         self.merge();
         self.sections = Rc::new(pruned(&feed.sections));
@@ -512,6 +748,12 @@ impl Home {
         if visible {
             return;
         }
+        if std::mem::take(&mut self.remix) {
+            let shelf = self.shelf(cx);
+            self.picks = picks(&self.library, shelf, self.picks_seed, cx);
+            self.merge();
+            self.keep_mix();
+        }
         match self.pending.take() {
             Some(pending) => self.take(pending, cx),
             None => self.compose(),
@@ -524,6 +766,17 @@ impl Home {
     /// One that answered with an empty feed is left alone: asking again brings the same nothing.
     fn fed(&mut self, cx: &mut Context<Self>) {
         self.feeding = false;
+        // The kept feed stands until the provider's has all come, and stays when it failed.
+        if self.restored
+            && let Some(fresh) = self.fresh.take()
+            && self.error.is_none()
+        {
+            self.restored = false;
+            self.land(fresh, cx);
+        }
+        if self.restored {
+            self.error = None;
+        }
         self.compose();
         self.mix(cx);
         if self.sections.is_empty() && self.recent.is_empty() && self.error.is_some() {
@@ -588,21 +841,25 @@ impl Home {
         self.quick_picks.clone()
     }
 
-    /// Whether Quick picks are still on their way: the account is still being restored, the
-    /// feed is in flight and nothing of it has landed yet, or the library the picks would
-    /// otherwise be mixed from is.
+    /// Whether Quick picks are still on their way: the account is still being restored with no
+    /// kept picks to show meanwhile, the feed is in flight and nothing of it has landed yet, or
+    /// the library the picks would otherwise be mixed from is.
     pub fn is_loading(&self, cx: &App) -> bool {
         let shelf = self.shelf(cx);
-        self.session.read(cx).is_pending()
-            || (self.feeding && self.quick_picks.is_empty())
+        let waiting = self.quick_picks.is_empty();
+        (self.session.read(cx).is_pending() && waiting)
+            || (self.feeding && waiting)
             || self.library.read(cx).loading(shelf, LibraryPart::Tracks)
     }
 
     /// Mixes picks from the library, but only in place of a provider's that never came: not
     /// while the account is still being restored or the feed is in flight, and never over picks
     /// already there. A signed-out run has no feed, so it mixes as soon as the library is ready.
+    ///
+    /// A mix kept from an earlier run stands until the library is ready. Then songs the library
+    /// no longer holds leave it, and a new mix takes its place once the page is out of sight.
     fn mix(&mut self, cx: &mut Context<Self>) {
-        if self.feeding || !self.picks.is_empty() || self.session.read(cx).is_pending() {
+        if self.feeding || self.session.read(cx).is_pending() {
             return;
         }
         let shelf = self.shelf(cx);
@@ -610,9 +867,66 @@ impl Home {
         if !ready {
             return;
         }
-        self.picks = picks(&self.library, shelf, self.picks_seed, cx);
+        // a kept mix is checked only against songs the provider listed whole this run
+        if self.kept_mix && !self.library.read(cx).listed(shelf, LibraryPart::Tracks) {
+            return;
+        }
+        let checking = std::mem::take(&mut self.kept_mix);
+        if !checking && !self.picks.is_empty() {
+            self.keep_mix();
+            return;
+        }
+        if checking {
+            let held: HashSet<&TrackId> = self
+                .library
+                .read(cx)
+                .state(shelf)
+                .tracks()
+                .iter()
+                .filter_map(|track| track.id.as_ref())
+                .collect();
+            let kept: Vec<Track> = self
+                .picks
+                .iter()
+                .filter(|track| track.id.as_ref().is_some_and(|id| held.contains(id)))
+                .cloned()
+                .collect();
+            if kept.len() != self.picks.len() {
+                self.picks = Rc::new(kept);
+            }
+            self.remix = self.visible && !self.picks.is_empty();
+            if !self.remix {
+                self.picks = Rc::new(Vec::new());
+            }
+        }
+        if self.picks.is_empty() {
+            self.picks = picks(&self.library, shelf, self.picks_seed, cx);
+        }
         self.merge();
+        self.keep_mix();
         cx.notify();
+    }
+
+    /// Keeps Quick picks mixed from the library with the feed this run kept whole, so the next
+    /// run starts from them. Picks the provider sent are kept with its feed already.
+    fn keep_mix(&mut self) {
+        let Some((kept, feed)) = self.whole.as_ref() else {
+            return;
+        };
+        if feed.picks.is_some()
+            || self.restored
+            || self.picks.is_empty()
+            || Rc::ptr_eq(&self.picks, &self.mix_kept)
+        {
+            return;
+        }
+        self.mix_kept = self.picks.clone();
+        let kept = kept.clone();
+        let feed = KeptFeed {
+            mixed: Some(self.picks.as_ref().clone()),
+            ..feed.clone()
+        };
+        drop(self.io.spawn_blocking(move || kept.keep(&feed)));
     }
 }
 

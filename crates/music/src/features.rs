@@ -419,6 +419,11 @@ pub struct Downloads;
 /// open. Only a service whose bytes carry no protection of their own does this.
 pub struct PlainDownloads;
 
+/// A playlist listing or a lookup of tracks by id that succeeds holds everything: an empty
+/// listing means an empty playlist, and a track missing from a lookup is gone. Without it, an
+/// empty answer is taken for a failure and changes nothing.
+pub struct WholeAnswers;
+
 /// The stream levels the service serves, best first. Without it there is nothing to choose
 /// between, so the setting stays hidden.
 pub struct Qualities(pub &'static [Offer]);
@@ -637,6 +642,7 @@ impl Feature for Transcodes {}
 impl Feature for Keeps {}
 impl Feature for Downloads {}
 impl Feature for PlainDownloads {}
+impl Feature for WholeAnswers {}
 impl Feature for Qualities {}
 impl Feature for DownloadGap {}
 impl Feature for SongArrival {}

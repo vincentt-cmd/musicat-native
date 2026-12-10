@@ -40,6 +40,7 @@ MAP = {
     "disc-3": ("compact-disc", "vinyl-record-linear", "disc-line"),
     "download": ("download", "download-minimalistic-linear", "download-2-line"),
     "ellipsis": ("more-horiz", "menu-dots-linear", "more-line"),
+    "eye-off": ("eye-closed", "eye-closed-linear", "eye-off-line"),
     "external-link": ("open-new-window", "square-top-down-linear", "external-link-line"),
     "file-music": (None, "music-library-2-linear", "file-music-line"),
     "folder-open": ("folder", "folder-open-linear", "folder-open-line"),

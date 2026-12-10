@@ -143,10 +143,12 @@ While YouTube Music is the current service, Musicat looks for Google Cast device
 
 ## Sessions
 
-Sessions let people listen together through a Sessions server. No server is set by default, so
-Sessions are unavailable until the listener chooses one in the settings: either their own, or
-Sonora's official server at sessions.sonorahq.org, which is run by the Sonora project rather than
-Musicat. Nothing is sent until the listener starts or joins a session.
+Sessions let people listen together through a Sessions server. Musicat has no Sessions server of
+its own yet and the settings offer no choice of one, so Sessions are unavailable in released
+builds, which also ignore the `SONORA_SESSION_SERVER` environment variable. Only a development
+build reads that variable and sends sessions to the server it names. A server chosen in the settings of an older build, Sonora's official one at
+sessions.sonorahq.org or the listener's own, is no longer used. Nothing is sent until the listener
+starts or joins a session.
 
 While in a session, the app sends the server and every other member:
 
@@ -208,6 +210,10 @@ Credentials are sent only to the relevant third-party service when required for 
 Musicat stores application data locally on the user's device, including settings, playback state, provider credentials, local-library information, and other application state required for the application to function correctly.
 
 By default, Musicat keeps the tracks you play on disk, so playing them again downloads nothing. This cache takes up to 2 GB, which can be changed in the settings, and Spotify keeps up to 1 GB more of its own files. Tracks you download are kept until you remove them. Played and downloaded tracks are encrypted with a key held in the operating system's keychain, or in a key file only the user can read when no keychain is available. Downloads from Subsonic, Jellyfin and Plex servers are the exception and are kept as ordinary audio files. Spotify's files stay encrypted under Spotify's own key. Turning off "Keep played tracks" deletes the played tracks and leaves downloads alone.
+
+Musicat songs are kept under the account that played them and play offline from this computer without asking Musicat's servers first. While online, Musicat checks behind a kept song as it plays: a cached copy is deleted when the song was removed or its file replaced, and a download is fetched again when its file was replaced. Each time it syncs online, at sign-in, on reconnecting and hourly, Musicat also asks for every downloaded song and deletes the downloads of songs that were removed. A copy stays on this computer until then, however long it was offline. Nothing is asked while Musicat plays offline, offline mode included. Signing out of Musicat deletes the songs that account kept in the cache and no other account's. Downloaded Musicat songs stay, encrypted, until you remove them, and are listed and opened only for the account that downloaded them. Removing a download moves the song, still encrypted, into the cache, where it is deleted when the cache needs room or the account signs out.
+
+Musicat also keeps your Home page and the playlists you open whole, as text, so a revisit or a restart shows them at once while they are asked for again. Home, its Quick picks included, and the playlists you opened show from this copy while your account signs back in or is offline, and the copy is checked against the account once it has signed in. They are filed under the signed-in account and the service, and another account never reads them. Home is kept for 14 days, and up to 100 playlists for 30 days after you last opened them, together at most 32 MB of each. Editing, deleting or leaving a playlist drops its copy. Signing out drops that account's copies, and Clear in Settings → Playback drops them all. No pictures or audio are kept this way.
 
 ## Logs
 

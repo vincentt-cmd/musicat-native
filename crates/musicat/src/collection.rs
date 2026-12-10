@@ -360,9 +360,12 @@ impl MusicatClient {
             )
             .await
             .context("cannot load the musicat playlist")?;
+        // the query went through, so no row means the playlist is deleted or hidden from the
+        // account, not out of reach
         let row = head
             .into_iter()
             .next()
+            .ok_or(music::Gone)
             .with_context(|| format!("musicat has no playlist {playlist_id}"))?;
         let (entries, externals) =
             tokio::join!(self.entries(playlist_id), self.externals(playlist_id));

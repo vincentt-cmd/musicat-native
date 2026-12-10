@@ -157,10 +157,6 @@ toast-session-lost = ارتباط با Session قطع شد
 toast-session-ended = Session به پایان رسید
 toast-session-left = شما Session را ترک کردید
 toast-session-kicked = میزبان شما را از Session حذف کرد
-toast-sessions-server-saved = سرور Sessions ذخیره شد
-toast-sessions-server-empty = ابتدا نشانی سرور خود را بنویسید
-toast-sessions-server-malformed = این نشانی به‌عنوان نشانی سرور خوانده نمی‌شود
-toast-sessions-server-silent = در این نشانی هیچ سرور Sonora Sessions پاسخ نمی‌دهد، پس ذخیره نشد
 toast-cover-server-saved = سرور کاور ذخیره شد
 toast-cover-server-empty = ابتدا نشانی سرور کاور خود را بنویسید
 
