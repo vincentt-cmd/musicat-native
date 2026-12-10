@@ -13,6 +13,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Songs, Liked Songs, History, Radio and Releases show the accent colour behind the header.
 - Profile, from the account button, shows who you are and cards for the song playing, your top songs and artists, what you played last, pinned playlists and saved albums. Edit your name, handle, bio and picture beside a live preview, and arrange the cards by dragging them between the two columns and a Hidden section only you see, where every card starts, or from each card's menu, which also picks a time range or marks a card friends only. Cards glide to their new places, and letting go anywhere over the lit Hidden section hides a card. Edits and the arrangement stay on this computer until Musicat quits and are not saved to your account. A demo shows how friends and requests could look, with made-up data, and sends nothing.
 - Remove songs you already played from the queue history.
+- Musicat artist pages tell you about the artist: a short biography from Wikipedia, a photo from Wikimedia Commons, where and when they started and links to their own pages, each credited to its source. The page opens at once with your songs, the rest fills in a moment later, and going back to an artist shows it straight away.
+- Artist names on YouTube Music songs are links: in the player, the queue, search and Musicat playlists they open the artist's page in Musicat at once, with what Musicat knows about them filling in after.
+- Two different artists with the same name get pages of their own once the library owner tells them apart, and each page lists only that artist's songs.
+- When Musicat could only make a best guess at which artist a page is about, the page says so beside the biography and the details.
+- The page of a YouTube Music song's artist opens with YouTube Music's own description, picture and popular songs as soon as it opens.
+- An artist opened from a YouTube Music song lands on the same Musicat page as from your library once Musicat knows for sure they are the same artist, with the same picture either way.
+- An artist's page takes its biography, picture and songs from the artist's YouTube Music page once the artist is linked to it, and says so in a line when no YouTube Music page is linked or the profile could not be loaded, with Retry.
+- The library owner can link an artist to their YouTube Music page by pasting its link, and the owner's own corrections still come first.
+- Artist pages you opened before show their profile at once, even after a restart, and refresh it in the background once it is a day old.
+- Artist pages no longer label where their biography and photo come from: the About dialog keeps the credits their licences ask for under Credits, with links to the source and the licence. The Wikipedia line at the end of YouTube Music biographies moves there too.
 - Close a running Musicat from the command line with `quit`, which saves your queue and settings just like Quit in the app.
 - Settings → About shows the commit an installed Musicat build was made from beside its version, so two builds of the same version can be told apart.
 - Choose Musicat's streaming quality from the Streaming quality menu under Settings → Playback: Low, Normal, High or Very high (Opus at 32, 96, 160 or 320 kbps) to use less data, or Original, the file as uploaded, which stays the default. A song without a copy at your level plays the nearest one it has, or the original file.
@@ -85,6 +95,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Moving and resizing elements glide smoothly instead of stepping a pixel at a time.
 - Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
+- The artist link under a Musicat song opens that song's artist, not "Various Artists" for a song on a compilation.
 - On Windows, the top of Settings no longer shows faint lines across it.
 - The window can be dragged by its top edge again while Settings, Profile or another dialog is open, and the window buttons keep working.
 - Musicat albums, artists and playlists you don't own no longer show a heart or a Save button that did nothing, until Musicat can save them.

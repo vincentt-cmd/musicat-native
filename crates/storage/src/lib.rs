@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use rusqlite::Connection;
 
-pub use cache::Cache;
+pub use cache::{ArtistPageLimits, Cache};
 
 /// How many finished connections one database keeps open for the next caller. A burst of
 /// parallel readers opens more, and the ones past this are closed as they come back.

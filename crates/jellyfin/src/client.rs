@@ -818,6 +818,7 @@ impl MusicApi for JellyfinClient {
             upcoming_release: None,
             cover_large: self.covers.artist_large(&artist),
             biography: artist.overview.clone().filter(|bio| !bio.trim().is_empty()),
+            biography_credit: None,
             name: artist.name.unwrap_or_default(),
             banner: None,
             monthly_listeners: None,

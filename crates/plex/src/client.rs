@@ -839,6 +839,7 @@ impl MusicApi for PlexClient {
             banner: None,
             followers: None,
             biography: item.summary.filter(|text| !text.trim().is_empty()),
+            biography_credit: None,
             name: item.title,
             monthly_listeners: None,
             top_tracks: top_tracks.unwrap_or_default(),

@@ -3950,11 +3950,14 @@ impl Playback {
         });
     }
 
-    /// Removes every cached track, downloads aside, and measures the vault again after.
+    /// Removes every cached track and every kept artist page, downloads aside, and measures the
+    /// vault again after.
     pub fn clear_cache(&mut self, cx: &mut Context<Self>) {
         let vault = self.vault.clone();
+        let artist_pages = crate::artist_cache::forget(None);
         self.measured(cx, move || {
             vault.forget();
+            artist_pages();
             vault.usage()
         });
     }

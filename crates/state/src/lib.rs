@@ -1,5 +1,6 @@
 mod ai_filter;
 mod artist;
+mod artist_cache;
 mod autostart;
 mod catalog;
 mod contributors;
@@ -59,7 +60,7 @@ mod wake;
 mod window_shape;
 
 pub use ai_filter::AiFilter;
-pub use artist::{ArtistDetail, ArtistDetailEvent};
+pub use artist::{ArtistDetail, ArtistDetailEvent, OutsidePage, ProfileCheck};
 pub use autostart::Autostart;
 pub use contributors::{Contributor, Contributors};
 pub use control::Control;
