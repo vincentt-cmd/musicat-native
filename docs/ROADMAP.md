@@ -31,8 +31,7 @@ what the environment and the available accounts allow.
 |---|---|---|---|
 | 1 | [Runtime evidence gaps](#runtime-evidence-gaps) of merged work | Each gap below run in a test profile, or accepted by the owner | Open |
 | 2 | Open native pull requests | Each reviewed, its required `ci passed` check green on its latest head, screenshots for visible changes, merged with approval | See [open pull requests](https://github.com/vincentt-cmd/musicat-native/pulls) |
-| 3 | A release that carries the merged Musicat work | Built, installed and checked against the [stable baseline](product/baseline.md) | Everything below is under `[Unreleased]` in [CHANGELOG.md](../CHANGELOG.md) |
-| 4 | Items deferred at the [stable baseline](product/baseline.md#deferred) | Closed by a later pull request, or still listed there | Unchanged unless a later pull request closed them |
+| 3 | A release that carries the merged Musicat work | Built, installed and checked | Everything below is under `[Unreleased]` in [CHANGELOG.md](../CHANGELOG.md) |
 
 ## Current status
 
@@ -48,8 +47,7 @@ reversible owner corrections.
   channel evidence weighed against every same-named rival; anything unclear goes to the owner as
   candidates, and owner decisions prevail. The exact rules live in music-app's
   `supabase/functions/artists/match.ts`.
-- What leaves the app and the server is in [PRIVACY.md](PRIVACY.md) and the
-  [outbound audit](product/outbound-audit.md).
+- What leaves the app and the server is in [PRIVACY.md](PRIVACY.md).
 
 | Part | State | Evidence |
 |---|---|---|
@@ -68,8 +66,7 @@ Not built:
 ### Shared songs and offline playback
 
 Owner decisions of December 9, 2026: every Musicat song is shared with signed-in listeners, and
-Musicat songs are kept on the computer. These replaced the December 7 proposal in backlog items 33
-and 34.
+Musicat songs are kept on the computer. These replaced an earlier December 7 proposal.
 
 | Part | State | Evidence |
 |---|---|---|
@@ -96,24 +93,5 @@ What the merged work has not yet shown in a running app:
   production test write was made ([`DEPLOYMENT.md`][deploy]).
 - **Installed builds**: none of the above has been checked in an installed release build.
 - **Original title and right-click symptom** from the artist profile work: not reproduced.
-
-## History
-
-Earlier plans are kept as dated evidence, not as current tasks:
-
-- [Stable baseline](product/baseline.md): the installer and production backend as of December 7–8.
-- [December 6 roadmap draft](research/product-roadmap.md), listed in the
-  [research index](research/README.md).
-- The December 7 documentation pull requests, merged December 9 after being reconciled so none
-  forms a second roadmap: musicat-native [#8](https://github.com/vincentt-cmd/musicat-native/pull/8)
-  and [#13](https://github.com/vincentt-cmd/musicat-native/pull/13) (architecture review, decision
-  records, search benchmark; its roadmap and progress log are archived as
-  [architecture-review-roadmap.md](research/architecture-review-roadmap.md) and
-  [architecture-review-progress.md](research/architecture-review-progress.md)),
-  [#10](https://github.com/vincentt-cmd/musicat-native/pull/10) and
-  [#14](https://github.com/vincentt-cmd/musicat-native/pull/14) (the [product docs](product/README.md)),
-  [#7](https://github.com/vincentt-cmd/musicat-native/pull/7) (local TTML lyrics verification) and
-  [#19](https://github.com/vincentt-cmd/musicat-native/pull/19) (the Studio upload reference). Their
-  unbuilt backlog stays a source for later work; an item that is picked up moves into this file.
 
 [deploy]: https://github.com/vincentt-cmd/music-app/blob/main/docs/DEPLOYMENT.md

@@ -1,9 +1,9 @@
 # Musicat architecture
 
-What exists, as of musicat-native `main` at `566a5955` and music-app `main` after #14. Proposals
-are marked as such and live in [decisions/](decisions/README.md). Goals and status are in
-[ROADMAP.md](ROADMAP.md). When this file and the code disagree, the code is right and this file
-needs a fix; for production state, music-app's [`docs/DEPLOYMENT.md`][deploy] is the record.
+What exists, as of musicat-native `main` at `566a5955` and music-app `main` after #14. Goals and
+status are in [ROADMAP.md](ROADMAP.md). When this file and the code disagree, the code is right
+and this file needs a fix; for production state, music-app's [`docs/DEPLOYMENT.md`][deploy] is the
+record.
 
 ## What Musicat is
 
@@ -29,25 +29,22 @@ them, and each upload keeps its own identity, lyrics and place in playlists.
         └── signed URL ── Cloudflare R2 (originals, streaming copies, covers)
 ```
 
-- **Identity and data.** Supabase Auth and PostgreSQL
-  ([0001](decisions/0001-supabase-postgres-system-of-record.md)). Only the owner adds, edits or
-  deletes a song.
+- **Identity and data.** Supabase Auth and PostgreSQL. Only the owner adds, edits or deletes a
+  song.
 - **Song sharing.** Every song is shared with signed-in listeners (music-app #14):
   `tracks.shared` defaults to true and a trigger and check keep it true, so an older client that
   writes `shared = false` still succeeds. The read policy is still `shared or is_owner()`.
   Signed-out callers see nothing. Checks that still read `shared`, such as the removal log and
   outside-lookup consent, now treat every song as shared. Playlist privacy is separate
   (`playlists.shared`), and each account keeps its own library, history and preferences.
-- **Playback.** By upload UUID, through the `media` function, to a signed R2 URL
-  ([0002](decisions/0002-r2-media-and-exact-recording-playback.md)), at the listener's chosen
-  quality (Opus copies or the original).
+- **Playback.** By upload UUID, through the `media` function, to a signed R2 URL, at the
+  listener's chosen quality (Opus copies or the original).
 - **Artists.** The `artists` function keeps Musicat-owned artist profiles enriched from free
   sources, with owner corrections first. See the [roadmap](ROADMAP.md#artist-profiles).
 - **Lyrics.** One Musicat response per recording, from `track_lyrics` and `lyrics_candidates`.
-  A queue in Postgres (`lyrics_jobs`) drives lookups
-  ([0007](decisions/0007-background-workers.md)). See [research/lyrics/](research/lyrics/).
+  A queue in Postgres (`lyrics_jobs`) drives lookups.
 - **Search.** No server-side search exists. The client downloads the listing it may see and
-  matches it in memory ([0004](decisions/0004-library-search-engine.md)).
+  matches it in memory.
 
 ## The native client
 
@@ -72,27 +69,12 @@ copy it no longer serves. Downloads are pins kept apart from the size-limited ca
 clears the account's cache, and downloads stay for that account. Home and previously opened
 playlists also show offline, read only. See [PRIVACY.md](PRIVACY.md) for what is stored.
 
-## Proposed, not decided
-
-| Proposal | Record | Status |
-|---|---|---|
-| A dedicated search engine (Meilisearch or Typesense) | [0004](decisions/0004-library-search-engine.md) | Proposed, benchmark pending |
-| Concurrent, progressive search across providers | [0005](decisions/0005-unified-search-across-providers.md) | Proposed |
-| What clients hold locally and how it syncs | [0008](decisions/0008-catalogue-sync-and-local-cache.md) | Proposed |
-| What makes two rows the same recording | [0009](decisions/0009-recording-identity.md) | Proposed |
-| A TypeScript service on Fastify | [0006](decisions/0006-backend-runtime.md) | Deferred |
-| Dedicated background workers | [0007](decisions/0007-background-workers.md) | Deferred |
-| Sonora as the client base | [0003](decisions/0003-native-client-on-sonora.md) | Adopted, evidence owed |
-
 ## Rules that hold across all of it
 
 - Exact-recording playback and stable upload UUIDs.
 - No privileged search or playback bypass, and no metadata sent to a third party beyond what
-  [PRIVACY.md](PRIVACY.md) and the [outbound audit](product/outbound-audit.md) describe.
+  [PRIVACY.md](PRIVACY.md) describes.
 - The Tauri app and older Desktop builds keep working when a backend response evolves.
 - Nothing experimental is merged into `main` or deployed to production without the owner's word.
-
-The December 7 version of this overview, with the repository state of that day, is in git history
-and in the [architecture review](research/architecture-review-progress.md).
 
 [deploy]: https://github.com/vincentt-cmd/music-app/blob/main/docs/DEPLOYMENT.md

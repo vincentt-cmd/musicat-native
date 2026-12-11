@@ -41,12 +41,11 @@ reviews:
     unit_tests:
       enabled: false
 
-  # Generated, vendored or binary content, and dated research kept unchanged on purpose.
+  # Generated, vendored or binary content.
   path_filters:
     - "!Cargo.lock"
     - "!flake.lock"
     - "!docs/THIRD-PARTY.md"
-    - "!docs/research/**"
     - "!assets/icons/**"
     - "!assets/fonts/**"
     - "!assets/linux/icons/**"

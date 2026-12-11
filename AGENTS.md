@@ -266,30 +266,22 @@ implementation details and any work no user can observe. Cutting a release is th
 
 - [docs/ROADMAP.md](docs/ROADMAP.md): goals, priorities, done criteria and dated status links. It
   is the one current roadmap.
-- [docs/PRIVACY.md](docs/PRIVACY.md) and the [outbound audit](docs/product/outbound-audit.md) for
-  anything that sends data out; [docs/product/baseline.md](docs/product/baseline.md) for the
-  installer and release baseline.
+- [docs/PRIVACY.md](docs/PRIVACY.md) for anything that sends data out.
 - music-app's `AGENTS.md` and `docs/DEPLOYMENT.md` for the backend and its deployment record.
-- [docs/decisions/](docs/decisions/README.md) records technology choices. A record marked Proposed
-  or Deferred is not a decision, so do not build on it as one.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the repositories, the client and backend, and
   how they fit together, as the code stands now.
-- The [research index](docs/research/README.md) is dated history, including the architecture
-  review's archived roadmap and progress log; do not track new work in them.
 
 Name a pull request with its repository (musicat-native #52, music-app #11), since both number
 from 1. Current code and the deployment record outrank any status written in a document.
 
-## Musicat research
+## Musicat proposals and lyrics
 
-Consult historical research when it bears directly on the task. Verify what it says against
-current code, or the deployment record for backend state, before relying on it. A proposal in a
-research document becomes a requirement only once the owner adopts it.
+A proposal becomes a requirement only once the owner adopts it; verify any claim against current
+code, or the deployment record for backend state, before relying on it.
 
-For lyrics work, [provider integration research](docs/research/lyrics/provider-integrations.md)
-holds the earlier findings. Recheck any endpoint, access term or source contract you rely on
-before building on it. Preserve native timing, exact-recording validation, provenance and owner
-corrections. Do not commit credentials or raw copyrighted lyrics payloads.
+For lyrics work, recheck any endpoint, access term or source contract you rely on before building
+on it. Preserve native timing, exact-recording validation, provenance and owner corrections. Do
+not commit credentials or raw copyrighted lyrics payloads.
 
 ## Experiments and production
 
