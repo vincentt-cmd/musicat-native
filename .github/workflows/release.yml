@@ -266,7 +266,7 @@ jobs:
           $env:SONORA_BUILD_METADATA = (Resolve-Path build.json).Path
           $env:SONORA_EXE = (Resolve-Path "dist/sonora-$env:VERSION-$env:TARGET.exe").Path
           $env:SONORA_DIST = (Resolve-Path "dist").Path
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "packaging/windows/sonora.iss"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "packaging/windows/musicat.iss"
 
       - name: sign the installer
         if: steps.signing.outputs.policy != ''
