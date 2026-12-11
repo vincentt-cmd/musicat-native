@@ -27,11 +27,27 @@ welcome-invite-short-password = { $count ->
     [one] Choose a password of at least { $count } character.
    *[other] Choose a password of at least { $count } characters.
 }
+welcome-browser = Continue in browser
+welcome-browser-waiting = Waiting for your browser…
+welcome-browser-note = Finish signing in in the browser window that opened.
+welcome-browser-declined = Sign-in was cancelled in the browser.
+welcome-browser-timed-out = The browser didn't come back in time. Try again.
+welcome-browser-refused = The Musicat sign-in service turned the sign-in down. Try again.
+welcome-browser-unreachable = Can't reach Musicat right now. Check your connection and try again.
+welcome-browser-rejected = Musicat didn't accept the sign-in. Try again.
+welcome-browser-failed = Couldn't sign in through the browser. Try again.
+welcome-account-title = Signed in
+welcome-account-name = Name
+welcome-account-email = Email
+welcome-account-id = Musicat account
+welcome-account-sign-out = Sign out
+welcome-account-note = Your library still opens with your email and password for now.
 
 # login
 login-restoring = Checking your saved session…
 login-authorizing = Waiting for authorization in your browser…
 login-browser-confirmed = Sign-in complete. You can return to Musicat.
+login-browser-unfinished = Sign-in didn't finish. You can return to Musicat.
 login-signed-in = Signed in as { $name }
 login-failed-title = Sign-in failed
 login-window-title = Sign in to { $provider }

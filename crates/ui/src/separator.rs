@@ -1,6 +1,7 @@
 use gpui::prelude::*;
-use gpui::{App, Div, Interactivity, Pixels, StyleRefinement, Window, div, px};
+use gpui::{App, Div, Interactivity, Pixels, SharedString, StyleRefinement, Window, div, px};
 
+use crate::metrics::Text;
 use crate::theme::ActiveTheme as _;
 
 const THICKNESS: Pixels = px(1.);
@@ -15,6 +16,8 @@ enum Axis {
 pub struct Separator {
     base: Div,
     axis: Axis,
+    /// A word drawn in the middle of a horizontal rule, such as "or" between two ways in.
+    label: Option<SharedString>,
 }
 
 impl Separator {
@@ -23,6 +26,7 @@ impl Separator {
         Self {
             base: div(),
             axis: Axis::Horizontal,
+            label: None,
         }
     }
 
@@ -31,7 +35,15 @@ impl Separator {
         Self {
             base: div(),
             axis: Axis::Vertical,
+            label: None,
         }
+    }
+
+    /// Breaks a horizontal rule around `label`, drawn small and muted in its middle. A vertical
+    /// rule draws no label.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
     }
 }
 
@@ -49,9 +61,33 @@ impl InteractiveElement for Separator {
 
 impl RenderOnce for Separator {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { mut base, axis } = self;
+        let Self {
+            mut base,
+            axis,
+            label,
+        } = self;
         let theme = cx.theme();
         let overrides = std::mem::take(base.style());
+
+        if let Some(label) = label.filter(|_| axis == Axis::Horizontal) {
+            let rule = || div().flex_1().h(THICKNESS).bg(theme.border);
+            let mut row = base
+                .flex()
+                .items_center()
+                .gap_3()
+                .w_full()
+                .child(rule())
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(theme.text(Text::Tiny))
+                        .text_color(theme.muted_foreground)
+                        .child(label),
+                )
+                .child(rule());
+            row.style().refine(&overrides);
+            return row.into_any_element();
+        }
 
         let mut separator = base.flex_none().bg(theme.border).when_else(
             axis == Axis::Horizontal,
@@ -59,6 +95,6 @@ impl RenderOnce for Separator {
             |this| this.w(THICKNESS),
         );
         separator.style().refine(&overrides);
-        separator
+        separator.into_any_element()
     }
 }

@@ -84,6 +84,15 @@ image server (`upload.wikimedia.org`) to show it. Like any web request, that one
 the device's network address and which photo was asked for. It carries nothing from the account
 or the library.
 
+## The Musicat account
+
+Continue in browser on the sign-in screen opens the system browser at Musicat's sign-in service,
+account.vinn.network, where the listener signs in. The app never sees the password. The browser
+comes back to a temporary listener on this computer alone (127.0.0.1), which closes as soon as the
+sign-in ends. The app then asks the sign-in service for the account's name, username and email, and
+shows the access token it was given to the Musicat API to learn which Musicat account it belongs to.
+None of this is kept on the device: it lasts until the app quits or the listener signs out.
+
 ## Search
 
 A search looks in the Musicat library, which the app keeps on the device, so the query itself goes

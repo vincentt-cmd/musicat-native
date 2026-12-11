@@ -383,24 +383,6 @@ impl LoginView {
             .into_any_element()
     }
 
-    /// A rule with "or" in its middle, between the providers and the offline button.
-    fn divider(&self, cx: &App) -> impl IntoElement {
-        let theme = cx.theme();
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .w_full()
-            .child(div().flex_1().child(Separator::horizontal()))
-            .child(
-                div()
-                    .text_size(theme.text(Text::Tiny))
-                    .text_color(theme.muted_foreground)
-                    .child(t!("login-or")),
-            )
-            .child(div().flex_1().child(Separator::horizontal()))
-    }
-
     /// Plays only the music folders, without any streaming account. With no folder chosen yet
     /// it asks for one first, and a cancelled picker leaves the screen as it was.
     fn offline(&self, pending: bool, cx: &mut Context<Self>) -> Button {
@@ -713,7 +695,11 @@ impl Render for LoginView {
                     .when_some(url, |this, url| this.child(self.url_prompt(url))),
             )
             .child(self.rows(&providers, pending, waiting, cx))
-            .child(div().flex_none().child(self.divider(cx)))
+            .child(
+                div()
+                    .flex_none()
+                    .child(Separator::horizontal().label(t!("login-or"))),
+            )
             .child(div().flex_none().child(self.offline(pending, cx)));
 
         let backdrop = Lattice::new(POOLS.map(|(h, s, l, a)| hsla(h, s, l, a)))

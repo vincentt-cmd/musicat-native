@@ -1,0 +1,43 @@
+//! The Musicat API's answer to who an access token belongs to.
+
+use anyhow::{Context as _, Result, anyhow};
+use reqwest::header::{ACCEPT, AUTHORIZATION};
+use reqwest::{Client, StatusCode};
+use serde::Deserialize;
+
+use crate::Problem;
+
+/// The Musicat account `GET /me` answers with, made on the account's first sign-in.
+#[derive(Deserialize)]
+pub(crate) struct Me {
+    pub(crate) id: String,
+    pub(crate) issuer: String,
+    pub(crate) subject: String,
+}
+
+/// Asks the API at `api` which account `access_token` signs in to.
+pub(crate) async fn me(http: &Client, api: &str, access_token: &str) -> Result<Me> {
+    let response = http
+        .get(format!("{api}/me"))
+        .header(ACCEPT, "application/json")
+        .header(AUTHORIZATION, format!("Bearer {access_token}"))
+        .send()
+        .await
+        .with_context(|| format!("cannot reach the Musicat API at {api}"))
+        .context(Problem::Unreachable)?;
+    let status = response.status();
+    match status {
+        StatusCode::OK => {}
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            return Err(anyhow!("the Musicat API answered {status}").context(Problem::Rejected));
+        }
+        _ => {
+            return Err(anyhow!("the Musicat API answered {status}").context(Problem::Unreachable));
+        }
+    }
+    response
+        .json()
+        .await
+        .context("cannot read the Musicat API's account")
+        .context(Problem::Rejected)
+}
