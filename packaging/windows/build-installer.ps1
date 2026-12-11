@@ -61,7 +61,7 @@ if (-not $env:SONORA_BUILD_METADATA) {
     $env:SONORA_BUILD_METADATA = $metadata
 }
 
-& $iscc (Join-Path $PSScriptRoot "sonora.iss")
+& $iscc (Join-Path $PSScriptRoot "musicat.iss")
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup failed with exit code $LASTEXITCODE"
 }
