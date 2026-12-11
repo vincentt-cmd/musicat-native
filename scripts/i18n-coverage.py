@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Report how much of the en-US strings each locale translates.
 
-With no arguments it rewrites the translation table in README.md. With locale ids, such as
+With no arguments it rewrites the translation table in docs/TRANSLATIONS.md. With locale ids, such as
 `scripts/i18n-coverage.py ko ru`, it lists the keys each of those locales still lacks and the
 keys it keeps that en-US no longer has, grouped by .ftl file with a count per file.
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LANGUAGES = ROOT / "crates/i18n/src/language.rs"
 LOCALES = ROOT / "assets/i18n"
-README = ROOT / "README.md"
+TABLE = ROOT / "docs/TRANSLATIONS.md"
 
 START = "<!-- i18n:start -->"
 END = "<!-- i18n:end -->"
@@ -104,21 +104,21 @@ def check(locale):
         report(stale, f"in {locale} but no longer in {SOURCE} ({len(stale)})")
 
 
-def refresh_readme():
-    readme = README.read_text(encoding="utf-8")
-    if START not in readme or END not in readme:
-        sys.exit(f"{README} has no {START} … {END} block")
+def refresh_table():
+    document = TABLE.read_text(encoding="utf-8")
+    if START not in document or END not in document:
+        sys.exit(f"{TABLE} has no {START} … {END} block")
 
-    head, rest = readme.split(START, 1)
+    head, rest = document.split(START, 1)
     _, tail = rest.split(END, 1)
-    README.write_text(f"{head}{START}\n\n{table()}\n\n{END}{tail}", encoding="utf-8")
+    TABLE.write_text(f"{head}{START}\n\n{table()}\n\n{END}{tail}", encoding="utf-8", newline="\n")
     print(table())
 
 
 def main():
     locales = sys.argv[1:]
     if not locales:
-        refresh_readme()
+        refresh_table()
         return
     for index, locale in enumerate(locales):
         if index:

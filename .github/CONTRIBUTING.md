@@ -50,7 +50,7 @@ change nobody can see needs none.
 
 English must be present for every key. Other locales can lag behind, since a missing key falls back to English.
 It's okay to machine-translate a language you don't speak. Run `scripts/i18n-coverage.py` afterwards to refresh
-the table in the README. `scripts/i18n-coverage.py ko` lists the keys Korean still lacks, and any key it keeps that
+the table in [docs/TRANSLATIONS.md](../docs/TRANSLATIONS.md). `scripts/i18n-coverage.py ko` lists the keys Korean still lacks, and any key it keeps that
 English no longer has, grouped by file.
 
 ## Accessibility

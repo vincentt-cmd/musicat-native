@@ -118,7 +118,7 @@ local:
 # is not an i18n pull request, so every changed file has to fall inside this one pattern.
 i18n:
   - changed-files:
-      - any-glob-to-all-files: "{assets/i18n/**,crates/i18n/**,scripts/i18n-coverage.py,README.md}"
+      - any-glob-to-all-files: "{assets/i18n/**,crates/i18n/**,scripts/i18n-coverage.py,docs/TRANSLATIONS.md}"
 
 icons:
   - changed-files:
