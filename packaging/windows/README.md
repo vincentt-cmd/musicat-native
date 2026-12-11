@@ -17,6 +17,6 @@ Only the publishable key may go in. Never put the service-role key (`sb_secret_â
 
 Neither workflow sets these variables or checks the executable for them, and Inno Setup packages whatever executable it is given. Before handing out an installer, check that:
 
-- the executable contains `<project-ref>.supabase.co` and contains neither `sb_secret_` nor `service_role`;
-- a fresh install, on a profile with no saved Musicat session, reaches the sign-in screen and signs in with only an email and a password;
+- the executable contains the intended project's URL (`https://<project-ref>.supabase.co`) and its publishable key (`sb_publishable_â€¦`), and contains neither `sb_secret_` nor `service_role`;
+- a fresh install, on a profile with no saved Musicat session and with `MUSICAT_SUPABASE_URL` and `MUSICAT_SUPABASE_KEY` both unset (so they cannot mask what was compiled in), reaches the sign-in screen and signs in with only an email and a password;
 - the installer's SHA-256 is recorded next to where it is shared.
