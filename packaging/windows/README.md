@@ -11,7 +11,7 @@ The GitHub Actions workflows are the reference for packaging: each installs Inno
 
 ## Required configuration: the project, at compile time
 
-A build can sign in only if `MUSICAT_SUPABASE_URL` (`https://<project-ref>.supabase.co`) and `MUSICAT_SUPABASE_KEY` (the project's **publishable** key, `sb_publishable_…`) are set while `cargo build` runs; they are compiled in (`option_env!` in `crates/musicat/src/auth.rs`). Without them a new sign-in fails with "MUSICAT_SUPABASE_URL is not set". Setting them when packaging or launching is too late. At run time the same variables override the compiled values, for example to point at the local stack.
+The app reads `MUSICAT_SUPABASE_URL` (`https://<project-ref>.supabase.co`) and `MUSICAT_SUPABASE_KEY` (the project's **publishable** key, `sb_publishable_…`) from its environment when it runs, and otherwise uses the values compiled in when they were set while `cargo build` ran (`option_env!` in `crates/musicat/src/auth.rs`). Launching with them set is enough for that run, for example to point at the local stack, but a build to hand out must have them compiled in so that it signs in without anyone setting variables; without either, a new sign-in fails with "MUSICAT_SUPABASE_URL is not set". Setting them only while packaging does not embed them.
 
 Only the publishable key may go in. Never put the service-role key (`sb_secret_…` or a `service_role` JWT), a database password or connection string, or any account credentials into a build's environment; the app refuses an `sb_secret_` key.
 
