@@ -10,7 +10,7 @@ Recorded 2026-12-07. This is the baseline to keep while Musicat moves into daily
 | SHA-256 | `9d3cecb36c667ee8d23c7e5fff9603066a83ca453342f634bfba4b8a82d61160` |
 | Source | `main` at `61ed59321bc6689fff8802016277b55458533516` (#25 consolidation and #26 installer identity). `main` has since gained only `packaging/windows/README.md` (#27), so the product code is unchanged. |
 | Installed `musicat.exe` SHA-256 | `af73722e48fab5eebff8123a9a051fb272c9dd999368244eb4468c07abc929a4` |
-| Built with | `MUSICAT_SUPABASE_URL` and the project's publishable key compiled in. It contains no secret key, database or account credentials. Build steps: `packaging/windows/README.md`. |
+| Built with | `MUSICAT_SUPABASE_URL` and the project's publishable key compiled in. It contains no secret key, database or account credentials. Build steps: [`packaging/windows/README.md` at `a448f00e`](https://github.com/vincentt-cmd/musicat-native/blob/a448f00e983db7612b3af6860e58491db9b7bb43/packaging/windows/README.md). |
 | Identity | Inno Setup AppId `{09F98ABF-8F26-4FE0-8FF1-5CA4AEA65702}` (permanent), "Musicat", `musicat.exe`, `%LOCALAPPDATA%\Programs\Musicat`. Separate from Sonora and Musicat Desktop. |
 | Data | `%APPDATA%\musicat-prototype` and `%LOCALAPPDATA%\musicat-prototype`. Uninstalling keeps them. |
 | Updates | The in-app updater is switched off at compile time. A new version means a new installer, shared by hand. |
