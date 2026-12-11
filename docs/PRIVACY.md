@@ -91,7 +91,12 @@ account.vinn.network, where the listener signs in. The app never sees the passwo
 comes back to a temporary listener on this computer alone (127.0.0.1), which closes as soon as the
 sign-in ends. The app then asks the sign-in service for the account's name, username and email, and
 shows the access token it was given to the Musicat API to learn which Musicat account it belongs to.
-None of this is kept on the device: it lasts until the app quits or the listener signs out.
+
+The app keeps the access token, the account's name, username, email and Musicat account id in
+memory only, until the app quits or the listener signs out. It writes none of them to disk. The
+app's local log notes only that a browser sign-in started (with the port it listened on), succeeded,
+was cancelled or failed and why, never who signed in. The sign-in service may keep its own session
+in the browser, as any website does, under the browser's control rather than the app's.
 
 ## Search
 

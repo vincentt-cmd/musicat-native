@@ -93,12 +93,11 @@ pub struct Account {
     expires_at: Option<SystemTime>,
 }
 
-/// Names the account only, so a sign-in printed into a log never carries its email or token.
+/// Prints no field at all, so an account printed into a log never carries its id, name, email
+/// or token.
 impl std::fmt::Debug for Account {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Account")
-            .field("id", &self.id)
-            .finish_non_exhaustive()
+        f.debug_struct("Account").finish_non_exhaustive()
     }
 }
 
@@ -203,7 +202,7 @@ impl Attempt {
                 anyhow!("the Musicat API answered for another account").context(Problem::Rejected)
             );
         }
-        log::info!("identity: signed in as Musicat account {}", me.id);
+        log::info!("identity: Musicat sign-in succeeded");
         Ok(Account {
             id: me.id,
             subject: claims.sub,
@@ -415,6 +414,29 @@ mod tests {
         assert!(seen.lock().unwrap().exchanged);
         // the listener is gone with the attempt
         assert!(reqwest::get(redirect).await.is_err());
+    }
+
+    #[test]
+    fn a_printed_account_carries_nothing_that_identifies_it() {
+        let account = super::Account {
+            id: "account-1".to_owned(),
+            subject: "subject-1".to_owned(),
+            name: Some("Ada".to_owned()),
+            username: Some("ada".to_owned()),
+            email: Some("ada@example.com".to_owned()),
+            access_token: "access-1".to_owned(),
+            expires_at: None,
+        };
+        let printed = format!("{account:?}");
+        for secret in [
+            "account-1",
+            "subject-1",
+            "Ada",
+            "ada@example.com",
+            "access-1",
+        ] {
+            assert!(!printed.contains(secret), "{secret} was printed");
+        }
     }
 
     #[tokio::test]
