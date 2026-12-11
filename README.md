@@ -1,6 +1,14 @@
+<div align="center">
+  
 # Musicat
 
-Musicat is a desktop music player for Windows, macOS, and Linux. Follow along with synced lyrics or download albums and playlists for offline listening.
+**A desktop music player for Windows, macOS, and Linux. Follow along with synced lyrics or download albums and playlists for offline listening.**
+
+[![CI](https://img.shields.io/github/actions/workflow/status/vincentt-cmd/musicat-native/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0d0d10&logo=githubactions&logoColor=white)](https://github.com/vincentt-cmd/musicat-native/actions/workflows/ci.yml)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-2ec4b6?style=flat-square&labelColor=0d0d10)](#run-locally)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-534dff?style=flat-square&labelColor=0d0d10)](./COPYING)
+
+</div>
 
 ## Run locally
 
