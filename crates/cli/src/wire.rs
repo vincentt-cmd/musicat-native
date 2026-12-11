@@ -657,8 +657,8 @@ mod tests {
         assert!(printed.contains("\"kind\":\"suggested\""), "{printed}");
     }
 
-    /// scripts/windows-gui/MusicatGuiTest.psm1 writes these lines to the instance pipe itself, so
-    /// it can check the server's pid on the same connection, and reads these replies.
+    /// Pins the exact lines an out-of-process client writes to the instance pipe itself (to check
+    /// the server's pid on the same connection), and the replies it reads.
     #[test]
     fn the_windows_test_helper_lines_hold() {
         use crate::commands::{Level, PlaybackCommand, Switch};
