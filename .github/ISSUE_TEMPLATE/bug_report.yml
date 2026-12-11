@@ -11,6 +11,8 @@ body:
         `~/Library/Caches/musicat-prototype/sonora.log` on macOS and
         `%LOCALAPPDATA%\musicat-prototype\sonora.log` on Windows. Reproduce the problem first, then attach
         the tail of that file. `SONORA_LOG=debug` on the command line makes it more detailed.
+        Those paths are for a release build on its default profile; a debug build or a named
+        `MUSICAT_INSTANCE` writes under `musicat-prototype-dev` or `musicat-prototype-<name>` instead.
 
   - type: textarea
     id: summary
@@ -38,6 +40,7 @@ body:
       description: Where the music you were playing or browsing comes from. Pick every one that shows the problem.
       multiple: true
       options:
+        - Musicat
         - Apple Music
         - Spotify
         - YouTube Music
@@ -52,24 +55,19 @@ body:
   - type: input
     id: version
     attributes:
-      label: Musicat version
-      description: The first line of the log file names it.
-      placeholder: 0.29.0
+      label: Musicat version or commit
+      description: The version from the first line of the log file, or the commit you built from.
+      placeholder: a1b2c3d
     validations:
       required: true
 
   - type: dropdown
     id: install
     attributes:
-      label: How you installed it
+      label: How you got it
       options:
-        - Flatpak
-        - AUR
-        - Nix
-        - Homebrew
-        - macOS disk image
-        - Windows installer
         - Built from source
+        - Windows installer
         - Other
     validations:
       required: true
@@ -138,6 +136,4 @@ body:
       label: Before you submit
       options:
         - label: I searched the existing issues
-          required: true
-        - label: I am running the latest release
           required: true
