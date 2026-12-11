@@ -365,9 +365,6 @@ def main():
         scalable.parent.mkdir(parents=True, exist_ok=True)
         scalable.write_text(round_svg(master, 512), encoding="utf-8")
 
-        (ROOT / ".github" / "readme-icon.svg").write_text(
-            readme_svg(master), encoding="utf-8"
-        )
         (assets / "macos").mkdir(parents=True, exist_ok=True)
         (assets / "macos" / "sonora.svg").write_text(readme_svg(master), encoding="utf-8")
         (assets / "windows").mkdir(parents=True, exist_ok=True)
@@ -429,7 +426,7 @@ def main():
 
     print(
         f"icons: {len(LINUX_SIZES)} linux png, 1 linux svg, 1 icns, 1 ico,"
-        f" {len(TRAY_SIZES)} tray png, 1 readme svg, 1 macos svg, 1 windows svg"
+        f" {len(TRAY_SIZES)} tray png, 1 macos svg, 1 windows svg"
         f"{', 1 icon bundle, 1 car' if compiled else ''}"
     )
 

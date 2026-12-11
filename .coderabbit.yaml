@@ -50,7 +50,6 @@ reviews:
     - "!assets/icons/**"
     - "!assets/fonts/**"
     - "!assets/linux/icons/**"
-    - "!.github/screenshots/**"
     - "!**/*.{png,jpg,jpeg,gif,ico,icns,webp,ttf,otf,woff,woff2}"
 
   path_instructions:
