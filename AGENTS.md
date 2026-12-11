@@ -115,8 +115,8 @@ sonora → views → state → logic → lyrics → music → sound
   into `assets/fonts/`. Call sites spell `"icons/<name>.svg"` and resolve it with `icons::path` at
   render.
 - **Generated files are regenerated, never edited.** App icons come from
-  `scripts/generate-icons.py`, `docs/THIRD-PARTY.md` from `scripts/generate-notices.py`, the README
-  translation table from `scripts/i18n-coverage.py`.
+  `scripts/generate-icons.py`, `docs/THIRD-PARTY.md` from `scripts/generate-notices.py`, the
+  translation table in `docs/TRANSLATIONS.md` from `scripts/i18n-coverage.py`.
 - **Add only useful tests.** A test earns its place when it pins down a rule, a parser, a tricky
   edge case or a bug that could come back. Leave out tests that restate the code or only raise
   coverage. Existing tests are `#[cfg(test)] mod tests`
