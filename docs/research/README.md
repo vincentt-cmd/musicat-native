@@ -6,7 +6,7 @@ Read the relevant documents before planning or implementation. These are dated r
 |---|---|
 | [Engineering notes](engineering-notes.md) | Backend, playback, architecture references, backups and release gates |
 | [Native Studio cloud uploads](studio-cloud-uploads.md) | December 7 reference for the owner uploader: Desktop behavior, source references, the proposed workflow and staging gates. Built in musicat-native #20 and #29 |
-| [Cross-session checkpoints](session-checkpoints.md) | Native migration, CI/CD, later lyrics fixes, cloud requests and rollout |
+| [Cross-session checkpoints](https://github.com/vincentt-cmd/musicat-native/blob/566a595511697526fb501c4f0bdb3c0cfd6f7ac0/docs/research/session-checkpoints.md) | Archived (removed from the tree; link pinned to `566a595`): native migration, CI/CD, later lyrics fixes, cloud requests and rollout |
 | [Product roadmap](product-roadmap.md) | Historical December 6 draft: UX ideas, 65-track pilot, proposed priorities. Current roadmap: [ROADMAP](../ROADMAP.md) |
 | [Lyrics product plan](lyrics/product-plan.md) | Resolver contract, matching, UX, privacy and benchmark criteria |
 | [Lyrics prototype handoff](lyrics/prototype-handoff.md) | Local commits, worker and TTML tests, eight-track benchmark |
@@ -21,7 +21,7 @@ Read the relevant documents before planning or implementation. These are dated r
 | [Federated search benchmark design](search/federated-search-benchmark.md) | Provider concurrency, progressive results, cancellation, dedupe, timeouts, failure isolation |
 | [Multi-provider search](search/multi-provider-search.md) | What Sonora's provider abstraction needs for concurrent, progressive search |
 | [SoundCloud branch review](soundcloud-branch.md) | Upstream's unmerged SoundCloud provider and its compatibility |
-| [Reconciliation plan](reconciliation-plan.md) | December 7 plan for the open PRs and divergent branches; the PRs it names have since merged or closed |
+| [Reconciliation plan](https://github.com/vincentt-cmd/musicat-native/blob/566a595511697526fb501c4f0bdb3c0cfd6f7ac0/docs/research/reconciliation-plan.md) | Archived (removed from the tree; link pinned to `566a595`): December 7 plan for the open PRs and divergent branches; the PRs it names have since merged or closed |
 | [Architecture review roadmap](architecture-review-roadmap.md) and [progress log](architecture-review-progress.md) | Archived December 7 roadmap (decision gates A–D, comparisons owed) and the review's log, including where the paused benchmark stopped |
 | [Architecture synthesis](architecture-synthesis.md) | December 7 umbrella proposal: invariants, decision register, parallel tracks. Proposed, not accepted |
 | [Architecture reconciliation](architecture-reconciliation.md) | The synthesis read against the records and the code: conflicts, missing dependencies, what Sonora already has, what to leave out |
