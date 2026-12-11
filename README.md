@@ -8,8 +8,6 @@ Musicat is a desktop music player for Windows, macOS, and Linux. Follow along wi
 - **macOS** — Install Xcode and Rust with rustup.
 - **Linux** — From the repository root, run `nix develop` to load the toolchain and native dependencies.
 
-For a build with sign-in, set the [project configuration](packaging/windows/README.md#required-configuration-the-project-at-compile-time) before compiling.
-
 From the repository root, build and launch Musicat with:
 
 ```sh

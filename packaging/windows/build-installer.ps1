@@ -18,7 +18,7 @@ $outputPath = Join-Path $root $Output
 # the gap shows only at the next sign-in. Refuse to package it, and refuse a secret key.
 $binary = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($source.Path))
 if ($binary -notmatch 'https://[a-z0-9]+\.supabase\.co') {
-    throw "$Executable has no Musicat project compiled in: set MUSICAT_SUPABASE_URL and MUSICAT_SUPABASE_KEY, then rebuild it (packaging/windows/README.md)"
+    throw "$Executable has no Musicat project compiled in: set MUSICAT_SUPABASE_URL and MUSICAT_SUPABASE_KEY, then rebuild it"
 }
 if (-not $binary.Contains("sb_publishable_")) {
     throw "$Executable has no publishable key compiled in: set MUSICAT_SUPABASE_KEY to the project's sb_publishable_ key, then rebuild it"
