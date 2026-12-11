@@ -2,8 +2,6 @@
 
 Musicat is a desktop music player for Windows, macOS, and Linux. Follow along with synced lyrics or download albums and playlists for offline listening.
 
-![Musicat’s album view showing Sonder’s Too Late To Die Young](.github/screenshots/musicat-album.png)
-
 ## Run locally
 
 - **Windows** — Install Rust with rustup and the **Desktop development with C++** workload in Visual Studio Build Tools. Open Developer PowerShell.
