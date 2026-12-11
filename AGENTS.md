@@ -262,34 +262,35 @@ line saying what someone using Sonora can now do, since the notes are posted to 
 implementation details and any work no user can observe. Cutting a release is the
 `release-sonora` skill.
 
-## Musicat documents: reading order
+## Musicat documents
 
-Before Musicat product, backend or release work, read in this order and stop at what the task needs:
-
-1. This file, for the working rules.
-2. [docs/ROADMAP.md](docs/ROADMAP.md): goals, priorities, done criteria and dated status links.
-   Until musicat-native #60 merges it exists only on the `docs/artist-profiles-roadmap` branch.
-3. The runbook for the area: [docs/PRIVACY.md](docs/PRIVACY.md) and the
-   [outbound audit](docs/product/outbound-audit.md) for anything that sends data out (the artist
-   profile versions are on musicat-native #52's branch until it merges);
-   [docs/product/baseline.md](docs/product/baseline.md) for the installer and release baseline;
-   music-app's `AGENTS.md` and `docs/DEPLOYMENT.md` for the backend (on music-app `main` since
-   music-app #11 merged; its record of the later v2 deploy is on music-app #12's
-   `docs/artist-v2-deployment` branch until it merges).
-4. The [research index](docs/research/README.md), as dated history.
+- [docs/ROADMAP.md](docs/ROADMAP.md): goals, priorities, done criteria and dated status links. It
+  is the one current roadmap.
+- [docs/PRIVACY.md](docs/PRIVACY.md) and the [outbound audit](docs/product/outbound-audit.md) for
+  anything that sends data out; [docs/product/baseline.md](docs/product/baseline.md) for the
+  installer and release baseline.
+- music-app's `AGENTS.md` and `docs/DEPLOYMENT.md` for the backend and its deployment record.
+- [docs/decisions/](docs/decisions/README.md) records technology choices. A record marked Proposed
+  or Deferred is not a decision, so do not build on it as one.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is a December 7 overview of what existed then.
+- The [research index](docs/research/README.md) is dated history, including the architecture
+  review's archived roadmap and progress log; do not track new work in them.
 
 Name a pull request with its repository (musicat-native #52, music-app #11), since both number
-from 1. A file that exists only on an unmerged branch is read from that branch, never assumed to
-be on `main`. Current code and the deployment record outrank any status written in a document.
+from 1. Current code and the deployment record outrank any status written in a document.
 
-## Musicat lyrics research
+## Musicat research
 
-Before changing lyrics lookup, provider integrations, matching, timing formats, or the lyrics backend/renderer, read [provider integration research](docs/research/lyrics/provider-integrations.md). Build on the existing findings rather than repeating research. Treat the document as a dated research handoff, not a verified live API contract; recheck endpoints, access terms, and source code before implementation. Preserve native timing, exact-recording validation, provenance, and owner corrections. Distinguish verified findings from assumptions, and update the research document with significant new evidence, source references, benchmark results, and unresolved questions. Do not commit credentials or raw copyrighted lyrics payloads.
+Consult historical research when it bears directly on the task. Verify what it says against
+current code, or the deployment record for backend state, before relying on it. A proposal in a
+research document becomes a requirement only once the owner adopts it.
 
-## Musicat research and historical decisions
+For lyrics work, [provider integration research](docs/research/lyrics/provider-integrations.md)
+holds the earlier findings. Recheck any endpoint, access term or source contract you rely on
+before building on it. Preserve native timing, exact-recording validation, provenance and owner
+corrections. Do not commit credentials or raw copyrighted lyrics payloads.
 
-Before architecture, playback, backend, release, or product planning work, consult the [research index](docs/research/README.md) and relevant documents. Treat dated reports as historical evidence, verify current code and deployment state, and record significant new findings in the appropriate research document. Do not overwrite older benchmark results or silently promote proposals into current implementation facts.
+## Experiments and production
 
-## Musicat architecture and decisions
-
-Goals, priorities and done criteria are in [docs/ROADMAP.md](docs/ROADMAP.md), the one current roadmap. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is a December 7 overview of what existed then. Technology choices are recorded in [docs/decisions/](docs/decisions/README.md); a record marked Proposed or Deferred is not a decision, so do not build on it as one. The architecture review's December 7 roadmap and progress log are archived in [docs/research/](docs/research/README.md) as dated history; do not track new work in them. Keep experiments on their own branch or in their own folder, and do not deploy to production, run an irreversible migration or merge experimental work into `main` without the owner's word.
+Keep experiments on their own branch or in their own folder, and do not deploy to production, run
+an irreversible migration or merge experimental work into `main` without the owner's word.

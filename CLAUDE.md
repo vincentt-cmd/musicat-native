@@ -1,7 +1,5 @@
 @AGENTS.md
 
-For lyrics-related work, read `docs/research/lyrics/provider-integrations.md` before planning or implementation. Follow the Musicat lyrics research instructions in AGENTS.md and update the research handoff when significant findings are verified.
-
 ## Testing Musicat on Windows: background-safe by default
 
 The person at the desktop keeps using VS Code, a browser and other apps while tests run. These rules are the default for every Windows test, and `scripts/windows-gui/` enforces them.
