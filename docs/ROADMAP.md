@@ -1,8 +1,8 @@
 # Musicat roadmap
 
-Updated December 9, 2026 (UTC). This file holds the goals, the priorities and what "done" means for
-each. Pull request and deployment state changes often, so the status column only says where things
-stood on that date and links to the record that holds the detail. Check GitHub before acting on it.
+The goals, the priorities and what "done" means for each. Status describes musicat-native `main`
+at `566a5955` and music-app `main` after #14. Pull request and deployment state changes often, so
+check GitHub and music-app's [`docs/DEPLOYMENT.md`][deploy] before acting on it.
 
 Two repositories are involved. Pull requests are always named with their repository, because both
 number from 1:
@@ -27,73 +27,75 @@ what the environment and the available accounts allow.
 
 ## Priorities
 
-| # | Work | Done when | Status on December 9, 2026 |
+| # | Work | Done when | Status |
 |---|---|---|---|
-| 1 | [Artist profiles](#artist-profiles) | Backend merged so music-app `main` matches production; native client merged; the signed-in flow run end to end; actual-app screenshots attached, or the gap accepted by the owner at merge | Backend merged ([music-app #11](https://github.com/vincentt-cmd/music-app/pull/11), `45ce6ba`) and deployed from it; native client a draft ([musicat-native #52](https://github.com/vincentt-cmd/musicat-native/pull/52)), not merged |
-| 2 | Other open native pull requests | Each reviewed, its required `ci passed` check green on its latest head, screenshots for visible changes, merged with approval | See [open pull requests](https://github.com/vincentt-cmd/musicat-native/pulls) |
-| 3 | [Musicat audio cache and shared songs](#musicat-audio-cache-and-shared-songs) | Native and backend pull requests merged in order, the backend migrations applied with owner approval, sign-out purge checked in a test profile | All drafts, none merged or deployed |
+| 1 | [Runtime evidence gaps](#runtime-evidence-gaps) of merged work | Each gap below run in a test profile, or accepted by the owner | Open |
+| 2 | Open native pull requests | Each reviewed, its required `ci passed` check green on its latest head, screenshots for visible changes, merged with approval | See [open pull requests](https://github.com/vincentt-cmd/musicat-native/pulls) |
+| 3 | A release that carries the merged Musicat work | Built, installed and checked against the [stable baseline](product/baseline.md) | Everything below is under `[Unreleased]` in [CHANGELOG.md](../CHANGELOG.md) |
 | 4 | Items deferred at the [stable baseline](product/baseline.md#deferred) | Closed by a later pull request, or still listed there | Unchanged unless a later pull request closed them |
 
-## Artist profiles
+## Current status
+
+### Artist profiles
 
 Musicat owns each artist: a stable profile UUID with outside ids, song credits, sourced facts and
 reversible owner corrections.
-
-### Scope
 
 - Free sources only: MusicBrainz, then a Wikidata item that links back to the same MusicBrainz id,
   then English Wikipedia and Commons images. Each fact keeps its source and licence. No Apple Music
   or Last.fm enrichment.
 - A shared name never establishes identity. Automatic linking needs clear song, ISRC or YouTube
   channel evidence weighed against every same-named rival; anything unclear goes to the owner as
-  candidates, and owner decisions prevail. The exact rules live in music-app #11's
+  candidates, and owner decisions prevail. The exact rules live in music-app's
   `supabase/functions/artists/match.ts`.
-- A private song takes part only when outside lookup is allowed for it (shared OR
-  `allow_external_lookup`), on every enrichment path. What leaves the app and the server is
-  described in [PRIVACY.md](PRIVACY.md) and the [outbound audit](product/outbound-audit.md); the
-  versions that cover artist profiles are in musicat-native #52 until it merges.
+- What leaves the app and the server is in [PRIVACY.md](PRIVACY.md) and the
+  [outbound audit](product/outbound-audit.md).
 
-### Status
+| Part | State | Evidence |
+|---|---|---|
+| Backend | music-app [#11](https://github.com/vincentt-cmd/music-app/pull/11) merged as `45ce6ba`; runbook [#12](https://github.com/vincentt-cmd/music-app/pull/12) merged. Deployed December 9 (v1 from `2fe2071`, then v2 from `45ce6ba` with `artist_guess` on); library pass on since 06:49 UTC that day. YouTube Music matching ([#13](https://github.com/vincentt-cmd/music-app/pull/13)) followed on December 10 | [`DEPLOYMENT.md`][deploy] lists live versions, settings and rollback; [first deployment](https://github.com/vincentt-cmd/music-app/pull/11#issuecomment-7541435160), [library pass](https://github.com/vincentt-cmd/music-app/pull/11#issuecomment-7542967605), [v2](https://github.com/vincentt-cmd/music-app/pull/11#issuecomment-7544315915) |
+| Native client | musicat-native [#52](https://github.com/vincentt-cmd/musicat-native/pull/52) merged December 10: profile pages, best-guess note, linked YouTube Music page, owner linking of a YouTube Music page, per-account disk cache with a daily refresh, credits behind a toggle. Not in a release | Screenshots and capture conditions in #52 and its comments |
 
-| Part | State on December 9, 2026 | Evidence | Next action |
-|---|---|---|---|
-| Backend (music-app #11) | **Merged** as `45ce6ba` with owner approval. First deployed from `2fe2071` (v1); after the merge, the tentative-match and job-progress migrations were applied and the `artists` function redeployed from `45ce6ba` as v2, with `artist_guess` on. Library pass on since 06:49 UTC, with owner approval | [First deployment record](https://github.com/vincentt-cmd/music-app/pull/11#issuecomment-7541435160), [library pass record](https://github.com/vincentt-cmd/music-app/pull/11#issuecomment-7542967605), [merge and v2 deployment record](https://github.com/vincentt-cmd/music-app/pull/11#issuecomment-7544315915); runbook update in music-app [#12](https://github.com/vincentt-cmd/music-app/pull/12), unmerged | Review and merge music-app #12 with owner approval |
-| Native client (musicat-native #52) | Draft, **not merged**, in no release; head `3d314c54`, mergeable; installed builds not checked. Besides the best-guess label on the About card and dialog, it now shows a linked YouTube Music artist page beside the Musicat profile (biography, picture, popular songs), moves a YouTube credit to the Musicat profile page once the profile names it, routes Musicat artists by profile id, keeps read profiles on disk per account with a daily background refresh, lets the library owner link a YouTube Music page, and keeps source credits behind a credits toggle | Its pull request description; `ci passed` green on `3d314c54` (hosted, checked December 9) | Review and merge with owner approval |
-| Signed-in end to end | **Not run**: no user token was available, for v1 or v2 | Database side checked as owner and listener (first deployment record); v2 checked read-only and signed out | Run once a token is available |
-| Screenshots | Before and after captures attached to #52 for the YouTube Music artist page, the best-guess note and the credits toggle; their conditions are in its comments | #52 description | Review them with the pull request |
-| Original title and right-click symptom | Not reproduced | None | Reproduce or close |
+Do not reapply the artist migrations or the superseded pre-deployment patch; music-app's
+`docs/DEPLOYMENT.md` says why. Stopping the library pass is `artist_library_pass(false)`, with
+owner approval.
 
-The backend's operational detail (live migration versions, settings, how to stop enrichment and
-roll back) is in music-app's `AGENTS.md` and `docs/DEPLOYMENT.md`, on music-app `main` since #11
-merged. The v2 live versions and its rollback are recorded in music-app #12 until it merges, and in
-the merge and v2 deployment record. Do not reapply the artist migrations or the superseded
-pre-deployment patch; that file says why.
+Not built:
 
-### Not built
-
-- Owner review UI for candidates, overrides and rejections. Today these go through the backend.
+- An owner review UI for candidates, overrides and rejections. Today these go through the backend.
 - Hover prefetch of artist profiles.
 
-### Optional
+### Shared songs and offline playback
 
-- The library pass (`artist_library_pass(true)`), which enriches artists nobody has opened, was
-  turned on at 06:49 UTC on December 9 with owner approval. Stopping it is
-  `artist_library_pass(false)`; see the library pass record.
+Owner decisions of December 9, 2026: every Musicat song is shared with signed-in listeners, and
+Musicat songs are kept on the computer. These replaced the December 7 proposal in backlog items 33
+and 34.
 
-## Musicat audio cache and shared songs
-
-Owner decisions of December 9, 2026: every Musicat upload is shared with signed-in listeners, and
-Musicat songs are kept on the computer. A song that played whole is cached from the bytes that
-streamed and plays offline afterwards, with no lease and no per-play check; songs, albums and
-playlists download as independent pins; storage is scoped to the account and cleared at sign-out.
-These replace the December 7 proposal in musicat-native #14's backlog items 33 and 34.
-
-| Part | State on December 9, 2026 | Next action |
+| Part | State | Evidence |
 |---|---|---|
-| Audio cache and downloads ([musicat-native #64](https://github.com/vincentt-cmd/musicat-native/pull/64)) | Draft, **not merged**, head `548c33cd`. Sign-out purge, eviction and the refresh of a replaced download not run on a live account | Review; check sign-out in a test profile; merge with owner approval |
-| Share every upload in the client ([musicat-native #63](https://github.com/vincentt-cmd/musicat-native/pull/63)) | Draft, **not merged**, head `0ac5cc40`. The owner's upload settings screenshot is blocked: it needs an owner account | Review; merge with owner approval alongside music-app #14 |
-| Share every song in the backend ([music-app #14](https://github.com/vincentt-cmd/music-app/pull/14)) | Draft, **not merged, not applied**: migrations `20261213000000` and `20261213010000` exist only on the branch | Review; merge and apply with owner approval |
-| Home and playlists from what they showed last ([musicat-native #62](https://github.com/vincentt-cmd/musicat-native/pull/62)) | Draft, **not merged**, head `bc72dc3a` | Review; merge with owner approval |
+| Every song shared, backend | music-app [#14](https://github.com/vincentt-cmd/music-app/pull/14) merged. Its migrations share every song, default `tracks.shared` to true, and keep it true on insert and update for older clients. Playlist privacy (`playlists.shared`) is separate and unchanged. The record says they were applied on December 10 with `media` v21 | [`DEPLOYMENT.md`, Duplicates and shared songs](https://github.com/vincentt-cmd/music-app/blob/main/docs/DEPLOYMENT.md#duplicates-and-shared-songs) and its [#14 record](https://github.com/vincentt-cmd/music-app/pull/14#issuecomment-7576486940) |
+| Every upload shared, client | musicat-native [#63](https://github.com/vincentt-cmd/musicat-native/pull/63) merged: uploads send `shared: true` and the private-songs setting is gone | #63 screenshots, owner test account in Windows Sandbox |
+| Audio cache and downloads | musicat-native [#64](https://github.com/vincentt-cmd/musicat-native/pull/64) merged: a song that played whole is kept in an encrypted, account-scoped vault and plays offline with no per-play check; songs, albums and playlists download as independent pins; sign-out clears the account's cache, not its downloads | #64 screenshots and offline captures, listener test account in Windows Sandbox |
+| Home and playlists from what they showed last | musicat-native [#62](https://github.com/vincentt-cmd/musicat-native/pull/62) merged: shown at once on revisit, after restart and offline (read only) | [#62 captures](https://github.com/vincentt-cmd/musicat-native/pull/62#issuecomment-7563150965) |
+
+## Runtime evidence gaps
+
+What the merged work has not yet shown in a running app:
+
+- **Signed-in artist profile flow end to end** against production: no user token was available for
+  v1 or v2. The database side was checked as owner and listener, v2 read-only and signed out
+  ([first deployment record](https://github.com/vincentt-cmd/music-app/pull/11#issuecomment-7541435160)).
+- **Audio cache paths not run live** ([#64 record](https://github.com/vincentt-cmd/musicat-native/pull/64#issuecomment-7564854835)):
+  sign-out purge and its late-write fence, eviction, a downloaded playlist following edits, and
+  letting go or refreshing a song the server no longer serves or replaced. CodeRabbit's reviews on
+  #64 also raised inferred edge cases around removing a download and sign-out cleanup; whether each
+  was resolved before merge was not rechecked here.
+- **Sign-out clearing of the artist profile cache** (#52) rests on a unit test
+  ([#52 record](https://github.com/vincentt-cmd/musicat-native/pull/52#issuecomment-7561213573)).
+- **Older clients writing `shared = false`** were checked only on a throwaway database; no
+  production test write was made ([`DEPLOYMENT.md`][deploy]).
+- **Installed builds**: none of the above has been checked in an installed release build.
+- **Original title and right-click symptom** from the artist profile work: not reproduced.
 
 ## History
 
@@ -102,21 +104,16 @@ Earlier plans are kept as dated evidence, not as current tasks:
 - [Stable baseline](product/baseline.md): the installer and production backend as of December 7–8.
 - [December 6 roadmap draft](research/product-roadmap.md), listed in the
   [research index](research/README.md).
-- Unmerged December 7 documentation pull requests, reconciled on December 9 so that none of them
-  forms a second roadmap. Each now dates its status pages and points here; their research and
-  unbuilt backlog stay as a source for later work, and an item that is picked up moves into this
-  file:
-  - musicat-native [#8](https://github.com/vincentt-cmd/musicat-native/pull/8), with
-    [#13](https://github.com/vincentt-cmd/musicat-native/pull/13) stacked on it: architecture
-    overview, decision records 0001–0009 (0004, 0005, 0008 and 0009 still Proposed), the search
-    benchmark, and the December 7 long-term research with its reconciliation. Their roadmap and
-    progress log move to `docs/research/architecture-review-roadmap.md` and
-    `architecture-review-progress.md`.
-  - musicat-native [#10](https://github.com/vincentt-cmd/musicat-native/pull/10), with
-    [#14](https://github.com/vincentt-cmd/musicat-native/pull/14) stacked on it: the product
-    assessment and ranked backlog in `docs/product/`, and the Musicat audio cache and downloads,
-    rewritten on December 9 to the accepted decisions and built in #64 (not merged).
-  - musicat-native [#7](https://github.com/vincentt-cmd/musicat-native/pull/7): the December 7
-    local verification of saved TTML lyrics. musicat-native
-    [#19](https://github.com/vincentt-cmd/musicat-native/pull/19): the Studio upload reference the
-    uploader in #20 and #29 was built from.
+- The December 7 documentation pull requests, merged December 9 after being reconciled so none
+  forms a second roadmap: musicat-native [#8](https://github.com/vincentt-cmd/musicat-native/pull/8)
+  and [#13](https://github.com/vincentt-cmd/musicat-native/pull/13) (architecture review, decision
+  records, search benchmark; its roadmap and progress log are archived as
+  [architecture-review-roadmap.md](research/architecture-review-roadmap.md) and
+  [architecture-review-progress.md](research/architecture-review-progress.md)),
+  [#10](https://github.com/vincentt-cmd/musicat-native/pull/10) and
+  [#14](https://github.com/vincentt-cmd/musicat-native/pull/14) (the [product docs](product/README.md)),
+  [#7](https://github.com/vincentt-cmd/musicat-native/pull/7) (local TTML lyrics verification) and
+  [#19](https://github.com/vincentt-cmd/musicat-native/pull/19) (the Studio upload reference). Their
+  unbuilt backlog stays a source for later work; an item that is picked up moves into this file.
+
+[deploy]: https://github.com/vincentt-cmd/music-app/blob/main/docs/DEPLOYMENT.md
