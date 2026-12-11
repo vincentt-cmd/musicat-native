@@ -1,13 +1,12 @@
-# Contributing to Sonora
+# Contributing to Musicat
 
-Before you build a feature, read the [vision](https://sonorahq.org/docs/vision) and the
-[roadmap](https://sonorahq.org/docs/roadmap). When unsure, please open an issue first.
-We hate closing pull requests for changes that don't align with the vision as much as
-you do.
+Before you build a feature, read the [roadmap](../docs/ROADMAP.md) for current priorities and the
+[architecture guide](../docs/ARCHITECTURE.md) for how the pieces fit. When unsure, open an issue
+first.
 
 ## Building
 
-Use Nix where available. The dev shell has everything:
+The Cargo package is still named `sonora`. Use Nix where available. The dev shell has everything:
 
 ```sh
 nix develop          # or: direnv allow
@@ -19,7 +18,7 @@ C++ compiler, `cmake`, `pkg-config`, `mold`, and the development packages for AL
 fontconfig, libxkbcommon, libxcb, libX11 and SQLite. Running it also needs a Vulkan driver. Install
 those from your package manager.
 
-For hot reload, start Sonora through `dx` from the dev shell instead of `cargo run`:
+For hot reload, start Musicat through `dx` from the dev shell instead of `cargo run`:
 
 ```sh
 dx serve --hot-patch --package sonora --features hot-reload
@@ -55,7 +54,7 @@ English no longer has, grouped by file.
 
 ## Accessibility
 
-Sonora must stay usable with screen readers. Every interactive element needs a stable id, an
+Musicat must stay usable with screen readers. Every interactive element needs a stable id, an
 AccessKit role, and an accessible name resolved from Fluent in `render`; icon-only buttons take
 their name from their tooltip, and list rows expose position and size of set. Run
 `cargo test -p ui --test a11y_tree` and extend it when you add a primitive: it runs in CI on
@@ -71,4 +70,5 @@ without comment.
 
 ## License
 
-Sonora is GPL-3.0-or-later, and your contributions are licensed under the same terms.
+Musicat is based on [Sonora](https://github.com/sonorahq/sonora) and is GPL-3.0-or-later. Your
+contributions are licensed under the same terms.

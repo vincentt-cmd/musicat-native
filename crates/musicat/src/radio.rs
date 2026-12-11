@@ -2,10 +2,10 @@
 //!
 //! This is a first heuristic, kept replaceable. [`station`] ranks the catalogue from what the
 //! listing says of each track and from the listener's likes and plays, and the [`Radio`] wiring
-//! around it only reads those and pages the answer, so the scorer of the recommendation research
-//! (`docs/research/recommendations.md`) can take its place without touching the wiring. Nothing
-//! here is random or reads the clock: one seed over the same catalogue and signals always plays
-//! the same station. Sonora has no setting that leaves explicit songs out, so none are.
+//! around it only reads those and pages the answer, so a better scorer can take its place without
+//! touching the wiring. Nothing here is random or reads the clock: one seed over the same
+//! catalogue and signals always plays the same station. Sonora has no setting that leaves
+//! explicit songs out, so none are.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
