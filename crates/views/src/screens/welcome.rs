@@ -510,8 +510,11 @@ impl Render for WelcomeView {
                 // A window too short for the form scrolls it the way every page scrolls.
                 div().flex_1().h_full().min_w_0().child(
                     Scroller::new("welcome-form", &self.scrollbar).child(
+                        // it never shrinks below its content, so a form taller than the window
+                        // scrolls from its top rather than being clipped around its middle
                         div()
                             .min_h_full()
+                            .flex_shrink_0()
                             .flex()
                             .items_center()
                             .justify_center()
