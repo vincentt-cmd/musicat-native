@@ -272,7 +272,8 @@ implementation details and any work no user can observe. Cutting a release is th
 - music-app's `AGENTS.md` and `docs/DEPLOYMENT.md` for the backend and its deployment record.
 - [docs/decisions/](docs/decisions/README.md) records technology choices. A record marked Proposed
   or Deferred is not a decision, so do not build on it as one.
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is a December 7 overview of what existed then.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the repositories, the client and backend, and
+  how they fit together, as the code stands now.
 - The [research index](docs/research/README.md) is dated history, including the architecture
   review's archived roadmap and progress log; do not track new work in them.
 
