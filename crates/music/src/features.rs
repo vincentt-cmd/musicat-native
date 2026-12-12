@@ -22,8 +22,8 @@ use crate::uploads::{
     Committed, LibrarySong, SendFailure, UploadCommit, UploadFile, UploadGrant, UploadPart,
 };
 use crate::{
-    Arrival, ArtistCatalogue, Filed, GenreDetail, ImportedPlaylist, Invite, ItemId, MediaKind,
-    MusicApi, Offer, OutlineEntry, PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation,
+    Arrival, ArtistCatalogue, Filed, GenreDetail, ImportedPlaylist, ItemId, MediaKind, MusicApi,
+    Offer, OutlineEntry, PinOutcome, PinTarget, PinTargetKind, RadioSeed, RadioStation,
     RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft,
     Track, TrackId, TrackTags,
 };
@@ -440,29 +440,6 @@ pub struct SongArrival(pub Arrival);
 /// playlist keeps the order its curator gave it.
 pub struct PlaylistArrival(pub Arrival);
 
-/// Someone without an account can make one with an invite code. Unlike the other features it is
-/// offered before any sign-in, through [`crate::MusicProvider::invites`].
-#[async_trait]
-pub trait Invites: Send + Sync {
-    /// Makes the account `invite` asks for. Once this answers `Ok`, the account signs in with the
-    /// invite's email and password. A refusal the service explains is a [`crate::Declined`] in
-    /// the error's chain.
-    async fn redeem(&self, invite: &Invite) -> Result<()>;
-}
-
-/// The signed-in account's own sign-in, which settings shows, changes and ends.
-#[async_trait]
-pub trait AccountSecurity: Send + Sync {
-    /// The email the account signs in with.
-    fn email(&self) -> String;
-    /// Sets `new` as the account's password once `current` proves it is the account's owner.
-    /// A wrong `current` is a [`crate::SignInFailure`] in the error's chain, and a new password
-    /// the service turns down is a [`crate::Declined`].
-    async fn change_password(&self, current: &str, new: &str) -> Result<()>;
-    /// Ends this sign-in on the service, so its tokens stop working wherever they are kept.
-    async fn revoke(&self) -> Result<()>;
-}
-
 /// The provider keeps a profile of each of its artists apart from the songs, filled in the
 /// background from outside sources. A page shows what the songs already say at once and the
 /// profile once it lands.
@@ -632,8 +609,6 @@ impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
 impl Feature for dyn LibraryUploads {}
 impl Feature for dyn AiMarks {}
-impl Feature for dyn Invites {}
-impl Feature for dyn AccountSecurity {}
 impl Feature for dyn ArtistProfiles {}
 impl Feature for dyn PlaylistAhead {}
 impl Feature for Playcounts {}

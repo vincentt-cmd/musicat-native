@@ -24,12 +24,13 @@ use super::{Group, SettingsView, Slot};
 use crate::shared::device_code::device_code;
 use crate::shared::local;
 use crate::shared::marks::ProviderMark;
-use crate::shared::password_editor::PasswordEditor;
 use crate::shared::popups::{AccountPicker, CookiePrompt, CredentialsPrompt};
 use crate::shared::row_button::RowButton as _;
 use crate::shared::sign_in::SignInChoice as _;
 use crate::shared::text;
 
+/// The Musicat account's own settings page, where its email and password are changed.
+const ACCOUNT_SETTINGS_URL: &str = "https://account.vinn.network/if/user/#/settings";
 /// The icon beside a provider's sign-in error.
 const ERROR_ICON: Pixels = px(14.);
 /// How large a provider's mark draws on its card, and how long it takes to turn to its brand
@@ -117,14 +118,13 @@ impl SettingsView {
         ]
     }
 
-    /// The Account category, under the profile card: the email and password of an account that
-    /// manages its own sign-in here, as a Musicat account does, then the log out.
+    /// The Account category, under the profile card: the way to the Musicat account's own
+    /// settings while the session runs on it, then the log out.
     pub(super) fn account_groups(&self, cx: &App) -> Vec<Group> {
-        let own = self.session.read(cx).changes_password();
-        let rows = own
-            .then_some([Slot::AccountEmail, Slot::AccountPassword])
+        let musicat = self.session.read(cx).on_identity();
+        let rows = musicat
+            .then_some(Slot::ManageAccount)
             .into_iter()
-            .flatten()
             .chain([Slot::SignOut]);
         vec![Group::new("settings-group-account").rows(rows)]
     }
@@ -148,26 +148,20 @@ impl SettingsView {
         .into_any_element()
     }
 
-    /// The email the signed-in account signs in with.
-    pub(super) fn account_email_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let email = self.session.read(cx).account_email().unwrap_or_default();
+    /// Opens the Musicat account's settings page in the system browser, where its email,
+    /// password and sign-in methods are changed.
+    pub(super) fn manage_account_row(&self) -> AnyElement {
         Row::new(
-            t!("settings-account-email"),
-            div().text_color(cx.theme().muted_foreground).child(email),
-        )
-        .into_any_element()
-    }
-
-    /// Opens the dialog that changes the signed-in account's password.
-    pub(super) fn account_password_row(&self) -> AnyElement {
-        Row::new(
-            t!("settings-account-password"),
-            Button::new("change-password")
+            t!("settings-account-manage"),
+            Button::new("account-manage")
                 .outline()
                 .small()
-                .label(t!("settings-password-change"))
-                .on_click(|_, window, cx| PasswordEditor::open(window, cx)),
+                .label(t!("settings-account-manage-open"))
+                .trailing("icons/external-link.svg")
+                .name(t!("settings-account-manage"))
+                .on_click(|_, _, cx| cx.open_url(ACCOUNT_SETTINGS_URL)),
         )
+        .detail(t!("settings-account-manage-detail"))
         .into_any_element()
     }
 

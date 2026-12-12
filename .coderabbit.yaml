@@ -80,14 +80,14 @@ reviews:
         the walkthrough instead of reviewing each upstream file.
     - path: "crates/musicat/**"
       instructions: |
-        Musicat's own provider: Supabase auth, the library and collection calls, playback through
-        short-lived signed storage URLs, and lyrics.
+        Musicat's own provider: the Authentik browser sign-in, the Musicat API's playlist calls,
+        and lyrics.
         - Tokens, refresh tokens, signed URLs and passwords never reach logs, errors shown to the
           user, panics or anything persisted outside the vault.
         - Every account-scoped read or write stays scoped to the signed-in account; a sign-out or
           account switch leaves nothing of the previous account usable.
-        - A signed URL can expire mid-track or mid-queue: playback must ask for a fresh one rather
-          than fail silently or retry forever.
+        - An access token can expire mid-session: the client must refresh it or ask the listener to
+          sign in again rather than fail silently or retry forever.
         - Never substitute a different source or recording for the one the listener chose.
         - Server answers are untrusted input: an unexpected status or missing field is an error
           with context, never a panic or a silently empty result.

@@ -1,6 +1,6 @@
-//! The Musicat account signed in through the system browser, for a build that names the Musicat
-//! application's public client. It keeps one account in the keychain and reaches the Musicat API
-//! with that account's bearer token.
+//! The Musicat account signed in through the system browser with the Musicat application's
+//! public client. It keeps one account in the keychain and reaches the Musicat API with that
+//! account's bearer token.
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -57,7 +57,7 @@ impl MusicProvider for BrowserProvider {
         crate::NAME
     }
 
-    /// It differs from the legacy provider's, so the two never share stored settings.
+    /// It differs from the retired project's slug, so the two never share stored settings.
     fn slug(&self) -> &'static str {
         MUSICAT_ACCOUNT
     }

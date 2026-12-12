@@ -84,7 +84,6 @@ gpui_platform = { git = "https://github.com/vincentt-cmd/gpui-musicat", rev = "7
     "x11",
 ] }
 http = "1.5"
-http-body = "1"
 winresource = "0.1"
 x11rb = { version = "0.14", features = ["allow-unsafe-code"] }
 windows = { version = "0.62", features = [

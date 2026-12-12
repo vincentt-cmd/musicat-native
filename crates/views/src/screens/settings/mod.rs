@@ -87,8 +87,8 @@ enum Slot {
     /// The row that opens the radio stations page, saying how many stations there are.
     RadioLink,
     SubsonicLibrary,
-    AccountEmail,
-    AccountPassword,
+    /// Opens the Musicat account's own settings in the browser.
+    ManageAccount,
     /// Logs the Musicat account out, as the account button's menu does.
     SignOut,
     Folders,
@@ -1087,10 +1087,9 @@ impl SettingsView {
                 t!("settings-radio-stations-detail"),
             ),
             Slot::SubsonicLibrary => (t!("settings-subsonic-library"), SharedString::default()),
-            Slot::AccountEmail => (t!("settings-account-email"), SharedString::default()),
-            Slot::AccountPassword => (
-                t!("settings-account-password"),
-                t!("settings-account-password-detail"),
+            Slot::ManageAccount => (
+                t!("settings-account-manage"),
+                t!("settings-account-manage-detail"),
             ),
             Slot::SignOut => (
                 t!("settings-account-log-out"),
@@ -1410,8 +1409,7 @@ impl SettingsView {
             Slot::AccountsLink => self.accounts_link_row(cx),
             Slot::LocalFolder => self.local_folder_row(cx),
             Slot::SubsonicLibrary => self.subsonic_library_row(cx),
-            Slot::AccountEmail => self.account_email_row(cx),
-            Slot::AccountPassword => self.account_password_row(),
+            Slot::ManageAccount => self.manage_account_row(),
             Slot::SignOut => self.sign_out_row(),
             Slot::Folders => self.folders(cx),
             Slot::RadioLink => self.radio_link_row(cx),

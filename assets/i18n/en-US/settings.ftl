@@ -640,21 +640,12 @@ settings-installing = Installing…
 
 settings-space-used = Space used
 
-# Your account, for a service that manages its own sign-in here, such as Musicat
-settings-account-email = Email
-settings-account-password = Password
-settings-account-password-detail = Change the password you sign in with
+# Your Musicat account
+settings-account-manage = Manage account
+settings-account-manage-detail = Change your email, password and sign-in methods on the Musicat account website
+settings-account-manage-open = Open in browser
 settings-account-log-out = Log out of Musicat
-settings-account-log-out-detail = Come back to the welcome screen. Your library, settings and other services stay on this device
-settings-password-title = Change password
-settings-password-current = Current password
-settings-password-new = New password
-settings-password-again = New password again
-settings-password-change = Change password
-settings-password-changing = Changing…
-settings-password-wrong = That is not your current password
-settings-password-mismatch = The two new passwords are not the same
-settings-password-failed = The password could not be changed. Check your connection and try again
+settings-account-log-out-detail = Sign out on this device only and come back to the welcome screen. Your library, settings and other services stay here
 ## Studio: the library owner's tools
 
 settings-tab-studio = Studio

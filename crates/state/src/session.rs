@@ -7,12 +7,12 @@ use std::time::Duration;
 use anyhow::Error;
 use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
-use music::features::{AccountSecurity, Downloads, Qualities, WholeAnswers};
+use music::features::{Downloads, Qualities, WholeAnswers};
 use music::link::Linked;
 use music::{
-    Catalog, Declined, Features, Invite, ItemId, Libraries, Library, MediaKind, MusicApi,
-    MusicProvider, Offer, PlaybackFactory, PromptSink, ProviderSession, ScanDepth, ScanReport,
-    Shape, SignIn, SignInFailure, SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
+    Catalog, Features, ItemId, Libraries, Library, MediaKind, MusicApi, MusicProvider, Offer,
+    PlaybackFactory, PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn,
+    SignInFailure, SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
 };
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
@@ -37,9 +37,6 @@ pub struct Failure {
     pub problem: Option<SignInProblem>,
     pub summary: String,
     pub detail: Option<String>,
-    /// Why the service turned the request down, when it is something the person who asked can
-    /// fix, such as an invite code that was refused.
-    pub declined: Option<Declined>,
 }
 
 impl Failure {
@@ -54,15 +51,10 @@ impl Failure {
             .skip(1)
             .map(ToString::to_string)
             .collect::<Vec<_>>();
-        let declined = error
-            .chain()
-            .find_map(|cause| cause.downcast_ref::<Declined>())
-            .cloned();
         Self {
             problem,
             summary: error.to_string(),
             detail: (!detail.is_empty()).then(|| detail.join(": ")),
-            declined,
         }
     }
 
@@ -120,8 +112,6 @@ pub struct ProviderInfo {
     /// one.
     pub spare: bool,
     pub options: Vec<SignIn>,
-    /// Whether someone without an account can make one here with an invite code.
-    pub invites: bool,
     /// Whether this is the Musicat account signed in through the system browser, which the
     /// welcome offers alone.
     pub browser: bool,
@@ -134,7 +124,7 @@ pub struct ProviderInfo {
     pub pending: bool,
     pub error: Option<Failure>,
     /// Whether the app may run on this account: one of the identity provider's, or any account
-    /// when no provider takes invites. Lists that switch accounts leave the rest out.
+    /// when there is no identity provider. Lists that switch accounts leave the rest out.
     pub admitted: bool,
 }
 
@@ -171,9 +161,6 @@ pub struct Session {
     /// one of them again. A sign-in that lands empties it.
     passed: Vec<usize>,
     error: Option<(usize, Failure)>,
-    /// The provider an invite made an account on that has not signed in yet, so trying again
-    /// signs in rather than spending the code twice.
-    joined: Option<usize>,
     settings: Entity<AppSettings>,
     client: Option<Arc<dyn MusicApi>>,
     catalog: Option<Arc<CatalogSource>>,
@@ -224,31 +211,11 @@ pub struct Session {
     /// Whether the account signed in now is the sign-in this computer kept, reopened at launch,
     /// rather than one signed in afresh.
     reopened: bool,
-    /// Where the last password change got to, while it runs or after it failed.
-    password: Option<PasswordChange>,
-    password_task: Option<Task<()>>,
     /// Counts the restores and sign-ins begun, so a sign-out's retry button, which holds the count
     /// it was made at, does nothing once a newer credential may have taken the old one's place.
     sign_ins: u64,
     /// The sign-out retry toast up now, withdrawn when a sign-in or restore begins.
     retry_toast: Option<usize>,
-}
-
-/// How long the service gets to end a session after the sign-out here, before it is left to run
-/// out on its own.
-const REVOKE_WAIT: Duration = Duration::from_secs(10);
-
-/// Where a password change got to: under way, or why it did not go through. One that went
-/// through leaves nothing behind but a toast.
-#[derive(Clone, Debug, PartialEq)]
-pub enum PasswordChange {
-    Changing,
-    /// The current password was wrong.
-    Wrong,
-    /// The service turned the new password down, saying why.
-    Declined(Declined),
-    /// The service could not be reached or failed.
-    Failed,
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -294,7 +261,6 @@ impl Session {
             resume: None,
             passed: Vec::new(),
             error: None,
-            joined: None,
             settings,
             client: None,
             catalog: None,
@@ -330,8 +296,6 @@ impl Session {
             libraries: None,
             libraries_task: None,
             reopened: false,
-            password: None,
-            password_task: None,
             sign_ins: 0,
             retry_toast: None,
         };
@@ -623,7 +587,6 @@ impl Session {
                     several,
                     spare,
                     options: provider.sign_in_options(),
-                    invites: provider.invites().is_some(),
                     browser: provider.is_musicat_account(),
                     // Asked in this order because answering `supported` starts a child process once
                     // on Linux, and only a provider that signs in with cookies is worth it.
@@ -656,8 +619,8 @@ impl Session {
     }
 
     /// The provider every run signs in to, Musicat: the first that is the browser-signed Musicat
-    /// account or takes invites. The app opens
-    /// only on one of its accounts, and other services are capabilities under it.
+    /// account. The app opens only on one of its accounts, and other services are capabilities
+    /// under it.
     fn identity(&self) -> Option<usize> {
         identity_in(&self.kinds())
     }
@@ -684,14 +647,11 @@ impl Session {
     }
 
     /// Each account slot's provider kind and whether it can be the identity provider, the
-    /// Musicat account or a provider that takes invites, for the identity rules.
+    /// browser-signed Musicat account, for the identity rules.
     fn kinds(&self) -> Vec<(&'static str, bool)> {
         self.providers
             .iter()
-            .map(|provider| {
-                let identity = provider.is_musicat_account() || provider.invites().is_some();
-                (provider.kind(), identity)
-            })
+            .map(|provider| (provider.kind(), provider.is_musicat_account()))
             .collect()
     }
 
@@ -1208,62 +1168,6 @@ impl Session {
         self.start_sign_in(slug, method, SecretInput::Browser, cx);
     }
 
-    /// Makes an account on the provider `slug` with `invite`, then signs in to it with the
-    /// invite's email and password. Once the account exists, a sign-in that fails leaves it
-    /// [`Self::invite_redeemed`], and the caller signs in rather than redeeming again.
-    pub fn redeem_invite(&mut self, slug: &str, invite: Invite, cx: &mut Context<Self>) {
-        if self.is_pending() {
-            return;
-        }
-        let Some(index) = self
-            .providers
-            .iter()
-            .position(|provider| provider.slug() == slug)
-        else {
-            return;
-        };
-        let Some(invites) = self.providers[index].invites() else {
-            return;
-        };
-        let slug = self.providers[index].slug();
-        self.supersede_retry(cx);
-        self.resume = None;
-        self.error = None;
-        self.awaiting = Some(index);
-        self.state = SessionState::Authorizing(None);
-        cx.notify();
-
-        let request = self
-            .io
-            .spawn(async move { invites.redeem(&invite).await.map(|()| invite) });
-        self.task = Some(cx.spawn(async move |this, cx| {
-            let redeemed = join(request).await;
-            this.update(cx, |this, cx| match redeemed {
-                Ok(invite) => {
-                    this.joined = Some(index);
-                    // a sign-in only starts from a settled state, and nothing renders in between
-                    this.awaiting = None;
-                    this.state = SessionState::SignedOut;
-                    let method = SignIn::Credentials {
-                        server: String::new(),
-                        username: invite.email.trim().to_owned(),
-                        password: invite.password,
-                    };
-                    this.start_sign_in(slug, method, SecretInput::Browser, cx);
-                }
-                Err(error) => this.failed(&error, cx),
-            })
-            .ok();
-        }));
-    }
-
-    /// Whether an invite already made the account on the provider `slug`, which has not signed
-    /// in to it yet.
-    pub fn invite_redeemed(&self, slug: &str) -> bool {
-        self.joined
-            .is_some_and(|index| self.providers[index].slug() == slug)
-    }
-
     pub fn sign_in_with_cookies(&mut self, slug: &str, cx: &mut Context<Self>) {
         self.start_sign_in(slug, SignIn::Secret, SecretInput::Manual, cx);
     }
@@ -1535,16 +1439,8 @@ impl Session {
     }
 
     /// Signs out here at once: the kept sign-in is forgotten before anything is sent, so the
-    /// sign-out is complete whether or not the service answers. An account that can end its
-    /// session on the service then asks it to, from the tokens it still holds, so its refresh token
-    /// stops working wherever it was copied. That request is best effort: when the service is out
-    /// of reach, takes longer than `REVOKE_WAIT`, or the app quits first, the session is left to
-    /// run out on the service by itself, and nothing here waits on it or tries it again.
+    /// sign-out is complete whether or not the service answers.
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
-        let account = self
-            .active
-            .filter(|_| !self.local_only)
-            .and_then(|_| self.features.get::<dyn AccountSecurity>());
         // the account's kept pages and artist pages go with it, whichever screens this run
         // opened and whether it was signed in, signing back in or offline: what is asked for
         // from now on is turned away at once, and the rows leave the disk off the main thread
@@ -1563,77 +1459,9 @@ impl Session {
         if let Some(forget) = artist_pages {
             drop(self.io.spawn_blocking(forget));
         }
-        let Some(account) = account else {
-            return;
-        };
-        // left to run on its own, so a sign-in that follows at once does not cancel it
-        drop(self.io.spawn(async move {
-            match tokio::time::timeout(REVOKE_WAIT, account.revoke()).await {
-                Ok(Ok(())) => log::info!("session: the service ended the session"),
-                Ok(Err(error)) => {
-                    log::warn!("session: the service did not end the session: {error:#}");
-                }
-                Err(_) => log::warn!("session: the service took too long to end the session"),
-            }
-        }));
-    }
-
-    /// The email the signed-in account signs in with, for an account that shows it.
-    pub fn account_email(&self) -> Option<String> {
-        let account = self.features.get::<dyn AccountSecurity>()?;
-        Some(account.email())
-    }
-
-    /// Whether the signed-in account can change its password from here.
-    pub fn changes_password(&self) -> bool {
-        self.features.has::<dyn AccountSecurity>()
-    }
-
-    pub fn password_change(&self) -> Option<&PasswordChange> {
-        self.password.as_ref()
-    }
-
-    /// Forgets why the last password change failed, as its dialog closes.
-    pub fn settle_password(&mut self, cx: &mut Context<Self>) {
-        if self.password_task.is_none() && self.password.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    /// Changes the signed-in account's password. One that goes through says so on a toast; one
-    /// that does not leaves its reason in [`Self::password_change`].
-    pub fn change_password(&mut self, current: String, new: String, cx: &mut Context<Self>) {
-        if self.password_task.is_some() {
-            return;
-        }
-        let Some(account) = self.features.get::<dyn AccountSecurity>() else {
-            return;
-        };
-        self.password = Some(PasswordChange::Changing);
-        let request = self
-            .io
-            .spawn(async move { account.change_password(&current, &new).await });
-        self.password_task = Some(cx.spawn(async move |this, cx| {
-            let changed = join(request).await;
-            this.update(cx, |this, cx| {
-                this.password_task = None;
-                this.password = match changed {
-                    Ok(()) => {
-                        Toasts::show(Outcome::Done, "toast-password-changed", cx);
-                        None
-                    }
-                    Err(error) => Some(password_failure(&error)),
-                };
-                cx.notify();
-            })
-            .ok();
-        }));
-        cx.notify();
     }
 
     fn leave(&mut self, cx: &mut Context<Self>) {
-        self.password = None;
-        self.password_task = None;
         if self.local_only {
             self.settings
                 .update(cx, |settings, cx| settings.set_provider("", cx));
@@ -1815,7 +1643,6 @@ impl Session {
         self.authenticated = session.authenticated;
         self.features = session.features;
         self.state = SessionState::SignedIn(session.profile);
-        self.joined = None;
         self.attempt = 0;
         self.start_heartbeat(cx);
         cx.notify();
@@ -2222,24 +2049,6 @@ impl Session {
 }
 
 /// The failure a session kept offline on purpose reports, which reads as a lost network.
-/// Why a password change did not go through, from what the account's service answered.
-fn password_failure(error: &Error) -> PasswordChange {
-    if let Some(declined) = error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<Declined>())
-    {
-        return PasswordChange::Declined(declined.clone());
-    }
-    if error
-        .chain()
-        .any(|cause| cause.downcast_ref::<SignInFailure>().is_some())
-    {
-        return PasswordChange::Wrong;
-    }
-    log::warn!("session: cannot change the password: {error:#}");
-    PasswordChange::Failed
-}
-
 /// Whether a restore that failed with `error` keeps a `stored` account and carries on offline,
 /// rather than dropping it: only an account that is out of reach is kept.
 fn waits_offline(error: &Error, stored: bool) -> bool {
@@ -2251,7 +2060,6 @@ fn offline_mode() -> Failure {
         problem: Some(SignInProblem::Network),
         summary: "offline mode is on".to_owned(),
         detail: None,
-        declined: None,
     }
 }
 
@@ -2275,7 +2083,7 @@ fn overlaps(a: &Path, b: &Path) -> bool {
 /// The identity provider among account slots given as (kind, can be the identity): the first
 /// that can.
 fn identity_in(kinds: &[(&str, bool)]) -> Option<usize> {
-    kinds.iter().position(|(_, invites)| *invites)
+    kinds.iter().position(|(_, identity)| *identity)
 }
 
 /// Whether the slot at `index` may carry the app: of the identity provider's kind, or any slot
@@ -2313,7 +2121,7 @@ fn launch_on(
 mod tests {
     use super::*;
 
-    /// Musicat takes invites; Spotify and YouTube Music do not, and Musicat keeps a second slot.
+    /// Musicat is the identity provider; Spotify and YouTube Music do not, and Musicat keeps a second slot.
     const KINDS: [(&str, bool); 4] = [
         ("youtube", false),
         ("spotify", false),

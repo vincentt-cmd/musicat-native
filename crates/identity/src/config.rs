@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -9,15 +10,16 @@ use crate::keep::Store;
 /// The official Musicat application in Authentik, which every Musicat account signs in through.
 pub const ISSUER: &str = "https://account.vinn.network/application/o/musicat/";
 
-/// The environment variables that name the application's public client and the Musicat API. A
-/// value set while the app runs wins over one the build carries.
+/// The official Musicat application's public client id in Authentik. It is not a secret.
+pub const CLIENT_ID: &str = "TwGUPPTkuCh3n54JfEWbYwLbWOQTYr4jzMgyNnkd";
+/// The hosted Musicat API every release asks who signed in.
+pub const API: &str = "https://musicat-api.vinn.network";
+
+/// The environment variables that point a run at another client or API, for development and
+/// tests. They are read only while the app runs, so no build can change the official values.
 const CLIENT_VAR: &str = "MUSICAT_CLIENT_ID";
 const API_VAR: &str = "MUSICAT_API_URL";
-const BUILT_CLIENT: Option<&str> = option_env!("MUSICAT_CLIENT_ID");
-const BUILT_API: Option<&str> = option_env!("MUSICAT_API_URL");
 
-/// Where the Musicat API runs during development, until a hosted one exists.
-const LOCAL_API: &str = "http://127.0.0.1:3000";
 /// How long the browser has to come back before the sign-in gives up.
 const WAIT: Duration = Duration::from_secs(5 * 60);
 
@@ -39,32 +41,64 @@ pub struct Config {
 }
 
 impl Config {
-    /// The configuration this run signs in with, or `None` when no client id is set, which
-    /// leaves browser sign-in off. An API address that would carry the access token in the clear
-    /// to another machine is refused.
-    pub fn configured() -> Result<Option<Self>> {
-        let Some(client_id) = configured(CLIENT_VAR, BUILT_CLIENT) else {
-            return Ok(None);
+    /// The configuration this run signs in with: the official client and API, unless
+    /// `MUSICAT_CLIENT_ID` or `MUSICAT_API_URL` names another. An override that is set but
+    /// unusable is an error rather than a quiet return to the official value, and an API
+    /// address that would carry the access token in the clear to another machine is refused.
+    pub fn configured() -> Result<Self> {
+        Self::with_overrides(
+            std::env::var_os(CLIENT_VAR),
+            std::env::var_os(API_VAR),
+            Store::keychain(),
+        )
+    }
+
+    /// The configuration with the given overrides in place of the official values.
+    fn with_overrides(
+        client: Option<OsString>,
+        api: Option<OsString>,
+        store: Store,
+    ) -> Result<Self> {
+        let client_id = match client {
+            Some(value) => {
+                client_id(&text(value)?).with_context(|| format!("{CLIENT_VAR} is not usable"))?
+            }
+            None => CLIENT_ID.to_owned(),
         };
-        let api = configured(API_VAR, BUILT_API).unwrap_or_else(|| LOCAL_API.to_owned());
-        let api = api_address(&api).with_context(|| format!("{API_VAR} is not usable"))?;
-        Ok(Some(Self {
+        let api = match api {
+            Some(value) => {
+                api_address(&text(value)?).with_context(|| format!("{API_VAR} is not usable"))?
+            }
+            None => API.to_owned(),
+        };
+        Ok(Self {
             issuer: ISSUER.to_owned(),
             client_id,
             api,
             wait: WAIT,
-            store: Store::keychain(),
-        }))
+            store,
+        })
     }
 }
 
-/// One of the two values: the environment's when it sets one, and otherwise the build's.
-fn configured(var: &str, built: Option<&str>) -> Option<String> {
-    std::env::var(var)
-        .ok()
-        .or_else(|| built.map(str::to_owned))
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+/// An override's value as text.
+fn text(value: OsString) -> Result<String> {
+    value
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("the value is not valid unicode"))
+}
+
+/// A public client id with its surrounding whitespace removed. Anything else is kept as typed,
+/// since the request builders percent-encode it, so only an empty id or one holding a control
+/// character is refused.
+fn client_id(typed: &str) -> Result<String> {
+    let id = typed.trim();
+    anyhow::ensure!(!id.is_empty(), "the client id is empty");
+    anyhow::ensure!(
+        !id.chars().any(char::is_control),
+        "the client id must not hold control characters"
+    );
+    Ok(id.to_owned())
 }
 
 /// The API's base address with no trailing slash. It must be https, or plain http to this
@@ -84,6 +118,10 @@ pub(crate) fn api_address(typed: &str) -> Result<String> {
         _ => anyhow::bail!("the address must be https, or http to this machine"),
     }
     anyhow::ensure!(
+        url.username().is_empty() && url.password().is_none(),
+        "the address must not carry a user name or password"
+    );
+    anyhow::ensure!(
         url.query().is_none() && url.fragment().is_none(),
         "the address must not carry a query or a fragment"
     );
@@ -92,7 +130,45 @@ pub(crate) fn api_address(typed: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::api_address;
+    use std::ffi::OsString;
+
+    use super::{API, CLIENT_ID, Config, api_address};
+    use crate::keep::Store;
+
+    fn config(client: Option<&str>, api: Option<&str>) -> anyhow::Result<Config> {
+        Config::with_overrides(
+            client.map(OsString::from),
+            api.map(OsString::from),
+            Store::memory(),
+        )
+    }
+
+    #[test]
+    fn a_run_without_overrides_signs_in_with_the_official_client_and_api() {
+        let official = config(None, None).unwrap();
+        assert_eq!(official.client_id, CLIENT_ID);
+        assert_eq!(official.api, API);
+        assert_eq!(official.issuer, super::ISSUER);
+    }
+
+    #[test]
+    fn an_override_wins_and_an_unusable_one_is_an_error() {
+        let dev = config(Some(" dev client:1 "), Some("http://127.0.0.1:3000/")).unwrap();
+        assert_eq!(dev.client_id, "dev client:1");
+        assert_eq!(dev.api, "http://127.0.0.1:3000");
+
+        for client in ["", "  ", "a\nb", "a\0b"] {
+            assert!(config(Some(client), None).is_err(), "{client:?}");
+        }
+        for api in [
+            "",
+            "not a url",
+            "http://api.example.com",
+            "https://user:pw@api.example.com",
+        ] {
+            assert!(config(None, Some(api)).is_err(), "{api:?}");
+        }
+    }
 
     #[test]
     fn the_token_never_travels_in_the_clear_to_another_machine() {

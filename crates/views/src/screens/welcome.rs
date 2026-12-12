@@ -1,16 +1,11 @@
 //! Musicat's front door: the screen that stands in for the whole app while no Musicat account is
 //! signed in, after Musicat Desktop's sign-in page. The dithered cat fills the left half and the
-//! right half asks for an email and a password, or for an invite code to join with. The sign-in
-//! itself is the session's, the same one every provider goes through, so a kept session opens
-//! straight into the library and signing out comes back here. The account it opens is the first
-//! provider's that takes invites, so the view never names a provider.
-//!
-//! A run configured for the Musicat account signed in through the system browser has that
-//! account in place of the invite-taking provider. The right half then holds only a heading and
-//! Continue in browser, which signs in through the same session and opens the browser on the
-//! address the sign-in asks for.
+//! right half holds a heading and Continue in browser, which signs in to the Musicat account
+//! through the system browser and opens it on the address the sign-in asks for. The sign-in itself
+//! is the session's, the same one every provider goes through, so a kept session opens straight
+//! into the library and signing out comes back here. The account it opens is the provider's that
+//! signs in through the browser, so the view never names a provider.
 
-use gpui::Focusable as _;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
@@ -18,10 +13,10 @@ use gpui::{
     SharedString, Window, div, img, px, relative,
 };
 use i18n::t;
-use music::{Declined, Invite, SignIn, SignInProblem, SignInPrompt};
+use music::{SignIn, SignInProblem, SignInPrompt};
 use state::{Failure, Session, SessionEvent, SessionState};
 use ui::ActiveTheme as _;
-use ui::{Button, Field, Form, Input, LEADING, Room, Scrollbar, Scroller, Text};
+use ui::{Button, LEADING, Room, Scrollbar, Scroller, Text};
 
 use super::login::LoginView;
 use crate::chrome::Chrome;
@@ -37,25 +32,17 @@ const COLUMN: Pixels = px(360.);
 
 pub struct WelcomeView {
     session: Entity<Session>,
-    /// The provider the welcome signs in to: the Musicat account signed in through the browser,
-    /// or else the first that takes invites. With none, the welcome is Sonora's own sign-in
-    /// screen.
+    /// The provider the welcome signs in to: the Musicat account signed in through the browser.
+    /// With none, the welcome is Sonora's own sign-in screen.
     slug: Option<&'static str>,
-    /// Whether `slug` signs in through the system browser, which leaves the form out.
-    browser: bool,
     /// The address the browser was last opened on, so a prompt redrawn is not opened twice.
     opened: Option<String>,
-    /// Sonora's own sign-in screen, shown only when no provider takes invites. With Musicat
-    /// there, no other provider or the music folders open the app without its account.
+    /// Sonora's own sign-in screen, shown only when no provider signs in through the browser.
+    /// With Musicat there, no other provider or the music folders open the app without its
+    /// account.
     others: Entity<LoginView>,
-    /// Whether the form asks for an invite code to make an account, rather than signing in.
-    joining: bool,
-    email: Entity<Input>,
-    password: Entity<Input>,
-    code: Entity<Input>,
-    name: Entity<Input>,
-    /// Whether the session's sign-in failure belongs to what this form last sent, so a failure
-    /// from the other form never shows under this one.
+    /// Whether the session's sign-in failure belongs to the sign-in this screen started, so a
+    /// failure from another screen never shows here.
     signed_here: bool,
     /// The bar of the form's column, which scrolls on a window too short for it.
     scrollbar: Entity<Scrollbar>,
@@ -71,56 +58,24 @@ impl WelcomeView {
         .detach();
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
-        let (slug, browser) = {
-            let providers: Vec<_> = session.read(cx).providers().collect();
-            match providers.iter().find(|info| info.browser) {
-                Some(info) => (Some(info.slug), true),
-                None => (
-                    providers
-                        .iter()
-                        .find(|info| info.invites)
-                        .map(|info| info.slug),
-                    false,
-                ),
-            }
-        };
+        let slug = session
+            .read(cx)
+            .providers()
+            .find(|info| info.browser)
+            .map(|info| info.slug);
         let others = cx.new(|cx| LoginView::new(session.clone(), cx));
-        let email = cx.new(|cx| Input::new("", cx).name("welcome-email"));
-        let password = cx.new(|cx| Input::new("", cx).name("welcome-password").masked());
-        let code = cx.new(|cx| Input::new("welcome-code-hint", cx).name("welcome-code"));
-        let name = cx.new(|cx| Input::new("", cx).name("welcome-name"));
-        // a field marked as missing loses the mark as soon as something is typed into it
-        for field in [&email, &password, &code, &name] {
-            cx.observe(field, |_, field, cx| {
-                if !field.read(cx).text().trim().is_empty() {
-                    field.update(cx, |input, cx| input.set_invalid(false, cx));
-                }
-            })
-            .detach();
-        }
-        // A password is spent once an account signs in, so the form a sign-out comes back to
-        // never holds it. A failed sign-in signs nothing in and keeps it for the retry.
-        cx.subscribe(&session, {
-            let password = password.clone();
-            move |this, _, event, cx| {
-                if matches!(event, SessionEvent::SignedIn) {
-                    this.signed_here = false;
-                    password.update(cx, |input, cx| input.set_text("", cx));
-                }
+        // a signed-in account spends the last attempt, so a sign-out never comes back to its error
+        cx.subscribe(&session, |this, _, event, _| {
+            if matches!(event, SessionEvent::SignedIn) {
+                this.signed_here = false;
             }
         })
         .detach();
         Self {
             session,
             slug,
-            browser,
             opened: None,
             others,
-            joining: false,
-            email,
-            password,
-            code,
-            name,
             signed_here: false,
             scrollbar: cx.new(|_| {
                 Scrollbar::new(ScrollHandle::new())
@@ -130,28 +85,6 @@ impl WelcomeView {
         }
     }
 
-    fn text(field: &Entity<Input>, cx: &App) -> String {
-        field.read(cx).text().to_string()
-    }
-
-    /// Marks the empty fields among `needed` and moves the focus to the first of them. Returns
-    /// whether every one of them holds something.
-    fn filled(needed: &[&Entity<Input>], window: &mut Window, cx: &mut App) -> bool {
-        let empty: Vec<&Entity<Input>> = needed
-            .iter()
-            .copied()
-            .filter(|field| field.read(cx).text().trim().is_empty())
-            .collect();
-        for field in &empty {
-            field.update(cx, |input, cx| input.set_invalid(true, cx));
-        }
-        if let Some(first) = empty.first() {
-            let focus = first.read(cx).focus_handle(cx);
-            window.focus(&focus, cx);
-        }
-        empty.is_empty()
-    }
-
     /// Whether a sign-in is under way, so another does not start while it runs.
     fn busy(&self, cx: &App) -> bool {
         self.session.read(cx).is_pending()
@@ -159,9 +92,6 @@ impl WelcomeView {
 
     /// Opens the system browser on the address the browser sign-in asks for, once per address.
     fn open_browser(&mut self, cx: &mut Context<Self>) {
-        if !self.browser {
-            return;
-        }
         let session = self.session.read(cx);
         let ours = session
             .providers()
@@ -191,81 +121,7 @@ impl WelcomeView {
             .update(cx, |session, cx| session.sign_in(slug, SignIn::Default, cx));
     }
 
-    /// Whether an invite already made the account, so trying again only signs in and never
-    /// spends the code twice.
-    fn joined(&self, cx: &App) -> bool {
-        self.slug
-            .is_some_and(|slug| self.session.read(cx).invite_redeemed(slug))
-    }
-
-    /// Signs in to Musicat with the email and password typed, through the session. The project
-    /// is the one the app is configured with, so nothing else is asked for.
-    fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy(cx) || !Self::filled(&[&self.email, &self.password], window, cx) {
-            return;
-        }
-        let (email, password) = (Self::text(&self.email, cx), Self::text(&self.password, cx));
-        self.start(email, password, cx);
-    }
-
-    fn start(&mut self, email: String, password: String, cx: &mut Context<Self>) {
-        let Some(slug) = self.slug else {
-            return;
-        };
-        self.signed_here = true;
-        let method = SignIn::Credentials {
-            server: String::new(),
-            username: email.trim().to_owned(),
-            password,
-        };
-        self.session
-            .update(cx, |session, cx| session.sign_in(slug, method, cx));
-    }
-
-    /// Makes the account with the invite code, then signs in to it, both through the session.
-    /// Once the account exists, a second try only signs in.
-    fn join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(slug) = self.slug else {
-            return;
-        };
-        if self.busy(cx) {
-            return;
-        }
-        let joined = self.joined(cx);
-        let needed = match joined {
-            true => vec![&self.email, &self.password],
-            false => vec![&self.code, &self.name, &self.email, &self.password],
-        };
-        if !Self::filled(&needed, window, cx) {
-            return;
-        }
-        let (email, password) = (Self::text(&self.email, cx), Self::text(&self.password, cx));
-        if joined {
-            self.start(email, password, cx);
-            return;
-        }
-        let invite = Invite {
-            code: Self::text(&self.code, cx),
-            name: Self::text(&self.name, cx),
-            email,
-            password,
-        };
-        self.signed_here = true;
-        self.session
-            .update(cx, |session, cx| session.redeem_invite(slug, invite, cx));
-    }
-
-    /// Switches between signing in and joining with an invite. The email and password carry
-    /// over, and a refusal belongs to the form it came from.
-    fn switch(&mut self, cx: &mut Context<Self>) {
-        self.joining = !self.joining;
-        self.signed_here = false;
-        cx.notify();
-    }
-
-    /// Why the last sign-in or invite failed: in the provider's own words when it gave some,
-    /// in the welcome's words for a refused invite or a wrong email or password, and as the app
-    /// says it for anything else, such as a lost connection.
+    /// Why the last browser sign-in failed, in the welcome's words.
     fn failure(&self, cx: &App) -> Option<AnyElement> {
         if !self.signed_here {
             return None;
@@ -277,110 +133,24 @@ impl WelcomeView {
             .providers()
             .find(|info| info.slug == slug)?
             .error?;
-        if self.browser {
-            return Some(alert("welcome-failure", browser_problem(&failure), cx));
-        }
-        if let Some(declined) = &failure.declined {
-            return Some(alert("welcome-failure", declined_words(declined), cx));
-        }
-        if failure.problem == Some(SignInProblem::Password) {
-            return Some(alert("welcome-failure", t!("welcome-wrong-password"), cx));
-        }
-        Some(crate::shared::trouble::trouble(failure, false, cx))
+        Some(alert("welcome-failure", browser_problem(&failure), cx))
     }
 
-    /// The heading and the line under it.
+    /// The heading.
     fn heading(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
-        let (title, intro) = match self.joining {
-            true => (t!("welcome-join-title"), Some(t!("welcome-join-intro"))),
-            false => (
-                t!("welcome-title"),
-                (!self.browser).then(|| t!("welcome-intro")),
-            ),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .mb_5()
-            .child(
-                div()
-                    .id("welcome-title")
-                    .role(Role::Heading)
-                    .aria_level(1)
-                    .aria_label(title.clone())
-                    .text_size(theme.text(Text::Title))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .line_height(relative(1.15))
-                    .child(title),
-            )
-            .when_some(intro, |this, intro| {
-                this.child(
-                    div()
-                        .text_size(theme.text(Text::Body))
-                        .line_height(relative(LEADING))
-                        .text_color(theme.muted_foreground)
-                        .child(intro),
-                )
-            })
-    }
-
-    /// The fields, the error if there is one, and the button that sends them.
-    fn form(&self, busy: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let joining = self.joining;
-        // once the invite made the account, its code and name are spent and only shown
-        let spent = self.joined(cx);
-        let mut form = Form::new(match joining {
-            true => "welcome-join",
-            false => "welcome-sign-in",
-        })
-        .gap_3();
-        if joining {
-            form = form
-                .field(
-                    Field::new(&self.code, cx)
-                        .label(t!("welcome-code"))
-                        .when(spent, |this| this.note(t!("welcome-joined-note"))),
-                )
-                .field(Field::new(&self.name, cx).label(t!("welcome-name")));
-        }
-        form = form
-            .field(Field::new(&self.email, cx).label(t!("welcome-email")))
-            .field(Field::new(&self.password, cx).label(match joining {
-                true => t!("welcome-new-password"),
-                false => t!("welcome-password"),
-            }))
-            .on_submit(cx.listener(move |this, _, window, cx| match joining {
-                true => this.join(window, cx),
-                false => this.sign_in(window, cx),
-            }));
-
-        let signing = self.session.read(cx).is_pending();
-        let label = match (joining, signing) {
-            (false, false) => t!("welcome-sign-in"),
-            (false, true) => t!("welcome-signing-in"),
-            (true, false) => t!("welcome-join"),
-            (true, true) => t!("welcome-joining"),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(form)
-            .children(self.failure(cx))
-            .child(
-                Button::new("welcome-submit")
-                    .primary()
-                    .large()
-                    .w_full()
-                    .label(label)
-                    .disabled(busy)
-                    .on_click(cx.listener(move |this, _, window, cx| match joining {
-                        true => this.join(window, cx),
-                        false => this.sign_in(window, cx),
-                    })),
-            )
+        let title = t!("welcome-title");
+        div().flex().flex_col().gap_2().mb_5().child(
+            div()
+                .id("welcome-title")
+                .role(Role::Heading)
+                .aria_level(1)
+                .aria_label(title.clone())
+                .text_size(theme.text(Text::Title))
+                .font_weight(FontWeight::SEMIBOLD)
+                .line_height(relative(1.15))
+                .child(title),
+        )
     }
 
     /// Continue in browser and what stands under it: what the browser is waiting on with a way
@@ -435,24 +205,6 @@ impl WelcomeView {
                 )
             })
     }
-
-    /// The link under the form to the other form, signing in or joining with an invite.
-    fn links(&self, busy: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let tint = cx.theme().muted_foreground;
-        let switch = match self.joining {
-            true => t!("welcome-have-account"),
-            false => t!("welcome-have-invite"),
-        };
-        div().flex().flex_col().items_start().gap_1().mt_3().child(
-            Button::new("welcome-switch")
-                .ghost()
-                .small()
-                .tint(tint)
-                .label(switch)
-                .disabled(busy)
-                .on_click(cx.listener(|this, _, _, cx| this.switch(cx))),
-        )
-    }
 }
 
 impl Render for WelcomeView {
@@ -461,7 +213,6 @@ impl Render for WelcomeView {
         if self.slug.is_none() {
             return self.others.clone().into_any_element();
         }
-        let busy = self.busy(cx);
         // on a narrow window the artwork steps aside and the form has the window alone
         let wide = Chrome::room(window, cx).fits(Room::Wide);
         let art = match theme.background.l < 0.5 {
@@ -513,12 +264,7 @@ impl Render for WelcomeView {
                                     .w_full()
                                     .max_w(COLUMN)
                                     .child(self.heading(cx))
-                                    .map(|this| match self.browser {
-                                        true => this.child(self.browser(cx)),
-                                        false => this
-                                            .child(self.form(busy, cx))
-                                            .child(self.links(busy, cx)),
-                                    }),
+                                    .child(self.browser(cx)),
                             ),
                     ),
                 ),
@@ -553,15 +299,5 @@ fn browser_problem(failure: &Failure) -> SharedString {
         Some(SignInProblem::Network) => t!("welcome-browser-unreachable"),
         Some(SignInProblem::Credentials) => t!("welcome-browser-rejected"),
         _ => t!("welcome-browser-failed"),
-    }
-}
-
-/// What to tell the person joining about an invite the provider turned down. The provider's own
-/// words are shown as they came, since they are written for them.
-fn declined_words(declined: &Declined) -> SharedString {
-    match declined {
-        Declined::Said(words) => SharedString::from(words.clone()),
-        Declined::Incomplete => t!("welcome-invite-missing"),
-        Declined::ShortPassword { least } => t!("welcome-invite-short-password", count = *least),
     }
 }

@@ -126,9 +126,8 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // A build that names the Musicat client signs in to the Musicat account in the browser. A
-    // client it names but cannot use stops the launch rather than falling back to the legacy
-    // sign-in and whatever account that one kept.
+    // Every run signs in to the Musicat account in the browser. An override of the client or API
+    // that cannot be used stops the launch rather than quietly signing in elsewhere.
     let browser = match identity::Config::configured() {
         Ok(config) => config,
         Err(error) => {
@@ -159,11 +158,8 @@ fn main() -> ExitCode {
             spotify::SpotifyProvider::from_env()
                 .with_browser_confirmation(|| i18n::t!("login-browser-confirmed").to_string()),
         );
-        // the browser account leaves the legacy project and its lyrics out
-        let musicat: Arc<dyn music::MusicProvider> = match browser.clone() {
-            Some(config) => Arc::new(musicat::BrowserProvider::new(config, browser_pages)),
-            None => Arc::new(musicat::MusicatProvider::new()),
-        };
+        let musicat: Arc<dyn music::MusicProvider> =
+            Arc::new(musicat::BrowserProvider::new(browser, browser_pages));
         let providers: Vec<Arc<dyn music::MusicProvider>> = vec![
             Arc::new(youtube::YouTubeProvider::new()),
             spotify.clone(),
@@ -195,12 +191,8 @@ fn main() -> ExitCode {
             Arc::new(lyric_sources::kugou::Kugou::new(lyrics_http.clone())),
             Arc::new(lyric_sources::netease::NetEase::new(lyrics_http)),
         ];
-        // the browser account keeps its tracks from other sources but never reads the legacy
-        // sign-in to ask
-        lyrics.insert(
-            3,
-            Arc::new(musicat::MusicatLyrics::new().browser(browser.is_some())),
-        );
+        // a track of the retired Musicat project is kept from every other source
+        lyrics.insert(3, Arc::new(musicat::MusicatLyrics::new()));
         state::init(cx, io, database, providers, local_provider, lyrics);
         #[cfg(target_os = "windows")]
         state::install_rounded_window_hook(set_corner_preference, cx);

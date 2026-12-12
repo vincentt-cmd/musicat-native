@@ -32,7 +32,6 @@ use crate::screens::settings::SettingsModal;
 use crate::shared::ambient::{self, Ambient};
 use crate::shared::confirm::Confirm;
 use crate::shared::menus::CardMenu;
-use crate::shared::password_editor::PasswordEditor;
 use crate::shared::playlist_editor::PlaylistEditor;
 use crate::shared::powerbar::{Powerbar, PowerbarEvent};
 use crate::shared::profile::ProfileDialog;
@@ -104,7 +103,6 @@ struct Shells {
 /// shell is up, so one raised from the fullscreen player opens there.
 struct Dialogs {
     playlist_editor: Entity<PlaylistEditor>,
-    password_editor: Entity<PasswordEditor>,
     profile: Entity<ProfileDialog>,
     smart_playlist_editor: Entity<SmartPlaylistEditor>,
     station_editor: Entity<StationEditor>,
@@ -122,7 +120,6 @@ impl Dialogs {
     fn new(cx: &mut App) -> Self {
         Self {
             playlist_editor: PlaylistEditor::entity(cx),
-            password_editor: PasswordEditor::entity(cx),
             profile: ProfileDialog::entity(cx),
             smart_playlist_editor: SmartPlaylistEditor::entity(cx),
             station_editor: StationEditor::entity(cx),
@@ -137,11 +134,10 @@ impl Dialogs {
         }
     }
 
-    fn views(&self) -> [AnyView; 13] {
+    fn views(&self) -> [AnyView; 12] {
         [
             self.playlist_editor.clone().into(),
             self.profile.clone().into(),
-            self.password_editor.clone().into(),
             self.smart_playlist_editor.clone().into(),
             self.station_editor.clone().into(),
             self.tag_editor.clone().into(),
@@ -1948,7 +1944,6 @@ mod tests {
             problem: None,
             summary: "cannot reach musicat".to_owned(),
             detail: None,
-            declined: None,
         }
     }
 
