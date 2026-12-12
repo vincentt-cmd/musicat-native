@@ -12,9 +12,9 @@
 
 ## Run locally
 
-- **Windows** — Install Rust with rustup and the **Desktop development with C++** workload in Visual Studio Build Tools. Open Developer PowerShell.
-- **macOS** — Install Xcode and Rust with rustup.
-- **Linux** — From the repository root, run `nix develop` to load the toolchain and native dependencies.
+- **Windows**: Install Rust with rustup and the **Desktop development with C++** workload in Visual Studio Build Tools. Open Developer PowerShell.
+- **macOS**: Install Xcode and Rust with rustup.
+- **Linux**: From the repository root, run `nix develop` to load the toolchain and native dependencies.
 
 From the repository root, build and launch Musicat with:
 
