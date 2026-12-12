@@ -101,6 +101,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When your Musicat library has no matches, the YouTube Music results under them in search now scroll smoothly with the mouse wheel, show a scrollbar and stay clear of the player bar.
 - On a window too short for it, the Musicat sign-in screen now scrolls smoothly with the mouse wheel and shows a scrollbar.
 - Screen readers name the sign-in screen's scrollbar and read its position.
+- Lyrics no longer jump a pixel as a new line settles into place.
+- Remove songs from the queue one after another without moving the mouse.
+- Moving and resizing elements glide smoothly instead of stepping a pixel at a time.
 - Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
 - On Windows, the top of Settings no longer shows faint lines across it.
