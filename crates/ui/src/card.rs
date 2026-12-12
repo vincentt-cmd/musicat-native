@@ -39,6 +39,8 @@ const TEXT_GAP: f32 = 0.375;
 pub const CARD_GROUP: &str = "card";
 
 type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+/// The play handler, shared by the pointer's click and a screen reader's.
+type SharedPress = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type Summon = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 type DragStart = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 type Warm = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
@@ -523,6 +525,9 @@ impl RenderOnce for Card {
         let leading = match play {
             None => leading,
             Some(play) => {
+                // The pointer and a screen reader's click both run the one handler.
+                let play: SharedPress = Rc::from(play);
+                let spoken = play.clone();
                 let (glyph, hint) = match (playing, stops) {
                     (true, true) => ("icons/stop-filled.svg", "play-stop"),
                     (true, false) => ("icons/pause-filled.svg", "play-pause"),
@@ -545,9 +550,11 @@ impl RenderOnce for Card {
                                     }
                                 })
                             })
+                            // Hidden by opacity rather than visibility, which would leave the
+                            // control's accessible click unregistered until the card is hovered.
                             .when(!playing, |this| {
-                                this.invisible()
-                                    .group_hover(CARD_GROUP, |style| style.visible())
+                                this.opacity(0.)
+                                    .group_hover(CARD_GROUP, |style| style.opacity(1.))
                             })
                             .child(
                                 Button::new("card-play-button")
@@ -566,7 +573,13 @@ impl RenderOnce for Card {
                                     .on_click(move |event, window, cx| {
                                         cx.stop_propagation();
                                         play(event, window, cx);
-                                    }),
+                                    })
+                                    .on_a11y_action(
+                                        gpui::accesskit::Action::Click,
+                                        move |_, window, cx| {
+                                            spoken(&ClickEvent::default(), window, cx)
+                                        },
+                                    ),
                             )
                             .into_any_element()
                     }
@@ -577,9 +590,11 @@ impl RenderOnce for Card {
                             .id("card-scrim")
                             .absolute()
                             .inset_0()
+                            // Hidden by opacity rather than visibility, which would leave the
+                            // control's accessible click unregistered until the card is hovered.
                             .when(!playing, |this| {
-                                this.invisible()
-                                    .group_hover(CARD_GROUP, |style| style.visible())
+                                this.opacity(0.)
+                                    .group_hover(CARD_GROUP, |style| style.opacity(1.))
                             })
                             .child(
                                 div()
@@ -608,7 +623,15 @@ impl RenderOnce for Card {
                                     )
                                     .on_click(move |event, window, cx| {
                                         play(event, window, cx);
-                                    }),
+                                    })
+                                    // gpui's own fallback clicks the node's centre without
+                                    // moving the pointer, which no hitbox takes as a press.
+                                    .on_a11y_action(
+                                        gpui::accesskit::Action::Click,
+                                        move |_, window, cx| {
+                                            spoken(&ClickEvent::default(), window, cx)
+                                        },
+                                    ),
                             )
                             .into_any_element()
                     }

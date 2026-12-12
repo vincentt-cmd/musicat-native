@@ -102,6 +102,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In the fullscreen player, songs dragged within the queue and files dragged in from another app land where you drop them again, even after the cursor rests for a moment.
 - Adding or removing several thousand songs in a local playlist is now instant instead of taking half a minute.
 - Favoriting or un-favoriting thousands of songs at once no longer freezes Sonora for a few seconds.
+- The Play button on a search result now responds to accessibility actions directly, without needing a mouse hover first.
 
 ## [0.52.0] - 2026-12-05
 
