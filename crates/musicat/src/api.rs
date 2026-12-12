@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
 use async_trait::async_trait;
-use music::features::{OutsideInPlaylists, PlaylistOrder};
+use music::features::{OutsideInPlaylists, PlaylistOrder, SongFavorites};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
     CoverSize, Credit, Feed, Found, Genre, GenreDetail, GenreSection, HomeFeed, ItemId, MediaKind,
@@ -81,7 +81,8 @@ pub(crate) fn session(
         features: catalog
             .features
             .with::<dyn OutsideInPlaylists>(Arc::new(api.clone()))
-            .with::<dyn PlaylistOrder>(Arc::new(api.clone())),
+            .with::<dyn PlaylistOrder>(Arc::new(api.clone()))
+            .with::<dyn SongFavorites>(Arc::new(api.clone())),
         api: Arc::new(api),
         playback: catalog.playback,
         shape: Shape::Saved,
@@ -712,6 +713,13 @@ impl MusicApi for AccountApi {
 
     async fn genre_cover(&self, genre_id: &str) -> Result<Option<String>> {
         self.0.catalog.genre_cover(genre_id).await
+    }
+}
+
+#[async_trait]
+impl SongFavorites for AccountApi {
+    async fn save_song(&self, track: &Track) -> Result<()> {
+        self.keep_song(track).await
     }
 }
 

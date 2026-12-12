@@ -204,6 +204,17 @@ pub trait OutsideInPlaylists: Send + Sync {
     async fn add_songs(&self, playlist_id: &str, tracks: &[Track]) -> Result<()>;
 }
 
+/// The account keeps a favorited song with the text it was shown with: its title, artists,
+/// album, cover and length. A lookup by id alone can answer with less, such as no album, so a
+/// song favorited from an album page goes in as the listener saw it. Taking a favorite out, and
+/// favoriting a song known only by its id, still go through [`MusicApi::set_track_saved`].
+#[async_trait]
+pub trait SongFavorites: Send + Sync {
+    /// Favorites `track`, a song of the account's own catalog with its id and title, keeping
+    /// the text it carries. A song of another service, a file or a station is refused unsent.
+    async fn save_song(&self, track: &Track) -> Result<()>;
+}
+
 /// A playlist can be made public or private.
 #[async_trait]
 pub trait PlaylistVisibility: Send + Sync {
@@ -601,6 +612,7 @@ impl Feature for dyn Pins {}
 impl Feature for dyn PlaylistCovers {}
 impl Feature for dyn PlaylistOrder {}
 impl Feature for dyn OutsideInPlaylists {}
+impl Feature for dyn SongFavorites {}
 impl Feature for dyn PlaylistVisibility {}
 impl Feature for dyn PlaylistFolders {}
 impl Feature for dyn FolderEdits {}

@@ -49,11 +49,13 @@ self-hosted Musicat API and scoped to the account, so another account never sees
 song, saving an album or following an artist sends the Musicat API its source (`youtube_music`),
 its id there and the title, artists, album, length and cover address the listener saw, and
 unliking, unsaving or unfollowing removes it again. The app reads the library back from the API
-when the listener opens it, a page at a time, newest first. Before it saves one, the app may ask
-YouTube Music as a guest for that item's details, as under
-[Browsing and search](#browsing-and-search). That lookup sends YouTube Music the item's id alone,
-never the account or its library, and nothing is written to a Google account: no like, save or
-follow reaches YouTube or YouTube Music. The app offers the library only when `GET /me` from the
+when it starts or the listener refreshes it, a page at a time, newest first. Before it saves
+one, the app may ask YouTube Music as a guest for that item's details, as under
+[Browsing and search](#browsing-and-search). Saving a song can use the track data the app is
+already showing instead. An album or artist lookup sends YouTube Music that item's id and may
+fetch the metadata of related tracks too. These guest requests never carry the account or its
+library, and nothing is written to a Google account: no like, save or follow reaches YouTube or
+YouTube Music. The app offers the library only when `GET /me` from the
 API reports `library_sync`. Against an older Musicat API without it, playlists work as before and
 the like, save and follow buttons are hidden, so nothing is sent or kept.
 

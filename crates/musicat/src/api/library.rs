@@ -1,8 +1,9 @@
 //! The Musicat account's library: the songs, albums and artists it saved, kept by the API.
 //!
 //! Each item is a YouTube Music id with the text the catalogue gave for it when it was saved, so
-//! the library lists without asking the catalogue again. Saving looks the item up in the guest
-//! catalogue, which is handed only the item's own id, and removing sends the id alone. An
+//! the library lists without asking the catalogue again. A song saved as shown keeps that text;
+//! otherwise saving looks the item up in the guest catalogue, which is handed only the item's own
+//! id, and removing sends the id alone. An
 //! account whose API does not keep a library lists nothing and refuses every write unsent.
 
 use std::time::Duration;
@@ -122,6 +123,14 @@ impl AccountApi {
             "the catalogue answered for another song than the one to save"
         );
         self.keep(Kind::Tracks, &Item::of_track(&track)?).await
+    }
+
+    /// Saves the catalogue's song with the text it was shown with, so a song favorited from an
+    /// album keeps that album, which a lookup by its video id does not give. Only a YouTube
+    /// Music video of the account's own catalogue goes; anything else is refused unsent.
+    pub(super) async fn keep_song(&self, track: &Track) -> Result<()> {
+        self.library_sync()?;
+        self.keep(Kind::Tracks, &Item::of_track(track)?).await
     }
 
     pub(super) async fn keep_album(&self, album_id: &str, saved: bool) -> Result<()> {

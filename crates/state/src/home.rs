@@ -755,7 +755,11 @@ impl Home {
         }
         if std::mem::take(&mut self.remix) {
             let shelf = self.shelf(cx);
-            self.picks = picks(&self.library, shelf, self.picks_seed, cx);
+            // a library with nothing left to mix leaves the picks held as they are
+            let mixed = picks(&self.library, shelf, self.picks_seed, cx);
+            if !mixed.is_empty() {
+                self.picks = mixed;
+            }
             self.merge();
             self.keep_mix();
         }
@@ -880,8 +884,21 @@ impl Home {
         }
         let checking = std::mem::take(&mut self.kept_mix);
         if !checking && !self.picks.is_empty() {
-            self.keep_mix();
-            return;
+            // picks taken from the shelves stand in until saved tracks arrive, and then give way
+            // to a mix of them, once the page is out of sight when it is in view
+            if !provisional(&self.picks, &self.from_shelves) {
+                self.keep_mix();
+                return;
+            }
+            let mixed = picks(&self.library, shelf, self.picks_seed, cx);
+            if mixed.is_empty() {
+                return;
+            }
+            if self.visible {
+                self.remix = true;
+                return;
+            }
+            self.picks = mixed;
         }
         if checking {
             let held: HashSet<&TrackId> = self
@@ -950,6 +967,12 @@ fn blank(item: &GenreItem) -> bool {
         GenreItem::Playlist(playlist) => playlist.name.is_empty(),
         _ => false,
     }
+}
+
+/// Whether `held` are the picks last taken from the feed's own shelves, which saved tracks
+/// replace when they arrive. Picks the provider sent are another list and never are.
+fn provisional(held: &Rc<Vec<Track>>, from_shelves: &Rc<Vec<Track>>) -> bool {
+    !held.is_empty() && Rc::ptr_eq(held, from_shelves)
 }
 
 /// The playable songs on the shelves, in the order the page shows them, each once.
@@ -1123,7 +1146,9 @@ mod tests {
 
     use music::{Album, ArtistRef, GenreItem, GenreSection, ItemId, Track, TrackId};
 
-    use super::{GROUP_SIZE, LIMIT, mixed_tracks, shelf_tracks};
+    use std::rc::Rc;
+
+    use super::{GROUP_SIZE, LIMIT, mixed_tracks, provisional, shelf_tracks};
 
     fn track(index: usize, artist: usize, playable: bool) -> Track {
         Track {
@@ -1139,6 +1164,19 @@ mod tests {
             duration: Duration::from_secs(180),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn only_picks_taken_from_the_shelves_give_way_to_saved_tracks() {
+        let shelf = Rc::new(vec![track(0, 0, true)]);
+        let same = shelf.clone();
+        // the provider's own picks, equal in content but another list
+        let provider = Rc::new(vec![track(0, 0, true)]);
+        let none = Rc::new(Vec::new());
+
+        assert!(provisional(&same, &shelf));
+        assert!(!provisional(&provider, &shelf));
+        assert!(!provisional(&none, &none));
     }
 
     #[test]

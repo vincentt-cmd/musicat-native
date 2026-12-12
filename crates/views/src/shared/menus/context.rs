@@ -857,6 +857,11 @@ fn track_tiles(
     let library = sonora.library.clone();
     let editable = sonora.session.read(cx).shape_of(shelf).editable();
     let state = library.read(cx);
+    let session = sonora.session.read(cx);
+    // only songs whose provider can favorite them take part in the heart
+    let hearts = |id: &TrackId| {
+        Shelf::of_track(id).is_some_and(|shelf| session.saves(shelf, MediaKind::Track))
+    };
     let actionable = |pending: fn(&Library, &TrackId) -> bool| -> Vec<Track> {
         tracks
             .iter()
@@ -874,23 +879,29 @@ fn track_tiles(
         !named.is_empty() && named.iter().all(|id| test(state, id))
     };
 
-    let favorable = actionable(Library::pending);
-    let saved = every(Library::saved);
-    let heart = heart_tile(saved).when(!favorable.is_empty(), |tile| {
-        let library = library.clone();
-        tile.on_click(move |_, cx| {
-            library.update(cx, |library, cx| {
-                if saved {
-                    library.save_tracks(favorable.clone(), false, cx);
-                    return;
-                }
-                let tracks = favorable
-                    .iter()
-                    .filter(|track| !track.id.as_ref().is_some_and(|id| library.saved(id)))
-                    .cloned()
-                    .collect();
-                library.save_tracks(tracks, true, cx);
-            });
+    let favorable: Vec<Track> = actionable(Library::pending)
+        .into_iter()
+        .filter(|track| track.id.as_ref().is_some_and(hearts))
+        .collect();
+    let liked: Vec<&TrackId> = named.iter().copied().filter(|id| hearts(id)).collect();
+    let saved = !liked.is_empty() && liked.iter().all(|id| state.saved(id));
+    let heart = (!liked.is_empty()).then(|| {
+        heart_tile(saved).when(!favorable.is_empty(), |tile| {
+            let library = library.clone();
+            tile.on_click(move |_, cx| {
+                library.update(cx, |library, cx| {
+                    if saved {
+                        library.save_tracks(favorable.clone(), false, cx);
+                        return;
+                    }
+                    let tracks = favorable
+                        .iter()
+                        .filter(|track| !track.id.as_ref().is_some_and(|id| library.saved(id)))
+                        .cloned()
+                        .collect();
+                    library.save_tracks(tracks, true, cx);
+                });
+            })
         })
     });
 
@@ -921,7 +932,7 @@ fn track_tiles(
         .then(|| track_download_tile(tracks, ids, cx))
         .flatten();
 
-    [heart]
+    heart
         .into_iter()
         .chain(shelved)
         .chain(download)
