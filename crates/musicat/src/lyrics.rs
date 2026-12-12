@@ -27,6 +27,10 @@ pub struct MusicatLyrics {
     /// The tracks Musicat last said it was still looking for, and when. Asking about one of
     /// them again is a recheck, which reads what Musicat has without starting a lookup again.
     waiting: Mutex<HashMap<String, Instant>>,
+    /// Whether the account signs in through the browser, which has no legacy sign-in to ask
+    /// with. The source then still keeps a Musicat track from every other lookup, but asks
+    /// Musicat nothing.
+    browser: bool,
 }
 
 /// The media function's answer. `status` says what a missing text means: `pending` while
@@ -85,6 +89,13 @@ impl MusicatLyrics {
         Self::default()
     }
 
+    /// Marks the source as belonging to a browser account: it still claims a Musicat track
+    /// alone, but never reads the legacy sign-in to search.
+    pub fn browser(mut self, browser: bool) -> Self {
+        self.browser = browser;
+        self
+    }
+
     fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<String, Instant>> {
         self.waiting
             .lock()
@@ -137,6 +148,9 @@ impl LyricsProvider for MusicatLyrics {
     }
 
     async fn search(&self, query: &LyricsQuery) -> Result<Vec<LyricsHit>> {
+        if self.browser {
+            return Ok(Vec::new());
+        }
         let Some(track) = query.key_for(SLUG) else {
             return Ok(Vec::new());
         };

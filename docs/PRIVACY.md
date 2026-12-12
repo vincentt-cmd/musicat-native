@@ -86,17 +86,41 @@ or the library.
 
 ## The Musicat account
 
+A run that is configured with the Musicat application's client id and API address, at runtime or
+when the build was made, signs in to the Musicat account in the browser. Without them the email and
+password sign-in of [The Musicat server](#the-musicat-server) is used. The two are separate, and a
+sign-in made one way is not used by the other.
+
 Continue in browser on the sign-in screen opens the system browser at Musicat's sign-in service,
 account.vinn.network, where the listener signs in. The app never sees the password. The browser
 comes back to a temporary listener on this computer alone (127.0.0.1), which closes as soon as the
-sign-in ends. The app then asks the sign-in service for the account's name, username and email, and
-shows the access token it was given to the Musicat API to learn which Musicat account it belongs to.
+sign-in ends. The app asks the sign-in service for the account's name, username and email, and for
+a refresh token so the sign-in lasts beyond the run. It then gives the access token to the Musicat
+API, which answers with the Musicat account it belongs to.
 
-The app keeps the access token, the account's name, username, email and Musicat account id in
-memory only, until the app quits or the listener signs out. It writes none of them to disk. The
-app's local log notes only that a browser sign-in started (with the port it listened on), succeeded,
-was cancelled or failed and why, never who signed in. The sign-in service may keep its own session
-in the browser, as any website does, under the browser's control rather than the app's.
+The access token and the account's name, username, email and Musicat account id are held in memory
+for the run. The refresh token is kept in the operating system's keychain, in an entry of this
+Musicat install alone, with the sign-in service, the client and the Musicat API it was issued for,
+the Musicat account id and the account's subject at the sign-in service. When Musicat starts, and
+whenever an access token is about to run out, it trades the refresh token with the sign-in service
+for a new one, and keeps the refresh token the service hands back. If the sign-in service or the
+Musicat API turns the sign-in away, the kept sign-in is removed and the listener signs in again.
+If either cannot be reached, it stays for a later try.
+
+The Musicat account's library is its playlists, and the Musicat API keeps nothing else for it. A
+playlist's name and an id the app makes up are sent when it is made. Adding, removing or
+reordering songs rewrites the playlist, and the app sends its whole list of songs, including any
+from other services already in it. For each song it sends the service, its id there, the title,
+artists, album, length and cover address. Songs of other services cannot be added or played from a
+Musicat playlist. The playlists come back from the Musicat API when the listener opens them.
+Playing a YouTube Music song from one asks YouTube Music for its stream as a guest, as under
+[Search](#search).
+
+Signing out removes the kept sign-in from this computer's keychain and ends the account for the
+rest of the run. It sends nothing to the sign-in service or the Musicat API, so it does not revoke
+tokens or end the sign-in service's own session in the browser, which the browser keeps as it does
+for any website. The app's local log notes that a browser sign-in started, succeeded, was kept, was
+cancelled or failed and why, without naming who signed in.
 
 ## Search
 

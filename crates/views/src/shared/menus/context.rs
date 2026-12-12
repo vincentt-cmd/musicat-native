@@ -1353,19 +1353,26 @@ fn playlist_menu(
                 }
             })
     });
+    // Details and delete only where the provider can rename and remove a playlist.
+    let edits = Sonora::global(cx)
+        .session
+        .read(cx)
+        .edits_playlists(Shelf::of(&playlist.id));
     let actions = match playlist.owned {
         true => visibility
             .into_iter()
-            .chain([MenuItem::new("edit-playlist", t!("playlist-edit-title"))
-                .icon("icons/pencil.svg")
-                .on_click({
-                    let playlist = playlist.clone();
-                    move |_, window, cx| {
-                        PlaylistEditor::open(Edit::Details(playlist.clone()), window, cx);
-                    }
-                })])
+            .chain(edits.then(|| {
+                MenuItem::new("edit-playlist", t!("playlist-edit-title"))
+                    .icon("icons/pencil.svg")
+                    .on_click({
+                        let playlist = playlist.clone();
+                        move |_, window, cx| {
+                            PlaylistEditor::open(Edit::Details(playlist.clone()), window, cx);
+                        }
+                    })
+            }))
             .chain(smart_rules)
-            .chain([
+            .chain(edits.then(|| {
                 MenuItem::new("delete-playlist", t!("playlist-delete-title"))
                     .icon("icons/trash-2.svg")
                     .on_click({
@@ -1373,8 +1380,8 @@ fn playlist_menu(
                         move |_, window, cx| {
                             PlaylistEditor::open(Edit::Delete(playlist.clone()), window, cx);
                         }
-                    }),
-            ])
+                    })
+            }))
             .chain(imported.then(|| {
                 MenuItem::new("export-playlist", t!("menu-export-playlist"))
                     .icon("icons/square-arrow-out-up-right.svg")

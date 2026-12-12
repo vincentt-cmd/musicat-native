@@ -122,6 +122,9 @@ pub struct ProviderInfo {
     pub options: Vec<SignIn>,
     /// Whether someone without an account can make one here with an invite code.
     pub invites: bool,
+    /// Whether this is the Musicat account signed in through the system browser, which the
+    /// welcome offers alone.
+    pub browser: bool,
     pub web_sign_in: bool,
     pub protected: bool,
     pub stored: bool,
@@ -224,6 +227,11 @@ pub struct Session {
     /// Where the last password change got to, while it runs or after it failed.
     password: Option<PasswordChange>,
     password_task: Option<Task<()>>,
+    /// Counts the restores and sign-ins begun, so a sign-out's retry button, which holds the count
+    /// it was made at, does nothing once a newer credential may have taken the old one's place.
+    sign_ins: u64,
+    /// The sign-out retry toast up now, withdrawn when a sign-in or restore begins.
+    retry_toast: Option<usize>,
 }
 
 /// How long the service gets to end a session after the sign-out here, before it is left to run
@@ -324,6 +332,8 @@ impl Session {
             reopened: false,
             password: None,
             password_task: None,
+            sign_ins: 0,
+            retry_toast: None,
         };
         session.keep_spares();
         // a launch opens only on the identity provider, whatever another provider or a
@@ -477,6 +487,18 @@ impl Session {
         }
     }
 
+    /// Whether the provider holding `shelf` can rename and delete its playlists, so their edit
+    /// and delete entries show only where they work. The browser-signed Musicat account makes
+    /// playlists and fills them but cannot yet rename or remove one.
+    pub fn edits_playlists(&self, shelf: Shelf) -> bool {
+        match shelf {
+            Shelf::Streaming => self
+                .active
+                .is_some_and(|index| !self.providers[index].is_musicat_account()),
+            Shelf::Local => true,
+        }
+    }
+
     /// What a shelf's library is made of. The local shelf is always a fixed catalog.
     pub fn shape_of(&self, shelf: Shelf) -> Shape {
         match shelf {
@@ -602,6 +624,7 @@ impl Session {
                     spare,
                     options: provider.sign_in_options(),
                     invites: provider.invites().is_some(),
+                    browser: provider.is_musicat_account(),
                     // Asked in this order because answering `supported` starts a child process once
                     // on Linux, and only a provider that signs in with cookies is worth it.
                     web_sign_in: provider.web_sign_in().is_some() && webview::supported(),
@@ -632,7 +655,8 @@ impl Session {
             .chain(self.identity().is_none().then_some(offline))
     }
 
-    /// The provider every run signs in to, Musicat: the first that takes invites. The app opens
+    /// The provider every run signs in to, Musicat: the first that is the browser-signed Musicat
+    /// account or takes invites. The app opens
     /// only on one of its accounts, and other services are capabilities under it.
     fn identity(&self) -> Option<usize> {
         identity_in(&self.kinds())
@@ -659,11 +683,15 @@ impl Session {
         runs_on(&self.kinds(), self.active, self.local_only)
     }
 
-    /// Each account slot's provider kind and whether it takes invites, for the identity rules.
+    /// Each account slot's provider kind and whether it can be the identity provider, the
+    /// Musicat account or a provider that takes invites, for the identity rules.
     fn kinds(&self) -> Vec<(&'static str, bool)> {
         self.providers
             .iter()
-            .map(|provider| (provider.kind(), provider.invites().is_some()))
+            .map(|provider| {
+                let identity = provider.is_musicat_account() || provider.invites().is_some();
+                (provider.kind(), identity)
+            })
             .collect()
     }
 
@@ -744,7 +772,7 @@ impl Session {
         if self.awaiting == Some(index) {
             self.cancel_sign_in(cx);
         }
-        self.providers[index].sign_out();
+        self.sign_out_of(index, cx);
         cx.notify();
     }
 
@@ -1079,6 +1107,7 @@ impl Session {
     }
 
     fn restore_at(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.supersede_retry(cx);
         self.active = Some(index);
         // In offline mode the account is not reached at all. Going online tries it again.
         if self.settings.read(cx).offline_mode() && self.providers[index].stored() {
@@ -1097,7 +1126,7 @@ impl Session {
                 Ok(Some(session)) => this.signed_in(session, index, true, cx),
                 Ok(None) => this.fall_back(index, None, cx),
                 // An account that is only out of reach is kept, and the app carries on offline.
-                Err(error) if Failure::new(&error).offline() && this.stored_active() => {
+                Err(error) if waits_offline(&error, this.stored_active()) => {
                     this.failed(&error, cx)
                 }
                 Err(error) => this.fall_back(index, Some(&error), cx),
@@ -1197,6 +1226,7 @@ impl Session {
             return;
         };
         let slug = self.providers[index].slug();
+        self.supersede_retry(cx);
         self.resume = None;
         self.error = None;
         self.awaiting = Some(index);
@@ -1259,6 +1289,7 @@ impl Session {
             log::warn!("session: {slug} cannot carry the app, sign-in refused");
             return;
         }
+        self.supersede_retry(cx);
         self.resume = match &self.state {
             SessionState::SignedIn(profile) => self.active.map(|active| (active, profile.clone())),
             _ => None,
@@ -1615,7 +1646,7 @@ impl Session {
             self.providers[awaiting].abandon();
         }
         if let Some(index) = target {
-            self.providers[index].sign_out();
+            self.sign_out_of(index, cx);
         }
         self.release(cx);
         let remaining = self.providers.iter().enumerate().find(|(index, provider)| {
@@ -1627,6 +1658,59 @@ impl Session {
         if let Some((index, _)) = remaining {
             self.active = Some(index);
             self.restore(cx);
+        }
+    }
+
+    /// Signs the provider at `index` out. When it cannot forget what it keeps, so the account
+    /// would sign back in on the next launch, a toast says so with a button that tries again;
+    /// the session still lets the account go, since the provider has ended it for this run.
+    fn sign_out_of(&mut self, index: usize, cx: &mut Context<Self>) {
+        let provider = &self.providers[index];
+        let Err(error) = provider.try_sign_out() else {
+            return;
+        };
+        log::warn!(
+            "session: cannot forget the {} sign-in: {error:#}",
+            provider.name()
+        );
+        let slug = provider.slug();
+        let name = provider.name();
+        let detail = format!("{error:#}");
+        let session = cx.entity().downgrade();
+        // posted after the sign-out's own event has cleared the account's toasts, or it would
+        // go with them. The button is bound to the count read here, once the sign-out is over,
+        // so a restore or sign-in begun later leaves it inert and takes the toast down.
+        cx.defer(move |cx| {
+            let Ok(count) = session.read_with(cx, |session, _| session.sign_ins) else {
+                return;
+            };
+            let retry = session.clone();
+            let toast = Toast::new(Outcome::Failed, "toast-sign-out-failed")
+                .name(name)
+                .detail(detail)
+                .action("trouble-retry", move |cx| {
+                    retry
+                        .update(cx, |session, cx| {
+                            if session.sign_ins == count {
+                                session.forget(slug, cx);
+                            }
+                        })
+                        .ok();
+                })
+                .lasting();
+            let id = Toasts::post(toast, cx);
+            session
+                .update(cx, |session, _| session.retry_toast = Some(id))
+                .ok();
+        });
+    }
+
+    /// Ends the claim of a sign-out's retry button on the credential it failed to delete, as a
+    /// restore or sign-in begins and may put a new one in its place. Other toasts stay.
+    fn supersede_retry(&mut self, cx: &mut Context<Self>) {
+        self.sign_ins += 1;
+        if let Some(id) = self.retry_toast.take() {
+            Toasts::close(id, cx);
         }
     }
 
@@ -2156,6 +2240,12 @@ fn password_failure(error: &Error) -> PasswordChange {
     PasswordChange::Failed
 }
 
+/// Whether a restore that failed with `error` keeps a `stored` account and carries on offline,
+/// rather than dropping it: only an account that is out of reach is kept.
+fn waits_offline(error: &Error, stored: bool) -> bool {
+    stored && Failure::new(error).offline()
+}
+
 fn offline_mode() -> Failure {
     Failure {
         problem: Some(SignInProblem::Network),
@@ -2182,8 +2272,8 @@ fn overlaps(a: &Path, b: &Path) -> bool {
     a == b || a.starts_with(&b) || b.starts_with(&a)
 }
 
-/// The identity provider among account slots given as (kind, takes invites): the first that
-/// takes invites.
+/// The identity provider among account slots given as (kind, can be the identity): the first
+/// that can.
 fn identity_in(kinds: &[(&str, bool)]) -> Option<usize> {
     kinds.iter().position(|(_, invites)| *invites)
 }
@@ -2252,6 +2342,19 @@ mod tests {
         assert!(!runs_on(&KINDS, None, true));
         assert!(!admitted_in(&KINDS, 1));
         assert!(admitted_in(&KINDS, 3));
+    }
+
+    /// A stored account whose restore met an unreachable service stays and the app carries on
+    /// offline; one with nothing stored, or refused outright, does not.
+    #[test]
+    fn only_a_stored_account_out_of_reach_carries_on_offline() {
+        let unreachable = anyhow::anyhow!("the Musicat API answered 503 Service Unavailable")
+            .context(SignInFailure(SignInProblem::Network));
+        assert!(waits_offline(&unreachable, true));
+        assert!(!waits_offline(&unreachable, false));
+        let refused = anyhow::anyhow!("the Musicat API answered 401 Unauthorized")
+            .context(SignInFailure(SignInProblem::Credentials));
+        assert!(!waits_offline(&refused, true));
     }
 
     #[test]

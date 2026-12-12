@@ -24,6 +24,7 @@ log.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 i18n.workspace = true
+identity.workspace = true
 icons.workspace = true
 music = { workspace = true, features = ["widevine"] }
 apple.workspace = true

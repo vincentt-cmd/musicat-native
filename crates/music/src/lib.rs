@@ -79,6 +79,9 @@ pub const OUTSIDE_TRACK_PREFIX: &str = "outside:";
 /// The most recommendations a provider hands one list of an album or artist page, so a
 /// rail never asks for or draws more than this many releases or artists.
 pub const SUGGESTIONS: usize = 10;
+/// The slug of the Musicat account signed in through the system browser. Only
+/// [`MusicProvider::is_musicat_account`] reads it, so no caller compares slugs.
+pub const MUSICAT_ACCOUNT: &str = "musicat-account";
 
 /// The duration tolerance for recognizing the same recording across releases.
 const SAME_SONG: Duration = Duration::from_secs(5);
@@ -1415,6 +1418,12 @@ pub trait MusicProvider: Send + Sync {
         self.slug()
     }
 
+    /// Whether this is the Musicat account signed in through the system browser, which carries
+    /// the app the way an invite-taking provider does.
+    fn is_musicat_account(&self) -> bool {
+        self.slug() == MUSICAT_ACCOUNT
+    }
+
     /// Whether the user can keep more than one account of this provider, one per server, and
     /// switch between them.
     fn keeps_several(&self) -> bool {
@@ -1590,6 +1599,13 @@ pub trait MusicProvider: Send + Sync {
     ) -> Result<ProviderSession>;
     fn abandon(&self) {}
     fn sign_out(&self);
+    /// Signs out as [`Self::sign_out`] does, and answers an error when what is kept could not
+    /// be removed, so it would sign back in on the next launch. Signing out again tries the
+    /// removal again. A provider whose sign-out cannot fail keeps this default.
+    fn try_sign_out(&self) -> Result<()> {
+        self.sign_out();
+        Ok(())
+    }
     /// How to run `SignIn::Secret` in a browser window. `None` means the provider has no cookie
     /// sign-in, and the app offers no `Secret` option for it.
     fn web_sign_in(&self) -> Option<WebSignIn> {

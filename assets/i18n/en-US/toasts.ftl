@@ -87,6 +87,7 @@ toast-sign-in-to-play = { $name } only streams to a signed-in listener
 toast-plan-refused = { $name } only plays music on a paid plan
 toast-plan-upgrade = See plans
 toast-restore-failed = { $name } could not sign back in, so Musicat carried on without it
+toast-sign-out-failed = { $name } could not be forgotten on this computer, so it may sign back in next time
 toast-session-invalidated = Your { $name } session was invalidated
 toast-sign-in = Sign in
 toast-track-unplayable = { $name } could not be played

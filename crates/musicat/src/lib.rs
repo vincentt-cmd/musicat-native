@@ -3,8 +3,10 @@
 //! way Musicat Desktop does and changes nothing there.
 
 mod account;
+mod api;
 mod artists;
 pub(crate) mod auth;
+mod browser;
 mod client;
 mod collection;
 mod home;
@@ -27,6 +29,7 @@ use music::{
     ProviderSession, Shape, SignIn, SignInFailure, SignInProblem,
 };
 
+pub use browser::BrowserProvider;
 pub use client::MusicatClient;
 pub use lyrics::MusicatLyrics;
 

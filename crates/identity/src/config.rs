@@ -4,6 +4,8 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use reqwest::Url;
 
+use crate::keep::Store;
+
 /// The official Musicat application in Authentik, which every Musicat account signs in through.
 pub const ISSUER: &str = "https://account.vinn.network/application/o/musicat/";
 
@@ -19,7 +21,8 @@ const LOCAL_API: &str = "http://127.0.0.1:3000";
 /// How long the browser has to come back before the sign-in gives up.
 const WAIT: Duration = Duration::from_secs(5 * 60);
 
-/// Where a browser sign-in goes and which API it asks who signed in.
+/// Where a browser sign-in goes, which API it asks who signed in, and where the sign-in is
+/// kept.
 #[derive(Clone, Debug)]
 pub struct Config {
     /// The application's issuer, with its trailing slash, exactly as its discovery document
@@ -31,6 +34,8 @@ pub struct Config {
     pub api: String,
     /// How long the browser has to come back.
     pub wait: Duration,
+    /// Where the sign-in is kept between runs: this instance's keychain entry.
+    pub(crate) store: Store,
 }
 
 impl Config {
@@ -48,6 +53,7 @@ impl Config {
             client_id,
             api,
             wait: WAIT,
+            store: Store::keychain(),
         }))
     }
 }

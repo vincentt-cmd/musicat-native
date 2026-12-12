@@ -18,7 +18,6 @@ futures.workspace = true
 gpui.workspace = true
 i18n.workspace = true
 icons.workspace = true
-identity.workspace = true
 image.workspace = true
 jiff.workspace = true
 log.workspace = true
