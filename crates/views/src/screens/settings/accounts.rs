@@ -881,9 +881,9 @@ impl SettingsView {
             }
         }
         // the two sources that work today lead the list, Musicat first
-        groups.sort_by_key(|group| match group[0].kind {
-            MUSICAT_SOURCE => 0,
-            YOUTUBE_SOURCE => 1,
+        groups.sort_by_key(|group| match (group[0].browser, group[0].kind) {
+            (true, _) => 0,
+            (_, YOUTUBE_SOURCE) => 1,
             _ => 2,
         });
         groups

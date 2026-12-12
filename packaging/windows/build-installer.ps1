@@ -13,31 +13,7 @@ $root = Resolve-Path (Join-Path $PSScriptRoot "../..")
 $source = Resolve-Path (Join-Path $root $Executable)
 $outputPath = Join-Path $root $Output
 
-# Every build signs in to the official Musicat account and API, which crates/identity/src/config.rs
-# holds as constants: no sign-in environment is needed to build. Read them from there and refuse an
-# executable that does not carry all three, so an older binary or one from another checkout is not
-# packaged. Overrides (MUSICAT_CLIENT_ID, MUSICAT_API_URL) are read at run time only.
-$config = Get-Content -Raw (Join-Path $root "crates/identity/src/config.rs")
-$official = foreach ($name in "ISSUER", "CLIENT_ID", "API") {
-    if ($config -notmatch "pub const $name`: &str = `"([^`"]+)`";") {
-        throw "cannot read $name from crates/identity/src/config.rs"
-    }
-    $Matches[1]
-}
-$binary = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($source.Path))
-foreach ($value in $official) {
-    if (-not $binary.Contains($value)) {
-        throw "$Executable does not carry $value from crates/identity/src/config.rs: rebuild it from this checkout"
-    }
-}
-# The sign-in this replaced compiled a Supabase project and key into the build; one that still
-# does was built from older code or with the old environment set. A secret key must never ship.
-if ($binary -match 'https://[a-z0-9]+\.supabase\.co') {
-    throw "$Executable has a Supabase project compiled in: rebuild it from this checkout with MUSICAT_SUPABASE_URL and MUSICAT_SUPABASE_KEY unset"
-}
-if ($binary -match 'sb_secret_[A-Za-z0-9_-]{8,}') {
-    throw "$Executable has a secret key compiled in: rebuild it without one"
-}
+& (Join-Path $PSScriptRoot "check-executable.ps1") -Executable $source.Path
 
 New-Item -ItemType Directory -Force $outputPath | Out-Null
 
