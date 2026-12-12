@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, Context, Entity, Task};
-use music::features::EditorsPicks;
+use music::features::{EditorsPicks, ShelfPicks};
 use music::{
     Album, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MusicApi, SectionLink, Track,
     TrackId,
@@ -110,6 +110,9 @@ pub struct Home {
     whole: Option<(Kept, KeptFeed)>,
     /// The mix last kept with the feed, so the same one is not written twice.
     mix_kept: Rc<Vec<Track>>,
+    /// The picks last taken from the feed's own shelves, which are never kept as a mix since
+    /// the kept shelves bring them back.
+    from_shelves: Rc<Vec<Track>>,
     /// Whether Quick picks are a mix kept from an earlier run that the library has not been
     /// checked against yet.
     kept_mix: bool,
@@ -240,6 +243,7 @@ impl Home {
             priming: None,
             whole: None,
             mix_kept: Rc::new(Vec::new()),
+            from_shelves: Rc::new(Vec::new()),
             kept_mix: false,
             remix: false,
         };
@@ -309,6 +313,7 @@ impl Home {
         self.priming = None;
         self.whole = None;
         self.mix_kept = Rc::new(Vec::new());
+        self.from_shelves = Rc::new(Vec::new());
         self.kept_mix = false;
         self.remix = false;
     }
@@ -858,6 +863,8 @@ impl Home {
     ///
     /// A mix kept from an earlier run stands until the library is ready. Then songs the library
     /// no longer holds leave it, and a new mix takes its place once the page is out of sight.
+    /// A provider with [`ShelfPicks`] whose library has nothing to mix either has its picks
+    /// taken from the playable songs on its own shelves.
     fn mix(&mut self, cx: &mut Context<Self>) {
         if self.feeding || self.session.read(cx).is_pending() {
             return;
@@ -902,6 +909,13 @@ impl Home {
         if self.picks.is_empty() {
             self.picks = picks(&self.library, shelf, self.picks_seed, cx);
         }
+        if self.picks.is_empty() && self.session.read(cx).features_of(shelf).has::<ShelfPicks>() {
+            let found = shelf_tracks(&self.sections);
+            if !found.is_empty() {
+                self.picks = Rc::new(found);
+                self.from_shelves = self.picks.clone();
+            }
+        }
         self.merge();
         self.keep_mix();
         cx.notify();
@@ -917,6 +931,7 @@ impl Home {
             || self.restored
             || self.picks.is_empty()
             || Rc::ptr_eq(&self.picks, &self.mix_kept)
+            || Rc::ptr_eq(&self.picks, &self.from_shelves)
         {
             return;
         }
@@ -935,6 +950,21 @@ fn blank(item: &GenreItem) -> bool {
         GenreItem::Playlist(playlist) => playlist.name.is_empty(),
         _ => false,
     }
+}
+
+/// The playable songs on the shelves, in the order the page shows them, each once.
+fn shelf_tracks(sections: &[GenreSection]) -> Vec<Track> {
+    let mut seen = HashSet::new();
+    sections
+        .iter()
+        .flat_map(|section| &section.items)
+        .filter_map(|item| match item {
+            GenreItem::Track(track) => Some(track),
+            _ => None,
+        })
+        .filter(|track| track.playable && track.id.as_ref().is_some_and(|id| seen.insert(id)))
+        .cloned()
+        .collect()
 }
 
 fn pruned(sections: &[GenreSection]) -> Vec<GenreSection> {
@@ -1091,9 +1121,9 @@ mod tests {
     use std::collections::HashSet;
     use std::time::Duration;
 
-    use music::{ArtistRef, ItemId, Track, TrackId};
+    use music::{Album, ArtistRef, GenreItem, GenreSection, ItemId, Track, TrackId};
 
-    use super::{GROUP_SIZE, LIMIT, mixed_tracks};
+    use super::{GROUP_SIZE, LIMIT, mixed_tracks, shelf_tracks};
 
     fn track(index: usize, artist: usize, playable: bool) -> Track {
         Track {
@@ -1158,5 +1188,32 @@ mod tests {
             .collect::<HashSet<_>>();
 
         assert!(artists.len() > GROUP_SIZE);
+    }
+
+    #[test]
+    fn shelf_tracks_take_each_playable_song_once_in_page_order() {
+        let shelf = |items: Vec<GenreItem>| GenreSection {
+            title: String::new(),
+            items,
+            more: None,
+        };
+        let sections = [
+            shelf(vec![
+                GenreItem::Album(Album::default()),
+                GenreItem::Track(track(1, 1, true)),
+                GenreItem::Track(track(2, 2, false)),
+            ]),
+            shelf(vec![
+                GenreItem::Track(track(3, 3, true)),
+                GenreItem::Track(track(1, 1, true)),
+            ]),
+        ];
+
+        let ids: Vec<_> = shelf_tracks(&sections)
+            .into_iter()
+            .filter_map(|track| track.id)
+            .collect();
+
+        assert_eq!(ids, [TrackId::from("track-1"), TrackId::from("track-3")]);
     }
 }

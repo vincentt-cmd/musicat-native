@@ -488,25 +488,41 @@ fn bare(id: TrackId) -> Track {
     }
 }
 
-/// Adds `songs` to the end of a playlist in order. Songs of the account alone go in through
-/// the provider's own add, and any outside song needs the provider to keep outside songs, which
-/// then takes them all in their order.
+/// Adds `songs` to the end of a playlist in order. A provider that keeps songs of other
+/// services takes every song through [`OutsideInPlaylists::add_songs`] once each one is whole,
+/// native or outside, so the playlist keeps the text the listener saw without asking for it
+/// again. Otherwise songs of the account alone go in through the provider's own add, and an
+/// outside song needs a provider that keeps them.
 async fn put_songs(
     client: &Arc<dyn MusicApi>,
     outside: Option<&Arc<dyn OutsideInPlaylists>>,
     playlist_id: &str,
     songs: &[Track],
 ) -> anyhow::Result<()> {
-    if !songs.iter().any(is_outside) {
-        let ids: Vec<TrackId> = songs.iter().filter_map(|song| song.id.clone()).collect();
-        return client
-            .add_tracks_to_playlist(playlist_id, &texts(&ids))
-            .await;
-    }
+    let holds_outside = songs.iter().any(is_outside);
     match outside {
-        Some(outside) => outside.add_songs(playlist_id, songs).await,
-        None => anyhow::bail!("this provider's playlists cannot hold songs of other services"),
+        Some(outside) if holds_outside || whole(songs) => {
+            outside.add_songs(playlist_id, songs).await
+        }
+        None if holds_outside => {
+            anyhow::bail!("this provider's playlists cannot hold songs of other services")
+        }
+        _ => {
+            let ids: Vec<TrackId> = songs.iter().filter_map(|song| song.id.clone()).collect();
+            client
+                .add_tracks_to_playlist(playlist_id, &texts(&ids))
+                .await
+        }
     }
+}
+
+/// Whether there are songs and each one carries its id and its title, as a song read from a
+/// catalog does, and not only the id a bare one has.
+fn whole(songs: &[Track]) -> bool {
+    !songs.is_empty()
+        && songs
+            .iter()
+            .all(|song| song.id.is_some() && !song.name.is_empty())
 }
 
 /// `rows` with each outside song replaced by the row `saved` holds for it, the text the playlist
@@ -5542,7 +5558,7 @@ where
 mod tests {
     use music::{Track, TrackId};
 
-    use super::{Addition, QueuePlan, bare, song_ids, with_saved};
+    use super::{Addition, QueuePlan, bare, song_ids, whole, with_saved};
 
     fn songs(names: &[&str]) -> Vec<Track> {
         names
@@ -5618,6 +5634,35 @@ mod tests {
         // a row the playlist no longer lists keeps what was given
         let missing = with_saved(songs(&["b"]), &[]);
         assert_eq!(missing[0].id, Some(TrackId::from("b")));
+    }
+
+    #[test]
+    fn undo_leaves_a_native_song_as_it_was_shown() {
+        let native = Track {
+            id: Some(TrackId::from("dQw4w9WgXcQ")),
+            name: "Native title".to_owned(),
+            ..Track::default()
+        };
+        let saved = Track {
+            id: native.id.clone(),
+            name: "Other title".to_owned(),
+            ..Track::default()
+        };
+        let rows = with_saved(vec![native], &[saved]);
+
+        assert_eq!(rows[0].name, "Native title");
+    }
+
+    #[test]
+    fn only_songs_with_a_title_go_to_the_playlist_whole() {
+        let titled = Track {
+            id: Some(TrackId::from("a")),
+            name: "Title".to_owned(),
+            ..Track::default()
+        };
+        assert!(whole(std::slice::from_ref(&titled)));
+        assert!(!whole(&[]));
+        assert!(!whole(&[titled, bare(TrackId::from("b"))]));
     }
 
     #[test]

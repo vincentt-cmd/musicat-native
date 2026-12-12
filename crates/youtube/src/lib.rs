@@ -28,7 +28,8 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
     AiMarks, CollectionRadio, Downloads, Keeps, PlaylistArrival, PlaylistCovers, PlaylistOrder,
-    PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds, SkipSegments, SongArrival,
+    PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds, ShelfPicks, SkipSegments,
+    SongArrival,
 };
 use music::{
     AccountChoices, AccountKind, Arrival, Features, InputSource, MusicApi, MusicProvider,
@@ -127,6 +128,34 @@ impl YouTubeProvider {
             resolved: cache.join("resolved.json"),
             player: cache.join("player.json"),
             remote: cache.join("remote"),
+        }
+    }
+
+    /// A read-only session over the public catalog for another provider to compose, such as the
+    /// Musicat account's catalog. It signs in nothing, stores no credentials or cookies beyond the
+    /// shared player-script cache, starts no cast remote and offers no feature that writes,
+    /// downloads or links to the service, so the composing provider owns the account and every
+    /// write. It registers track radio but no collection radio, since a playlist radio would send
+    /// the composing provider's own playlist ids to YouTube.
+    pub fn public_session(&self) -> ProviderSession {
+        let api = self.guest_client();
+        let client = Arc::new(YouTubeClient::new(api.clone()));
+        ProviderSession {
+            profile: UserProfile {
+                id: GUEST_ID.to_string(),
+                display_name: "YouTube Music".to_string(),
+                avatar: None,
+            },
+            features: Features::default()
+                .with::<dyn Radio>(client.clone())
+                .with::<dyn SkipSegments>(client.clone())
+                .with::<dyn AiMarks>(Arc::new(ai::Marks::default()))
+                .fact(ShelfPicks)
+                .fact(Qualities(playback::QUALITIES)),
+            api: client,
+            playback: playback::factory(api),
+            shape: Shape::Saved,
+            authenticated: false,
         }
     }
 

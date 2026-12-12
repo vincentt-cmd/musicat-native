@@ -399,6 +399,11 @@ pub struct PlainDownloads;
 /// empty answer is taken for a failure and changes nothing.
 pub struct WholeAnswers;
 
+/// The home feed brings no Quick picks of its own, as a guest of a public catalogue gets none.
+/// When the library has no songs to mix either, the app takes Quick picks from the playable
+/// songs already on the feed's shelves rather than show none.
+pub struct ShelfPicks;
+
 /// The stream levels the service serves, best first. Without it there is nothing to choose
 /// between, so the setting stays hidden.
 pub struct Qualities(pub &'static [Offer]);
@@ -617,6 +622,7 @@ impl Feature for Keeps {}
 impl Feature for Downloads {}
 impl Feature for PlainDownloads {}
 impl Feature for WholeAnswers {}
+impl Feature for ShelfPicks {}
 impl Feature for Qualities {}
 impl Feature for DownloadGap {}
 impl Feature for SongArrival {}

@@ -646,6 +646,13 @@ impl Session {
         runs_on(&self.kinds(), self.active, self.local_only)
     }
 
+    /// Whether the session is on an account of the identity provider, Musicat. Unlike
+    /// [`Session::on_identity`], a build with no identity provider is never on it, so what
+    /// Musicat's own catalog covers is not taken away from another provider's account.
+    pub fn on_musicat(&self) -> bool {
+        self.identity().is_some() && self.on_identity()
+    }
+
     /// Each account slot's provider kind and whether it can be the identity provider, the
     /// browser-signed Musicat account, for the identity rules.
     fn kinds(&self) -> Vec<(&'static str, bool)> {
@@ -2170,5 +2177,7 @@ mod tests {
         let kinds = [("spotify", false), ("youtube", false)];
         assert_eq!(launch_on(&kinds, Some(1), false), (Some(1), false));
         assert!(runs_on(&kinds, None, true));
+        // running on anything is not running on Musicat, so no catalog is left out for it
+        assert!(identity_in(&kinds).is_none());
     }
 }

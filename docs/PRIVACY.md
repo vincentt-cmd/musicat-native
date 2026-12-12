@@ -1,14 +1,14 @@
 # Privacy Policy
 
 This app is the native Musicat client, built on Sonora. It signs in to a Musicat account through
-the system browser and keeps that account's playlists with the Musicat API. It talks to other
+the system browser and keeps that account's playlists and library with the Musicat API. It talks to other
 services only as this page lists.
 
 Musicat does not send a listener's playlists, listening history or sign-in to any outside service
 without the listener choosing it. On its own the app reaches Musicat's sign-in service and the
-Musicat API, YouTube Music with each full search the listener runs (YouTube Music is always a
-source and cannot be turned off, see [Search](#search)), and the lyrics sources of tracks from other
-services and local files. Everything else on this page happens only after the listener does
+Musicat API, YouTube Music as a guest, without any Google account, to fill Home, Browse, search,
+song, album, artist and playlist pages and playback (see [Browsing and search](#browsing-and-search)),
+and the lyrics sources of tracks from other services and local files. Everything else on this page happens only after the listener does
 something that needs it.
 
 ## The Musicat account
@@ -34,14 +34,28 @@ for a new one, and keeps the refresh token the service hands back. If the sign-i
 Musicat API turns the sign-in away, the kept sign-in is removed and the listener signs in again.
 If either cannot be reached, it stays for a later try.
 
-The Musicat API keeps the sign-in service and the account's subject there, and the account's
-playlists, and nothing else. A playlist's name and an id the app makes up are sent when it is made.
+The Musicat API keeps the sign-in service and the account's subject there, the account's
+playlists and the account's library (below), and nothing else. A playlist's name and an id the app makes up are sent when it is made.
 Adding, removing or reordering songs rewrites the playlist, and the app sends its whole list of
 songs. For each song it sends the service, its id there, the title, artists, album, length and
 cover address. Only YouTube Music and SoundCloud songs can be kept in a playlist, and only the
 YouTube Music ones play. The playlists come back from the Musicat API when the listener opens them.
 Playing a YouTube Music song from one asks YouTube Music for its stream as a guest, as under
-[Search](#search).
+[Browsing and search](#browsing-and-search). A Musicat playlist is private to the account: the
+playlist itself, its id and the account's token are never sent to YouTube Music.
+
+The library holds the account's liked songs, saved albums and followed artists, kept on the
+self-hosted Musicat API and scoped to the account, so another account never sees them. Liking a
+song, saving an album or following an artist sends the Musicat API its source (`youtube_music`),
+its id there and the title, artists, album, length and cover address the listener saw, and
+unliking, unsaving or unfollowing removes it again. The app reads the library back from the API
+when the listener opens it, a page at a time, newest first. Before it saves one, the app may ask
+YouTube Music as a guest for that item's details, as under
+[Browsing and search](#browsing-and-search). That lookup sends YouTube Music the item's id alone,
+never the account or its library, and nothing is written to a Google account: no like, save or
+follow reaches YouTube or YouTube Music. The app offers the library only when `GET /me` from the
+API reports `library_sync`. Against an older Musicat API without it, playlists work as before and
+the like, save and follow buttons are hidden, so nothing is sent or kept.
 
 Signing out removes the kept sign-in from this computer's keychain and ends the account for the
 rest of the run. It sends nothing to the sign-in service or the Musicat API, so it does not revoke
@@ -59,21 +73,32 @@ Earlier builds signed in with an email and password, or an invite code, to a Mus
 Supabase, and played, uploaded and looked up the songs of its shared library there. This build no
 longer signs in to that server, sends it nothing and offers none of those features.
 
-## Search
+## Browsing and search
 
-The Musicat account has no library of its own to search.
+The Musicat account has no catalogue of its own. What Musicat shows beyond the account's playlists
+comes from YouTube Music, which is always on as a source and cannot be turned off; an earlier build's
+saved choice to leave it out is ignored.
 
-YouTube Music is always on as a source and cannot be turned off; an earlier build's saved choice to
-leave it out is ignored. A full search, run with Enter on the search screen or handed over from the
-quick search, is sent to YouTube Music as a guest, without any account. Nothing from the
-account is sent with it. The suggestions shown while typing, on the search screen or in the quick
-search, do not ask YouTube Music. Playing or queueing one of those results asks YouTube Music, again as a
-guest, for that one song's stream, just before it plays or is fetched ahead. Such a song is not
-saved to favorites, reported as played or used to start a radio. Only when the listener puts one in
-a Musicat playlist does the Musicat API receive it, as under
-[The Musicat account](#the-musicat-account), with YouTube's own id for each credited artist when the
-song carried one. It is kept on that playlist's entry for the signed-in account. Saving asks
-YouTube nothing.
+Musicat reaches YouTube Music as a guest, with no Google account, no cookies from the listener's
+browser and nothing from the Musicat account. Home loads on its own when the listener opens it, with
+no search. Browse genres, a full search (Enter on the search screen, or handed over from the quick
+search), and the song, album, artist and public playlist pages each ask YouTube Music for what they
+show, sending the search text or the id of the page opened. A full search returns songs, albums,
+artists and playlists together in the one set of results. The suggestions shown while typing, on the
+search screen or in the quick search, do not ask YouTube Music.
+
+Because there is no Google account, Home and the other recommendations are what YouTube Music offers a
+guest. They are not drawn from a Google account's history, likes or subscriptions, and Musicat does
+not send its own listening history or playlists to shape them. YouTube Music still receives the
+request as any guest client does, including the computer's network address, and what it returns
+can vary with the region and language of the request.
+
+Playing or queueing one of these songs asks YouTube Music, again as a guest, for that one song's
+stream, just before it plays or is fetched ahead. Starting a radio from a song sends YouTube Music
+that song's id to ask for the songs that follow it. Such a song is not reported as played to
+YouTube. Only when the listener puts one in a Musicat playlist does the Musicat API receive it, as
+under [The Musicat account](#the-musicat-account), with YouTube's own id for each credited artist when
+the song carried one. It is kept on that playlist's entry for the signed-in account.
 
 ## Updates and the installation count
 

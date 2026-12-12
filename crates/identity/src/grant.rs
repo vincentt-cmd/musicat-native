@@ -202,6 +202,7 @@ impl Account {
         log::info!("identity: restored the Musicat sign-in");
         let account = Account::new(
             me.id,
+            me.library_sync,
             claims,
             Grant::new(
                 config.clone(),
@@ -317,9 +318,10 @@ impl Account {
     }
 
     /// The account the claims and the API describe, holding `grant`.
-    pub(crate) fn new(id: String, claims: Claims, grant: Arc<Grant>) -> Self {
+    pub(crate) fn new(id: String, library_sync: bool, claims: Claims, grant: Arc<Grant>) -> Self {
         Self {
             id,
+            library_sync,
             subject: claims.sub,
             name: claims.name,
             username: claims.preferred_username,

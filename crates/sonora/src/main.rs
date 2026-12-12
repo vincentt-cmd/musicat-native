@@ -158,10 +158,15 @@ fn main() -> ExitCode {
             spotify::SpotifyProvider::from_env()
                 .with_browser_confirmation(|| i18n::t!("login-browser-confirmed").to_string()),
         );
-        let musicat: Arc<dyn music::MusicProvider> =
-            Arc::new(musicat::BrowserProvider::new(browser, browser_pages));
+        let youtube = Arc::new(youtube::YouTubeProvider::new());
+        let catalog = youtube.clone();
+        let musicat: Arc<dyn music::MusicProvider> = Arc::new(musicat::BrowserProvider::new(
+            browser,
+            browser_pages,
+            Arc::new(move || catalog.public_session()),
+        ));
         let providers: Vec<Arc<dyn music::MusicProvider>> = vec![
-            Arc::new(youtube::YouTubeProvider::new()),
+            youtube,
             spotify.clone(),
             Arc::new(apple::AppleProvider::new()),
             Arc::new(tidal::TidalProvider::new()),

@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
 
 use crate::{
-    Io, Library, Network, Outside, Peek, RadioStations, Session, SessionEvent, Shelf, Sonora, join,
+    Io, Library, Network, Outside, Peek, RadioStations, Session, SessionEvent, Shelf, Sonora,
+    YOUTUBE_SOURCE, join,
 };
 
 const DEBOUNCE: Duration = Duration::from_millis(250);
@@ -724,6 +725,9 @@ impl Search {
             return;
         }
         let active = session.provider_kind();
+        // a Musicat account searches YouTube Music natively, as its own catalog, so a section
+        // of the same service beside it would only repeat those songs
+        let native = session.on_musicat();
         let catalogs = match &self.catalogs {
             Some(catalogs) => catalogs.clone(),
             None => {
@@ -736,7 +740,7 @@ impl Search {
             .features_of(Shelf::Streaming)
             .get::<dyn ArtistProfiles>();
         for (outside, api) in catalogs {
-            if Some(outside.kind) == active {
+            if Some(outside.kind) == active || (native && outside.kind == YOUTUBE_SOURCE) {
                 continue;
             }
             let profiles = profiles.clone();
