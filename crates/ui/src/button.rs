@@ -145,6 +145,9 @@ pub struct Button {
     on_click: Option<Click>,
     /// The caller's hover listener, which the button calls from its own.
     on_hover: Option<Hover>,
+    /// Whether the button leaves the accessibility tree to an always-painted wrapper that
+    /// announces it, for a control hidden until hover.
+    unannounced: bool,
 }
 
 impl Button {
@@ -188,6 +191,7 @@ impl Button {
             tooltip: None,
             on_click: None,
             on_hover: None,
+            unannounced: false,
         }
     }
 
@@ -394,6 +398,13 @@ impl Button {
         self
     }
 
+    /// Keeps the button out of the accessibility tree, for a wrapper that stays painted while
+    /// the button is hidden and carries its role, name and accessible click instead.
+    pub(crate) fn unannounced(mut self) -> Self {
+        self.unannounced = true;
+        self
+    }
+
     /// Blurs whatever the hover and press fills float over. Only for buttons
     /// that sit on real content, like the fullscreen transport over the ambient
     /// background. Anywhere else the backdrop is flat paint and the blur buys
@@ -531,6 +542,7 @@ impl RenderOnce for Button {
             tooltip,
             on_click,
             on_hover,
+            unannounced,
         } = self;
         // a button with a tooltip of its own keeps a cut-short label from raising a second one
         let tipped = tooltip.is_some();
@@ -821,9 +833,11 @@ impl RenderOnce for Button {
 
         let has_icon = icon.is_some();
         let button = base
-            .role(match tab {
-                true => gpui::accesskit::Role::Tab,
-                false => gpui::accesskit::Role::Button,
+            .when(!unannounced, |this| {
+                this.role(match tab {
+                    true => gpui::accesskit::Role::Tab,
+                    false => gpui::accesskit::Role::Button,
+                })
             })
             .when_some(accessible, |this, name| this.aria_label(name))
             .when_some(description, |this, description| {

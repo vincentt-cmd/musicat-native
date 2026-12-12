@@ -21,7 +21,7 @@ use gpui::{
     AnyElement, App, Context, ElementId, Entity, HighlightStyle, Hsla, InteractiveElement as _,
     IntoElement as _, ParentElement as _, SharedString, Styled as _, WeakEntity, div,
 };
-use music::{Album, Arrival, ArtistRef, Track, TrackId};
+use music::{Album, Arrival, ArtistRef, MediaKind, Track, TrackId};
 use router::Destination;
 use state::{
     ArtistDetail, Detail, History, Library, LibraryPart, Network, Origin, Playback, Progress,
@@ -854,6 +854,14 @@ impl TrackSource {
         let id = track.id.clone()?;
         // an outside song is none of the account's, so it has no heart to fill
         let shelf = Shelf::of_track(&id)?;
+        // a provider that cannot favorite songs gets no heart that would do nothing
+        if !Sonora::global(cx)
+            .session
+            .read(cx)
+            .saves(shelf, MediaKind::Track)
+        {
+            return None;
+        }
         // on a saved shelf every listed track is a favorite, so the heart would say nothing
         if self.shelved && !self.catalog(shelf, cx) {
             return None;

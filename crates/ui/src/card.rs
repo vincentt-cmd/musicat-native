@@ -39,6 +39,8 @@ const TEXT_GAP: f32 = 0.375;
 pub const CARD_GROUP: &str = "card";
 
 type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+/// The play handler, shared by the pointer's click and a screen reader's.
+type SharedPress = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type Summon = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 type DragStart = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 type Warm = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
@@ -523,6 +525,9 @@ impl RenderOnce for Card {
         let leading = match play {
             None => leading,
             Some(play) => {
+                // The pointer and a screen reader's click both run the one handler.
+                let play: SharedPress = Rc::from(play);
+                let spoken = play.clone();
                 let (glyph, hint) = match (playing, stops) {
                     (true, true) => ("icons/stop-filled.svg", "play-stop"),
                     (true, false) => ("icons/pause-filled.svg", "play-pause"),
@@ -533,82 +538,94 @@ impl RenderOnce for Card {
                         let size =
                             px((art / px(1.) * PLAY_RATIO).round()).clamp(PLAY_MIN, PLAY_MAX);
 
-                        div()
-                            .id("card-play")
+                        announced(hint, spoken)
                             .absolute()
                             .right(PLAY_INSET)
                             .bottom(PLAY_INSET)
-                            .when_some(warm.clone(), |this, warm| {
-                                this.on_hover(move |hovered, window, cx| {
-                                    if *hovered {
-                                        warm(window, cx);
-                                    }
-                                })
-                            })
-                            .when(!playing, |this| {
-                                this.invisible()
-                                    .group_hover(CARD_GROUP, |style| style.visible())
-                            })
                             .child(
-                                Button::new("card-play-button")
-                                    .primary()
-                                    .icon(glyph)
-                                    .tooltip(hint)
-                                    .size(size)
-                                    .rounded_full()
-                                    .fill(play_fill.background.opacity(PLAY_FILL), play_fill.hover)
-                                    .tint(play_fill.foreground)
-                                    .when(blurring(cx), Glass::frost)
-                                    .shadow_sm()
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
+                                div()
+                                    .id("card-play")
+                                    .when_some(warm.clone(), |this, warm| {
+                                        this.on_hover(move |hovered, window, cx| {
+                                            if *hovered {
+                                                warm(window, cx);
+                                            }
+                                        })
                                     })
-                                    .on_click(move |event, window, cx| {
-                                        cx.stop_propagation();
-                                        play(event, window, cx);
-                                    }),
+                                    .when(!playing, |this| {
+                                        this.invisible()
+                                            .group_hover(CARD_GROUP, |style| style.visible())
+                                    })
+                                    .child(
+                                        Button::new("card-play-button")
+                                            .unannounced()
+                                            .primary()
+                                            .icon(glyph)
+                                            .tooltip(hint)
+                                            .size(size)
+                                            .rounded_full()
+                                            .fill(
+                                                play_fill.background.opacity(PLAY_FILL),
+                                                play_fill.hover,
+                                            )
+                                            .tint(play_fill.foreground)
+                                            .when(blurring(cx), Glass::frost)
+                                            .shadow_sm()
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation()
+                                            })
+                                            .on_click(move |event, window, cx| {
+                                                cx.stop_propagation();
+                                                play(event, window, cx);
+                                            }),
+                                    ),
                             )
                             .into_any_element()
                     }
                     None => {
                         let size = px((art / px(1.) * SCRIM_RATIO).round()).max(SCRIM_MIN);
 
-                        div()
-                            .id("card-scrim")
+                        announced(hint, spoken)
                             .absolute()
                             .inset_0()
-                            .when(!playing, |this| {
-                                this.invisible()
-                                    .group_hover(CARD_GROUP, |style| style.visible())
-                            })
                             .child(
                                 div()
-                                    .id("card-play")
-                                    .size_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(corner)
-                                    .cursor_pointer()
-                                    .bg(theme.overlay)
-                                    .role(gpui::accesskit::Role::Button)
-                                    .aria_label(i18n::lookup(hint, None))
-                                    // A glance card is little more than its cover, so the
-                                    // scrim over it shows the title the card would.
-                                    .map(|this| match glance {
-                                        true => this.tip_label(title.clone(), Perch::Trailing),
-                                        false => this.tip(hint, Perch::Below),
+                                    .id("card-scrim")
+                                    .absolute()
+                                    .inset_0()
+                                    .when(!playing, |this| {
+                                        this.invisible()
+                                            .group_hover(CARD_GROUP, |style| style.visible())
                                     })
                                     .child(
-                                        svg()
-                                            .path(icons::path(glyph))
-                                            .size(size)
-                                            .flex_none()
-                                            .text_color(theme.overlay_foreground),
-                                    )
-                                    .on_click(move |event, window, cx| {
-                                        play(event, window, cx);
-                                    }),
+                                        div()
+                                            .id("card-play")
+                                            .size_full()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(corner)
+                                            .cursor_pointer()
+                                            .bg(theme.overlay)
+                                            // A glance card is little more than its cover, so the
+                                            // scrim over it shows the title the card would.
+                                            .map(|this| match glance {
+                                                true => {
+                                                    this.tip_label(title.clone(), Perch::Trailing)
+                                                }
+                                                false => this.tip(hint, Perch::Below),
+                                            })
+                                            .child(
+                                                svg()
+                                                    .path(icons::path(glyph))
+                                                    .size(size)
+                                                    .flex_none()
+                                                    .text_color(theme.overlay_foreground),
+                                            )
+                                            .on_click(move |event, window, cx| {
+                                                play(event, window, cx);
+                                            }),
+                                    ),
                             )
                             .into_any_element()
                     }
@@ -880,4 +897,17 @@ impl RenderOnce for Card {
             None => card,
         }
     }
+}
+
+/// The play control's node in the accessibility tree: a wrapper on the control's bounds with no
+/// mouse listener, so it never takes the pointer, that stays painted while the control under it
+/// is hidden until hover and so keeps the screen reader's click registered.
+fn announced(hint: &'static str, spoken: SharedPress) -> Stateful<Div> {
+    div()
+        .id("card-play-node")
+        .role(gpui::accesskit::Role::Button)
+        .aria_label(i18n::lookup(hint, None))
+        .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
+            spoken(&ClickEvent::default(), window, cx)
+        })
 }

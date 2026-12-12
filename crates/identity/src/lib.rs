@@ -90,6 +90,9 @@ pub struct Pages {
 pub struct Account {
     /// The account's id in the Musicat API.
     pub id: String,
+    /// Whether the Musicat API keeps this account's library, as `GET /me` said at sign-in or
+    /// restore. It is `false` for an API that does not report it, and is not kept in the keychain.
+    pub library_sync: bool,
     /// The account's subject at the issuer.
     pub subject: String,
     pub name: Option<String>,
@@ -203,7 +206,7 @@ impl Attempt {
         let epoch = config.store.epoch();
         let refresh_token = tokens.refresh_token.clone();
         let grant = Grant::new(config, provider, tokens, refresh_token, epoch, false);
-        Ok(Account::new(me.id, claims, grant))
+        Ok(Account::new(me.id, me.library_sync, claims, grant))
     }
 }
 
@@ -249,6 +252,8 @@ mod tests {
         down: bool,
         /// How long a refresh takes to answer.
         slow: Duration,
+        /// What `/me` says about library sync; `None` leaves the field out, like an older API.
+        library_sync: Option<bool>,
     }
 
     /// An issuer and a Musicat API on one loopback port: discovery, token, userinfo and `/me`.
@@ -312,15 +317,18 @@ mod tests {
                             "200 OK",
                             serde_json::json!({ "sub": "subject-1", "name": "Ada", "email": "ada@example.com" }),
                         ),
-                        "/me" if bearer => (
-                            "200 OK",
-                            serde_json::json!({
+                        "/me" if bearer => {
+                            let mut me = serde_json::json!({
                                 "id": "account-1",
                                 "issuer": issuer,
                                 "subject": "subject-1",
                                 "created_at": "2026-12-11T00:00:00Z",
-                            }),
-                        ),
+                            });
+                            if let Some(sync) = seen.lock().unwrap().library_sync {
+                                me["library_sync"] = sync.into();
+                            }
+                            ("200 OK", me)
+                        }
                         _ => ("401 Unauthorized", serde_json::json!({})),
                     };
                     let json = json.to_string();
@@ -523,6 +531,47 @@ mod tests {
         );
         assert_eq!(seen.lock().unwrap().refreshes, 2);
         assert_eq!(kept_token(&config).as_deref(), Some("refresh-3"));
+    }
+
+    /// `library_sync` comes from `/me` on sign-in and on restore, reads `false` when an older API
+    /// leaves it out, and follows the API's latest answer rather than anything kept.
+    #[tokio::test]
+    async fn library_sync_follows_the_api_at_sign_in_and_restore() {
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let (config, account) = kept(&seen).await;
+        assert!(!account.library_sync, "an older API sends no field");
+        assert!(
+            !Account::restore(&config)
+                .await
+                .unwrap()
+                .unwrap()
+                .library_sync
+        );
+
+        seen.lock().unwrap().library_sync = Some(true);
+        assert!(
+            Account::restore(&config)
+                .await
+                .unwrap()
+                .unwrap()
+                .library_sync
+        );
+
+        seen.lock().unwrap().library_sync = Some(false);
+        assert!(
+            !Account::restore(&config)
+                .await
+                .unwrap()
+                .unwrap()
+                .library_sync
+        );
+
+        let seen = Arc::new(Mutex::new(Seen {
+            library_sync: Some(true),
+            ..Seen::default()
+        }));
+        let (_, account) = kept(&seen).await;
+        assert!(account.library_sync);
     }
 
     /// An outage keeps the sign-in for a later try. The issuer refusing the refresh token

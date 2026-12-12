@@ -13,19 +13,7 @@ $root = Resolve-Path (Join-Path $PSScriptRoot "../..")
 $source = Resolve-Path (Join-Path $root $Executable)
 $outputPath = Join-Path $root $Output
 
-# A build signs in only to the project compiled into it (option_env! in crates/musicat/src/auth.rs).
-# One built without MUSICAT_SUPABASE_URL and MUSICAT_SUPABASE_KEY still opens a kept session, so
-# the gap shows only at the next sign-in. Refuse to package it, and refuse a secret key.
-$binary = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($source.Path))
-if ($binary -notmatch 'https://[a-z0-9]+\.supabase\.co') {
-    throw "$Executable has no Musicat project compiled in: set MUSICAT_SUPABASE_URL and MUSICAT_SUPABASE_KEY, then rebuild it"
-}
-if (-not $binary.Contains("sb_publishable_")) {
-    throw "$Executable has no publishable key compiled in: set MUSICAT_SUPABASE_KEY to the project's sb_publishable_ key, then rebuild it"
-}
-if ($binary -match 'sb_secret_[A-Za-z0-9_-]{8,}') {
-    throw "$Executable has a secret key compiled in: rebuild it with the publishable key only"
-}
+& (Join-Path $PSScriptRoot "check-executable.ps1") -Executable $source.Path
 
 New-Item -ItemType Directory -Force $outputPath | Out-Null
 

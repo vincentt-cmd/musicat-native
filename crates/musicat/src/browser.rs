@@ -1,8 +1,9 @@
-//! The Musicat account signed in through the system browser, for a build that names the Musicat
-//! application's public client. It keeps one account in the keychain and reaches the Musicat API
-//! with that account's bearer token.
+//! The Musicat account signed in through the system browser with the Musicat application's
+//! public client. It keeps one account in the keychain and reaches the Musicat API with that
+//! account's bearer token.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
@@ -13,13 +14,21 @@ use music::{
 };
 use tokio::sync::oneshot;
 
+/// Makes the public catalog session the Musicat account browses and plays through.
+type Catalog = Arc<dyn Fn() -> ProviderSession + Send + Sync>;
+
 /// The Musicat account behind the browser sign-in.
 pub struct BrowserProvider {
     config: Config,
     pages: fn() -> Pages,
+    /// A fresh public catalog session for each account that restores or signs in.
+    catalog: Catalog,
     /// The newest sign-in, shared with [`MusicProvider::abandon`] so a cancel and the keeping
     /// of its account never cross.
     pending: Mutex<Pending>,
+    /// Whether the newest account to restore or sign in has its library kept by the API. It is
+    /// set before that account's session is returned and cleared on sign-out.
+    library_sync: AtomicBool,
 }
 
 /// Where the newest sign-in stands, as far as cancelling it is concerned.
@@ -36,11 +45,15 @@ struct Pending {
 impl BrowserProvider {
     /// A provider that signs in with `config`. `pages` gives the text of the pages the browser
     /// lands on once the sign-in comes back, resolved in the app's language at that moment.
-    pub fn new(config: Config, pages: fn() -> Pages) -> Self {
+    /// `catalog` makes the public catalog session each restored or signed-in account reads and
+    /// plays through.
+    pub fn new(config: Config, pages: fn() -> Pages, catalog: Catalog) -> Self {
         Self {
             config,
             pages,
+            catalog,
             pending: Mutex::default(),
+            library_sync: AtomicBool::new(false),
         }
     }
 
@@ -57,7 +70,7 @@ impl MusicProvider for BrowserProvider {
         crate::NAME
     }
 
-    /// It differs from the legacy provider's, so the two never share stored settings.
+    /// It differs from the retired project's slug, so the two never share stored settings.
     fn slug(&self) -> &'static str {
         MUSICAT_ACCOUNT
     }
@@ -66,9 +79,10 @@ impl MusicProvider for BrowserProvider {
         vec![SignIn::Default]
     }
 
-    /// The Musicat API keeps no likes yet, so no heart shows for anything.
-    fn saves(&self, _kind: MediaKind) -> bool {
-        false
+    /// Hearts show for tracks, albums and artists once the API reports it keeps this account's
+    /// library, and never for playlists.
+    fn saves(&self, kind: MediaKind) -> bool {
+        saves(self.library_sync.load(Ordering::Acquire), kind)
     }
 
     fn stored(&self) -> bool {
@@ -88,7 +102,13 @@ impl MusicProvider for BrowserProvider {
 
     async fn restore(&self) -> Result<Option<ProviderSession>> {
         let account = Account::restore(&self.config).await.map_err(failure)?;
-        Ok(account.map(|account| crate::api::session(account, self.config.clone())))
+        // set before the session is returned, so no heart is asked about on a stale answer
+        self.library_sync.store(
+            account.as_ref().is_some_and(|account| account.library_sync),
+            Ordering::Release,
+        );
+        Ok(account
+            .map(|account| crate::api::session(account, self.config.clone(), (self.catalog)())))
     }
 
     /// Opens the Musicat sign-in in the browser and waits for it to come back. The app closing
@@ -132,8 +152,14 @@ impl MusicProvider for BrowserProvider {
         }
         account.persist(&self.config)?;
         pending.kept = true;
+        self.library_sync
+            .store(account.library_sync, Ordering::Release);
         drop(pending);
-        Ok(crate::api::session(account, self.config.clone()))
+        Ok(crate::api::session(
+            account,
+            self.config.clone(),
+            (self.catalog)(),
+        ))
     }
 
     /// Cancels the sign-in under way. One that already kept its account, because the app
@@ -159,6 +185,7 @@ impl MusicProvider for BrowserProvider {
     /// Ends the account for this run even when the keychain keeps its entry, which the error
     /// reports. Trying again removes the entry once the keychain lets it.
     fn try_sign_out(&self) -> Result<()> {
+        self.library_sync.store(false, Ordering::Release);
         Account::forget(&self.config)
     }
 }
@@ -170,6 +197,12 @@ async fn closed(input: &mut InputSource) {
 
 fn cancelled() -> anyhow::Error {
     anyhow!(Problem::Cancelled).context(SignInFailure(SignInProblem::Cancelled))
+}
+
+/// Whether a heart shows for `kind`: tracks, albums and artists when the API keeps the library
+/// (`library_sync`), and never playlists.
+fn saves(library_sync: bool, kind: MediaKind) -> bool {
+    library_sync && !matches!(kind, MediaKind::Playlist)
 }
 
 /// The browser sign-in's error, with the sign-in problem the app shows for it.
@@ -188,9 +221,9 @@ fn failure(error: anyhow::Error) -> anyhow::Error {
 mod tests {
     use anyhow::anyhow;
     use identity::Problem;
-    use music::{SignInFailure, SignInProblem};
+    use music::{MediaKind, SignInFailure, SignInProblem};
 
-    use super::failure;
+    use super::{failure, saves};
 
     fn problem(error: &anyhow::Error) -> Option<SignInProblem> {
         error
@@ -207,6 +240,21 @@ mod tests {
             .context(Problem::Unreachable);
         assert!(!music::trouble::offline(&format!("{error:#}")));
         assert_eq!(problem(&failure(error)), Some(SignInProblem::Network));
+    }
+
+    /// An API without library sync shows no heart; one with it shows them for everything but
+    /// playlists.
+    #[test]
+    fn hearts_need_library_sync_and_skip_playlists() {
+        let kinds = [
+            MediaKind::Track,
+            MediaKind::Album,
+            MediaKind::Artist,
+            MediaKind::Playlist,
+        ];
+        assert!(kinds.iter().all(|kind| !saves(false, *kind)));
+        let shown: Vec<bool> = kinds.iter().map(|kind| saves(true, *kind)).collect();
+        assert_eq!(shown, [true, true, true, false]);
     }
 
     #[test]

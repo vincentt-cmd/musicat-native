@@ -1,6 +1,7 @@
 use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{App, Entity, Window, div};
+use music::MediaKind;
 use state::{ListenMode, Playback, Repeat, Shelf, Sonora};
 use ui::{ActiveTheme as _, Button, Side};
 
@@ -11,6 +12,9 @@ use crate::shared::ambient;
 pub(crate) struct LikeButton {
     /// Whether the track has an id the library could hold, which an outside song has not.
     known: bool,
+    /// Whether the provider holding the track can favorite songs. Where it cannot, the heart
+    /// keeps its room but is hidden, like a station's.
+    saves: bool,
     saved: bool,
     /// Whether the track is a radio station, which is kept on the Radio page and never in a
     /// library.
@@ -31,9 +35,12 @@ pub(crate) struct Transport {
 impl LikeButton {
     pub(crate) fn new(track: Option<&music::Track>, playback: &Entity<Playback>, cx: &App) -> Self {
         let id = track.and_then(|track| track.id.as_ref());
-        let library = Sonora::global(cx).library.read(cx);
+        let sonora = Sonora::global(cx);
+        let library = sonora.library.read(cx);
+        let shelf = id.and_then(Shelf::of_track);
         Self {
-            known: id.is_some_and(|id| Shelf::of_track(id).is_some()),
+            known: shelf.is_some(),
+            saves: shelf.is_none_or(|shelf| sonora.session.read(cx).saves(shelf, MediaKind::Track)),
             saved: id.is_some_and(|id| library.saved(id)),
             station: ListenMode::of(track).live(),
             playback: playback.clone(),
@@ -54,8 +61,8 @@ impl RenderOnce for LikeButton {
         let library = Sonora::global(cx).library.clone();
         let playback = self.playback;
         let saved = self.saved;
-        // a station's heart keeps its room so the controls beside it stay where they are
-        let station = self.station;
+        // a hidden heart keeps its room so the controls beside it stay where they are
+        let hidden = self.station || !self.saves;
 
         Button::new("toggle-liked-track")
             .ghost()
@@ -74,8 +81,8 @@ impl RenderOnce for LikeButton {
                 false => theme.muted_foreground,
             })
             .when(self.frosted, Button::frosted)
-            .disabled(!self.known || station)
-            .when(station, |button| button.invisible())
+            .disabled(!self.known || hidden)
+            .when(hidden, |button| button.invisible())
             .on_click(move |_, _, cx| {
                 // `track` always returns the local track, which is not the currently played track
                 // if remote playback has taken over. Use `shown_track` instead.

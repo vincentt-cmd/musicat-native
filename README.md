@@ -22,6 +22,8 @@ From the repository root, build and launch Musicat with:
 cargo run --locked --release --package sonora
 ```
 
+Every build signs in to the official Musicat account and API, so no sign-in setup is needed to build. To point one run at another Musicat application or API, set `MUSICAT_CLIENT_ID` or `MUSICAT_API_URL` before launching it.
+
 ## License
 
 Musicat is based on [Sonora](https://github.com/sonorahq/sonora), Copyright (C) 2026 Sonora Contributors, and is licensed under the [GNU General Public License, version 3 or later](COPYING). Bundled fonts, icons, and dependencies keep their own licenses, listed in [third-party notices](docs/THIRD-PARTY.md).

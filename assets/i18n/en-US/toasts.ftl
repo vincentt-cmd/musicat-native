@@ -272,7 +272,6 @@ toast-queue-saved-partly = { $name } holds only { $count } of the queue's songs.
 toast-queue-saved-none = { $name } was made, but none of the queue's songs could be added
 toast-queue-saved-unread = { $name } was made, but whether every song went in could not be checked
 toast-queue-saved-once = Songs in the queue more than once were saved once, at their first place
-toast-password-changed = Your password was changed
 
 toast-uploads-finished = Uploads finished
 toast-artist-linked = Artist linked to YouTube Music

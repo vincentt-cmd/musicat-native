@@ -1,15 +1,17 @@
 # Musicat roadmap
 
-The goals, the priorities and what "done" means for each. Status describes musicat-native `main`
-at `566a5955` and music-app `main` after #14. Pull request and deployment state changes often, so
-check GitHub and music-app's [`docs/DEPLOYMENT.md`][deploy] before acting on it.
+The goals, the priorities and what "done" means for each. The client now signs in with Authentik
+and keeps playlists in the Musicat API (see [ARCHITECTURE.md](ARCHITECTURE.md)); the Supabase
+backend and the catalogue features below are retired. The status below is historical, from
+musicat-native `main` at `566a5955` and music-app `main` after #14. Pull request and deployment
+state changes often, so check GitHub before acting on it.
 
 Two repositories are involved. Pull requests are always named with their repository, because both
 number from 1:
 
 - **musicat-native** (this repository): the native client, built on Sonora.
-- **music-app** (private): the shared Supabase backend every Musicat client uses, and the legacy
-  Tauri desktop client.
+- **music-app** (private): the retired Supabase backend and the legacy Tauri desktop client. The
+  current client does not use it.
 
 ## Goal
 
@@ -34,6 +36,8 @@ what the environment and the available accounts allow.
 | 3 | A release that carries the merged Musicat work | Built, installed and checked | Everything below is under `[Unreleased]` in [CHANGELOG.md](../CHANGELOG.md) |
 
 ## Current status
+
+Historical: describes the retired Supabase catalogue, which the current client no longer uses.
 
 ### Artist profiles
 

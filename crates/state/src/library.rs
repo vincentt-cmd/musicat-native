@@ -12,11 +12,11 @@ use anyhow::Context as _;
 use gpui::{App, Context, Entity, SharedString, Task};
 use music::features::{
     EditableLibrary, FolderEdits, OutsideInPlaylists, Pins, PlaylistCovers, PlaylistFiles,
-    PlaylistFolders, PlaylistOrder, PlaylistVisibility, SmartPlaylists, SongArrival,
+    PlaylistFolders, PlaylistOrder, PlaylistVisibility, SmartPlaylists, SongArrival, SongFavorites,
 };
 use music::{
-    Album, Arrival, Catalog, Feature, ImportedPlaylist, ItemId, MediaKind, MusicApi, Page, Pages,
-    PinTargetKind, Playlist, SavedArtist, ScanDepth, Shape, Track, TrackId,
+    Album, Arrival, Catalog, Feature, Features, ImportedPlaylist, ItemId, MediaKind, MusicApi,
+    Page, Pages, PinTargetKind, Playlist, SavedArtist, ScanDepth, Shape, Track, TrackId,
 };
 use tokio::sync::{Semaphore, oneshot};
 
@@ -488,25 +488,66 @@ fn bare(id: TrackId) -> Track {
     }
 }
 
-/// Adds `songs` to the end of a playlist in order. Songs of the account alone go in through
-/// the provider's own add, and any outside song needs the provider to keep outside songs, which
-/// then takes them all in their order.
+/// Adds `songs` to the end of a playlist in order. A provider that keeps songs of other
+/// services takes every song through [`OutsideInPlaylists::add_songs`] once each one is whole,
+/// native or outside, so the playlist keeps the text the listener saw without asking for it
+/// again. Otherwise songs of the account alone go in through the provider's own add, and an
+/// outside song needs a provider that keeps them.
 async fn put_songs(
     client: &Arc<dyn MusicApi>,
     outside: Option<&Arc<dyn OutsideInPlaylists>>,
     playlist_id: &str,
     songs: &[Track],
 ) -> anyhow::Result<()> {
-    if !songs.iter().any(is_outside) {
-        let ids: Vec<TrackId> = songs.iter().filter_map(|song| song.id.clone()).collect();
-        return client
-            .add_tracks_to_playlist(playlist_id, &texts(&ids))
-            .await;
-    }
+    let holds_outside = songs.iter().any(is_outside);
     match outside {
-        Some(outside) => outside.add_songs(playlist_id, songs).await,
-        None => anyhow::bail!("this provider's playlists cannot hold songs of other services"),
+        Some(outside) if holds_outside || whole(songs) => {
+            outside.add_songs(playlist_id, songs).await
+        }
+        None if holds_outside => {
+            anyhow::bail!("this provider's playlists cannot hold songs of other services")
+        }
+        _ => {
+            let ids: Vec<TrackId> = songs.iter().filter_map(|song| song.id.clone()).collect();
+            client
+                .add_tracks_to_playlist(playlist_id, &texts(&ids))
+                .await
+        }
     }
+}
+
+/// Whether there are songs and each one carries its id and its title, as a song read from a
+/// catalog does, and not only the id a bare one has.
+fn whole(songs: &[Track]) -> bool {
+    !songs.is_empty()
+        && songs
+            .iter()
+            .all(|song| song.id.is_some() && !song.name.is_empty())
+}
+
+/// Favorites `track` or takes it out of the favorites. A provider offering [`SongFavorites`]
+/// is handed a favorited song as it was shown when [`keeps_shown`] holds, so the song keeps the
+/// album, artists and cover the listener saw; otherwise the change goes by its id alone.
+async fn send_favorite(
+    client: Arc<dyn MusicApi>,
+    keeper: Option<Arc<dyn SongFavorites>>,
+    track: Track,
+    saved: bool,
+) -> anyhow::Result<()> {
+    let Some(id) = track.id.as_ref() else {
+        anyhow::bail!("a favorite needs the song's id");
+    };
+    match keeper.filter(|_| keeps_shown(&track, saved)) {
+        Some(keeper) => keeper.save_song(&track).await,
+        None => client.set_track_saved(&id.to_string(), saved).await,
+    }
+}
+
+/// Whether a favorite change sends the song as it was shown: only when favoriting a whole song
+/// of the signed-in provider's own catalog. A bare id has nothing worth keeping, a removal goes
+/// by id, and an outside song, a file or a station never carries its text to the account.
+fn keeps_shown(track: &Track, saved: bool) -> bool {
+    saved && track.provider_id().is_some() && whole(std::slice::from_ref(track))
 }
 
 /// `rows` with each outside song replaced by the row `saved` holds for it, the text the playlist
@@ -1037,7 +1078,10 @@ impl Library {
             finish_save(completion, false);
             return;
         };
-        if S::requests(self).contains_key(&id) || self.refuse_guest(shelf, cx) {
+        if S::requests(self).contains_key(&id)
+            || !self.session.read(cx).saves(shelf, S::KIND)
+            || self.refuse_guest(shelf, cx)
+        {
             finish_save(completion, false);
             return;
         }
@@ -1082,7 +1126,13 @@ impl Library {
             finish_save(completion, false);
             return;
         };
-        let asked = id.clone();
+        let Some(shelf) = S::shelf(&id) else {
+            finish_save(completion, false);
+            return;
+        };
+        let request = item
+            .clone()
+            .ask(client, self.session.read(cx).features_of(shelf), saved);
         let answered = id.clone();
         let target = S::target(&id);
         let io = self.io.clone();
@@ -1092,7 +1142,7 @@ impl Library {
                 None => true,
             };
             let result = match go {
-                true => Some(join(io.spawn(S::ask(client, asked, saved))).await),
+                true => Some(join(io.spawn(request)).await),
                 false => None,
             };
             this.update(cx, |this, cx| {
@@ -1340,6 +1390,8 @@ trait Savable: Clone + Send + Sized + 'static {
     const TROUBLE: &'static str;
     /// The family whose toast reports this kind's removals.
     const FAMILY: Family;
+    /// What the provider is asked whether it lets the listener heart, before anything changes.
+    const KIND: MediaKind;
 
     /// What this kind is known by: a track by its [`TrackId`], an album or artist by its
     /// [`ItemId`].
@@ -1364,16 +1416,20 @@ trait Savable: Clone + Send + Sized + 'static {
     /// Settles what the shelf kept while the request for `id` was out, once it is answered.
     /// Nothing for most kinds.
     fn answered(_library: &mut Library, _id: &Self::Id) {}
+    /// The request that makes the change, built from what the shelf's provider offers before
+    /// it goes out on the network runtime.
     fn ask(
+        self,
         client: Arc<dyn MusicApi>,
-        id: Self::Id,
+        features: &Features,
         saved: bool,
-    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static + use<Self>;
 }
 
 impl Savable for Track {
     const TROUBLE: &'static str = "saved track";
     const FAMILY: Family = Family::SavedTracks;
+    const KIND: MediaKind = MediaKind::Track;
     type Id = TrackId;
 
     fn gone(self) -> Gone {
@@ -1449,8 +1505,13 @@ impl Savable for Track {
         arrival.admit(&mut ready.tracks, track);
     }
 
-    async fn ask(client: Arc<dyn MusicApi>, id: TrackId, saved: bool) -> anyhow::Result<()> {
-        client.set_track_saved(&id.to_string(), saved).await
+    fn ask(
+        self,
+        client: Arc<dyn MusicApi>,
+        features: &Features,
+        saved: bool,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static + use<> {
+        send_favorite(client, features.get::<dyn SongFavorites>(), self, saved)
     }
 }
 
@@ -1463,6 +1524,7 @@ impl Savable for Album {
 
     const TROUBLE: &'static str = "saved album";
     const FAMILY: Family = Family::SavedAlbums;
+    const KIND: MediaKind = MediaKind::Album;
 
     fn gone(self) -> Gone {
         Gone::SavedAlbum(self)
@@ -1512,8 +1574,13 @@ impl Savable for Album {
         ready.albums.insert(0, album);
     }
 
-    async fn ask(client: Arc<dyn MusicApi>, id: ItemId, saved: bool) -> anyhow::Result<()> {
-        client.set_album_saved(id.as_str(), saved).await
+    fn ask(
+        self,
+        client: Arc<dyn MusicApi>,
+        _features: &Features,
+        saved: bool,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static + use<> {
+        async move { client.set_album_saved(self.id.as_str(), saved).await }
     }
 }
 
@@ -1526,6 +1593,7 @@ impl Savable for SavedArtist {
 
     const TROUBLE: &'static str = "favorite artist";
     const FAMILY: Family = Family::SavedArtists;
+    const KIND: MediaKind = MediaKind::Artist;
 
     fn gone(self) -> Gone {
         Gone::SavedArtist(self)
@@ -1563,8 +1631,13 @@ impl Savable for SavedArtist {
         cx.emit(LibraryEvent::ArtistFollowed(self.clone(), saved));
     }
 
-    async fn ask(client: Arc<dyn MusicApi>, id: ItemId, saved: bool) -> anyhow::Result<()> {
-        client.set_artist_saved(id.as_str(), saved).await
+    fn ask(
+        self,
+        client: Arc<dyn MusicApi>,
+        _features: &Features,
+        saved: bool,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static + use<> {
+        async move { client.set_artist_saved(self.id.as_str(), saved).await }
     }
 }
 
@@ -2892,7 +2965,11 @@ impl Library {
 
         for shelf in [Shelf::Streaming, Shelf::Local] {
             let changes = std::mem::take(&mut changes[shelf.slot()]);
-            if changes.is_empty() || self.refuse_guest(shelf, cx) {
+            // a shelf whose provider keeps no song favorites changes nothing, the other still does
+            if changes.is_empty()
+                || !self.session.read(cx).saves(shelf, MediaKind::Track)
+                || self.refuse_guest(shelf, cx)
+            {
                 continue;
             }
             let Some(client) = self.session.read(cx).client_of(shelf) else {
@@ -3939,11 +4016,13 @@ impl Library {
         }
         let mut invalidated = vec![playlist_id.clone()];
         invalidated.extend(origin.clone());
+        // the favorite goes back as it was shown, so it keeps its album where the account can
+        let keeper = self.feature::<dyn SongFavorites>(Shelf::of(&playlist_id), cx);
         let (target, track, back, relike) = (
             playlist_id.clone(),
             track_id.clone(),
             origin.clone(),
-            liked.is_some(),
+            liked.clone(),
         );
         self.mutate_playlist(
             PlaylistMutation {
@@ -3961,8 +4040,8 @@ impl Library {
                         .add_tracks_to_playlist(back.as_str(), std::slice::from_ref(&track))
                         .await?;
                 }
-                if relike {
-                    client.set_track_saved(&track, true).await?;
+                if let Some(relike) = relike {
+                    send_favorite(client.clone(), keeper, relike, true).await?;
                 }
                 if !held {
                     client
@@ -5542,7 +5621,7 @@ where
 mod tests {
     use music::{Track, TrackId};
 
-    use super::{Addition, QueuePlan, bare, song_ids, with_saved};
+    use super::{Addition, QueuePlan, bare, keeps_shown, song_ids, whole, with_saved};
 
     fn songs(names: &[&str]) -> Vec<Track> {
         names
@@ -5595,6 +5674,32 @@ mod tests {
         assert_eq!(plan.folded(), 0);
     }
 
+    /// A song favorited from an album goes to the account as it was shown, so it keeps the album
+    /// a lookup by id would lose. A bare id and a removal go by id, and an outside song or a
+    /// file never hands its text over.
+    #[test]
+    fn only_a_whole_song_of_the_account_is_favorited_as_shown() {
+        let shown = Track {
+            id: Some(TrackId::from(VIDEO)),
+            name: "Song".to_owned(),
+            album: "Record".into(),
+            ..Track::default()
+        };
+        assert!(keeps_shown(&shown, true));
+        assert!(!keeps_shown(&shown, false));
+        assert!(!keeps_shown(&bare(TrackId::from(VIDEO)), true));
+        for elsewhere in [
+            TrackId::outside("youtube", VIDEO),
+            TrackId::Local("C:/music/song.flac".into()),
+        ] {
+            let song = Track {
+                id: Some(elsewhere),
+                ..shown.clone()
+            };
+            assert!(!keeps_shown(&song, true));
+        }
+    }
+
     #[test]
     fn undo_takes_an_outside_song_as_the_playlist_saved_it() {
         let video = TrackId::outside("youtube", VIDEO);
@@ -5618,6 +5723,35 @@ mod tests {
         // a row the playlist no longer lists keeps what was given
         let missing = with_saved(songs(&["b"]), &[]);
         assert_eq!(missing[0].id, Some(TrackId::from("b")));
+    }
+
+    #[test]
+    fn undo_leaves_a_native_song_as_it_was_shown() {
+        let native = Track {
+            id: Some(TrackId::from("dQw4w9WgXcQ")),
+            name: "Native title".to_owned(),
+            ..Track::default()
+        };
+        let saved = Track {
+            id: native.id.clone(),
+            name: "Other title".to_owned(),
+            ..Track::default()
+        };
+        let rows = with_saved(vec![native], &[saved]);
+
+        assert_eq!(rows[0].name, "Native title");
+    }
+
+    #[test]
+    fn only_songs_with_a_title_go_to_the_playlist_whole() {
+        let titled = Track {
+            id: Some(TrackId::from("a")),
+            name: "Title".to_owned(),
+            ..Track::default()
+        };
+        assert!(whole(std::slice::from_ref(&titled)));
+        assert!(!whole(&[]));
+        assert!(!whole(&[titled, bare(TrackId::from("b"))]));
     }
 
     #[test]
