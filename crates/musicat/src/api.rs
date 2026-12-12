@@ -685,11 +685,19 @@ impl Removed {
         }
     }
 
-    /// The row removed from `playlist` that `track` shows exactly, as the page listed it.
+    /// The row removed from `playlist` that `track` shows exactly, as the page listed it. A
+    /// SoundCloud row is never added any other way, so it is matched by its id alone: a page that
+    /// went stale after a failed read of the library still names the song the listener removed.
     fn find(&self, playlist: Uuid, track: &Track) -> Option<Row> {
         self.0
             .iter()
-            .find(|(held, row)| *held == playlist && row.shows(track))
+            .find(|(held, row)| {
+                *held == playlist
+                    && match row.source == SOUNDCLOUD {
+                        true => row.track_id().is_some() && row.track_id() == track.id,
+                        false => row.shows(track),
+                    }
+            })
             .map(|(_, row)| row.clone())
     }
 
@@ -980,7 +988,8 @@ mod tests {
     }
 
     /// An Undo hands back the removed row whole, artist ids included, but only for the song
-    /// shown as the row was, only in its own playlist, and only once.
+    /// shown as the row was (a SoundCloud song by its id alone), only in its own playlist, and
+    /// only once.
     #[test]
     fn an_undo_keeps_the_artist_ids_of_the_removed_row() {
         let playlist = Uuid::from_u128(1);
@@ -995,11 +1004,21 @@ mod tests {
         removed.keep(playlist, vec![kept.clone()]);
 
         assert_eq!(removed.find(Uuid::from_u128(2), &shown), None);
-        let edited = Track {
+        let stale = Track {
             name: "Other title".to_owned(),
             ..shown.clone()
         };
-        assert_eq!(removed.find(playlist, &edited), None);
+        let other = Track {
+            id: Some(TrackId::outside(SOUNDCLOUD, "293:track/2")),
+            ..shown.clone()
+        };
+        assert_eq!(removed.find(playlist, &other), None);
+        assert_eq!(removed.find(Uuid::from_u128(2), &stale), None);
+        let stale_back = removed.find(playlist, &stale).unwrap();
+        assert_eq!(
+            stale_back.artists[0].provider_id.as_deref(),
+            Some("soundcloud:users:42")
+        );
         let back = removed.find(playlist, &shown).unwrap();
         assert_eq!(
             back,
@@ -1010,6 +1029,15 @@ mod tests {
         );
         removed.forget(playlist, &[back]);
         assert_eq!(removed.find(playlist, &shown), None);
+
+        let video = row(YOUTUBE_MUSIC, "aaaaaaaaaaa");
+        removed.keep(playlist, vec![video.clone()]);
+        let renamed = Track {
+            name: "Other title".to_owned(),
+            ..video.track()
+        };
+        assert_eq!(removed.find(playlist, &renamed), None);
+        assert!(removed.find(playlist, &video.track()).is_some());
     }
 
     #[test]
