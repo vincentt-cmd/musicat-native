@@ -45,6 +45,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Play songs from the On YouTube Music section of search without signing in to Google: they play in the player and line up in the queue between your Musicat songs, from the right-click menu. A YouTube Music song that cannot play says so by name and the queue moves on, never to a different recording.
 - Put YouTube Music songs in your Musicat playlists beside your Musicat songs, from the right-click menu or when saving the queue as a playlist. They keep their place in the playlist, can be moved and removed like any other song, and play as the exact YouTube Music song you added. Saving a queue says beforehand how many songs from other services a playlist cannot hold.
 - On a Musicat owner account, upload FLAC files and folders under Settings → Studio → Manage library → Uploads. The preview groups them by album and disc with their tags and cover, skips exact copies of songs already in the library, asks about possible duplicates, and uploads the original files, shared with everyone signed in to your library. The queue survives a restart and carries on without sending or adding a song twice.
+- Keep a file's date when editing its tags, so it holds its place.
 - Put a `banner.jpg`, `banner.jpeg`, `banner.png` or `banner.webp` file in a local artist's folder to set the banner on their artist page.
 - With Apple Music and Spotify, an Editors' Picks shelf on Home opens a page of what the service's editors picked as new: fresh albums, new songs and updated playlists, with Apple's featured picks in a larger row at the top. Add the page to the sidebar from Customize panels.
 - A New Releases shelf on Home shows the latest from the artists you follow and opens the full list from its title.
@@ -103,6 +104,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Screen readers name the sign-in screen's scrollbar and read its position.
 - Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
+- Editing the tags of the playing song no longer makes it skip or blip.
+- Local releases sort by their full tagged date, not only the year.
 - On Windows, the top of Settings no longer shows faint lines across it.
 - The window can be dragged by its top edge again while Settings, Profile or another dialog is open, and the window buttons keep working.
 - Musicat albums, artists and playlists you don't own no longer show a heart or a Save button that did nothing, until Musicat can save them.

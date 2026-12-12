@@ -1,7 +1,8 @@
-use std::fs::File;
-use std::io::Read as _;
+use std::fs::{File, FileTimes};
+use std::io::{ErrorKind, Read as _};
 use std::ops::RangeInclusive;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -20,6 +21,16 @@ use music::{Encoding, Lyrics, LyricsLine, LyricsWord, TrackTags, Voice};
 use super::wire;
 
 const BREAKS: [char; 2] = ['\n', '\r'];
+/// How many names a copy tries before giving up, should files already take them.
+const DRAFT_TRIES: usize = 8;
+/// What every copy's name starts with, so the scan can tell one left by a crash from music.
+const DRAFT_PREFIX: &str = ".sonora-draft-";
+/// The longest extension a copy keeps. Lofty tells the format by it, and a longer one is no
+/// format it knows, so the name stays short whatever the file is called.
+const DRAFT_EXTENSION: usize = 8;
+
+/// Numbers the copies this process makes, so two never share a name.
+static DRAFTS: AtomicU64 = AtomicU64::new(0);
 
 /// The tags the editor and the lyrics read. Pictures are left in the file, since a cover of
 /// several megabytes is none of theirs.
@@ -259,11 +270,42 @@ fn millis(value: u32) -> Duration {
     Duration::from_millis(u64::from(value))
 }
 
+/// A save of the editor's tags, planned against the file as it was before anything here read it.
+pub struct Plan {
+    /// The access and modification times the file keeps, with `keep_dates`.
+    times: Option<FileTimes>,
+    /// Whether the editor's date differs from the file's, which is when the date is written.
+    pub date_changed: bool,
+}
+
+impl Plan {
+    /// Plans a save of `tags` to the file at `path`, taking its times before reading its date.
+    pub fn of(path: &Path, tags: &TrackTags, keep_dates: bool) -> Result<Self> {
+        let times = kept_times(path, keep_dates)?;
+        let date_changed = read(path)?.date != tags.date;
+        Ok(Self {
+            times,
+            date_changed,
+        })
+    }
+}
+
 /// Writes the editor's tags. The date is written only when it differs from the one the editor was
 /// shown, so a more precise date in a secondary tag survives an edit of another field.
-pub fn write(path: &Path, tags: &TrackTags) -> Result<()> {
-    let date_changed = read(path)?.date != tags.date;
-    update(path, |tag| {
+/// With `keep_dates` the file keeps the access and modification times it had before anything here
+/// read it. Answers whether the date changed.
+#[cfg(test)]
+pub fn write(path: &Path, tags: &TrackTags, keep_dates: bool) -> Result<bool> {
+    let plan = Plan::of(path, tags, keep_dates)?;
+    let date_changed = plan.date_changed;
+    write_planned(path, tags, plan)?;
+    Ok(date_changed)
+}
+
+/// Writes the editor's tags as `plan` says.
+pub fn write_planned(path: &Path, tags: &TrackTags, plan: Plan) -> Result<()> {
+    let date_changed = plan.date_changed;
+    update(path, plan.times, |tag| {
         set(tag, ItemKey::TrackTitle, &tags.title);
         set_artists(tag, &tags.artists);
         set(tag, ItemKey::AlbumTitle, &tags.album);
@@ -285,14 +327,59 @@ pub fn write(path: &Path, tags: &TrackTags) -> Result<()> {
     })
 }
 
-pub fn write_date(path: &Path, value: &str) -> Result<()> {
-    update(path, |tag| set_date(tag, value))
+/// Writes `value` as the release date, keeping the file's times with `keep_dates`.
+pub fn write_date(path: &Path, value: &str, keep_dates: bool) -> Result<()> {
+    update(path, kept_times(path, keep_dates)?, |tag| {
+        set_date(tag, value)
+    })
+}
+
+/// Edits the tags of the file at `path` on a copy beside it and moves the copy over the file, so a
+/// decoder playing the file keeps reading the audio it opened rather than bytes the new tag has
+/// shifted. Given `times`, the copy takes them before it replaces the file, so its date added in
+/// the library stays where it was. A file that cannot be edited this way is left as it was and the
+/// error says why, rather than rewritten under a decoder.
+fn update(path: &Path, times: Option<FileTimes>, change: impl Fn(&mut Tag)) -> Result<()> {
+    let draft = Draft::beside(path)?;
+    edit_in_place(&draft.path, &change)?;
+    if let Some(times) = times {
+        File::options()
+            .write(true)
+            .open(&draft.path)
+            .and_then(|file| file.set_times(times))
+            .with_context(|| format!("cannot keep the dates of {}", path.display()))?;
+    }
+    draft.replace().with_context(|| {
+        format!(
+            "cannot save the tags of {}: the edited copy could not take its place, so it is unchanged",
+            path.display()
+        )
+    })
+}
+
+/// The times a write keeps with `keep_dates`, read before the write opens the file.
+fn kept_times(path: &Path, keep_dates: bool) -> Result<Option<FileTimes>> {
+    keep_dates.then(|| times_of(path)).transpose()
+}
+
+/// The access and modification times the file at `path` has now.
+fn times_of(path: &Path) -> Result<FileTimes> {
+    let before = std::fs::metadata(path)
+        .with_context(|| format!("cannot read the dates of {}", path.display()))?;
+    let mut times = FileTimes::new();
+    if let Ok(modified) = before.modified() {
+        times = times.set_modified(modified);
+    }
+    if let Ok(accessed) = before.accessed() {
+        times = times.set_accessed(accessed);
+    }
+    Ok(times)
 }
 
 /// Applies `change` to every tag the file holds, adding its primary tag when it has none, so a
 /// player that reads a secondary tag such as ID3v1 sees the edit too. A leading ID3v2.3 tag is
 /// saved as ID3v2.3 again, since players that cannot read ID3v2.4 fall back to the stale ID3v1.
-fn update(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
+fn edit_in_place(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
     let mut tagged = Probe::open(path)
         .with_context(|| format!("cannot open {}", path.display()))?
         .read()
@@ -320,6 +407,217 @@ fn update(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
         drop_stacked_id3v2(path)?;
     }
     Ok(())
+}
+
+/// A copy of a file in its own folder, which takes the edit and then replaces the file. The copy
+/// has a short hidden name of its own that keeps only the file's extension, since lofty tells the
+/// format by it, so a file whose name fills the folder's limit can still be copied. A copy that
+/// never replaced the file is removed when dropped, and one a crash left behind is skipped by the
+/// scan.
+struct Draft {
+    path: PathBuf,
+    target: PathBuf,
+}
+
+impl Draft {
+    /// Copies `path` beside the file it names, following a symbolic link so the link survives the
+    /// move. The copy takes a name no file there has yet, so a file left by another program or an
+    /// earlier crash is never touched. Its extension is the one `path` was found by, falling back
+    /// to the target's, since a link may be the only name that says the format.
+    fn beside(path: &Path) -> Result<Self> {
+        let target = std::fs::canonicalize(path)
+            .with_context(|| format!("cannot find {}", path.display()))?;
+        let extension = path
+            .extension()
+            .or_else(|| target.extension())
+            .map(|extension| extension.to_string_lossy())
+            .filter(|extension| extension.len() <= DRAFT_EXTENSION)
+            .map_or_else(String::new, |extension| format!(".{extension}"));
+        let mut options = File::options();
+        options.write(true).create_new(true);
+        // On Unix only the owner may read the copy until it takes the file's own mode, so no one
+        // the file keeps out can open it while the audio is copied in. On Linux it also takes the
+        // file's own access ACL, or none, before that mode, so an entry the folder's default ACL
+        // handed it never gains the read the mode's group bits would give it. On Windows no one
+        // else may open the copy while this handle holds it, and it takes the file's own DACL
+        // before any audio reaches it, so the folder's inherited entries never widen who reads
+        // it. On macOS and the BSDs an ACL entry the folder hands new files still reaches it.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            use windows::Win32::Storage::FileSystem::{FILE_GENERIC_WRITE, WRITE_DAC};
+            options
+                .access_mode(FILE_GENERIC_WRITE.0 | WRITE_DAC.0)
+                .share_mode(0);
+        }
+        for _ in 0..DRAFT_TRIES {
+            let serial = DRAFTS.fetch_add(1, Ordering::Relaxed);
+            let draft = target.with_file_name(format!(
+                "{DRAFT_PREFIX}{}-{serial}{extension}",
+                std::process::id()
+            ));
+            let mut copy = match options.open(&draft) {
+                Ok(copy) => copy,
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("cannot make a copy of {}", path.display()));
+                }
+            };
+            let draft = Self {
+                path: draft,
+                target,
+            };
+            File::open(&draft.target)
+                .and_then(|mut original| {
+                    #[cfg(windows)]
+                    carry_dacl(&original, &copy)?;
+                    std::io::copy(&mut original, &mut copy)?;
+                    #[cfg(target_os = "linux")]
+                    mirror_acl(&original, &copy)?;
+                    copy.set_permissions(original.metadata()?.permissions())
+                })
+                .with_context(|| format!("cannot make a copy of {}", path.display()))?;
+            return Ok(draft);
+        }
+        anyhow::bail!("cannot find a free name for a copy of {}", path.display())
+    }
+
+    /// Moves the edited copy over the file. A decoder holding the file open goes on reading the
+    /// replaced one until it closes it.
+    fn replace(self) -> std::io::Result<()> {
+        std::fs::rename(&self.path, &self.target)
+    }
+}
+
+/// Whether `path` names a copy a tag edit made, which a crash may have left beside the file.
+pub(super) fn is_draft(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(DRAFT_PREFIX.as_bytes()))
+}
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.path).ok();
+    }
+}
+
+/// Gives `copy` the POSIX access ACL of `original`, or removes the one it inherited when
+/// `original` has none. A file system without ACLs leaves both as they are.
+#[cfg(target_os = "linux")]
+fn mirror_acl(original: &File, copy: &File) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd as _;
+    const ACCESS: &std::ffi::CStr = c"system.posix_acl_access";
+    let quiet = |error: std::io::Error| match error.raw_os_error() {
+        Some(libc::ENODATA | libc::EOPNOTSUPP) => Ok(()),
+        _ => Err(error),
+    };
+    // SAFETY: both descriptors are open for the duration of the calls, the name is a C string,
+    // and every buffer passed is valid for the length given with it.
+    unsafe {
+        let size = libc::fgetxattr(
+            original.as_raw_fd(),
+            ACCESS.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+        );
+        if size < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::ENODATA) {
+                return quiet(error);
+            }
+            return match libc::fremovexattr(copy.as_raw_fd(), ACCESS.as_ptr()) {
+                0 => Ok(()),
+                _ => quiet(std::io::Error::last_os_error()),
+            };
+        }
+        let mut value = vec![0_u8; size as usize];
+        let size = libc::fgetxattr(
+            original.as_raw_fd(),
+            ACCESS.as_ptr(),
+            value.as_mut_ptr().cast(),
+            value.len(),
+        );
+        if size < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        match libc::fsetxattr(
+            copy.as_raw_fd(),
+            ACCESS.as_ptr(),
+            value.as_ptr().cast(),
+            size as usize,
+            0,
+        ) {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    }
+}
+
+/// Gives `copy` the DACL of `original`, kept apart from the folder's inherited entries when the
+/// file's own is. A volume that keeps no ACLs, such as FAT, has none to carry; any other failure
+/// refuses the copy rather than leave it with the folder's access.
+#[cfg(windows)]
+fn carry_dacl(original: &File, copy: &File) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows::Win32::Foundation::{HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::Security::Authorization::{
+        GetSecurityInfo, SE_FILE_OBJECT, SetSecurityInfo,
+    };
+    use windows::Win32::Security::{
+        ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SE_DACL_PROTECTED,
+        UNPROTECTED_DACL_SECURITY_INFORMATION,
+    };
+    use windows::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+    const FILE_PERSISTENT_ACLS: u32 = 0x8;
+
+    let source = HANDLE(original.as_raw_handle());
+    let mut flags = 0;
+    // SAFETY: both handles are open for the duration of the calls, every out pointer is valid,
+    // and the descriptor GetSecurityInfo allocates, which `dacl` points into, is freed once.
+    unsafe {
+        GetVolumeInformationByHandleW(source, None, None, None, Some(&mut flags), None)?;
+        if flags & FILE_PERSISTENT_ACLS == 0 {
+            return Ok(());
+        }
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        GetSecurityInfo(
+            source,
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            Some(&mut dacl),
+            None,
+            Some(&mut descriptor),
+        )
+        .ok()?;
+        let mut control = 0;
+        let mut revision = 0;
+        let carried = GetSecurityDescriptorControl(descriptor, &mut control, &mut revision)
+            .and_then(|()| {
+                let inheritance = match control & SE_DACL_PROTECTED.0 != 0 {
+                    true => PROTECTED_DACL_SECURITY_INFORMATION,
+                    false => UNPROTECTED_DACL_SECURITY_INFORMATION,
+                };
+                SetSecurityInfo(
+                    HANDLE(copy.as_raw_handle()),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | inheritance,
+                    None,
+                    None,
+                    Some(dacl),
+                    None,
+                )
+                .ok()
+            });
+        LocalFree(Some(HLOCAL(descriptor.0)));
+        Ok(carried?)
+    }
 }
 
 fn leads_with_id3v23(path: &Path) -> bool {
@@ -589,7 +887,7 @@ pub(super) mod tests {
 
         let mut tags = read(&path).unwrap();
         tags.title = "Renamed".to_owned();
-        write(&path, &tags).unwrap();
+        write(&path, &tags, false).unwrap();
 
         let tag = stored(&path);
         assert_eq!(tag.title().as_deref(), Some("Renamed"));
@@ -608,7 +906,7 @@ pub(super) mod tests {
 
         let mut tags = read(&path).unwrap();
         tags.title = "Renamed".to_owned();
-        write(&path, &tags).unwrap();
+        write(&path, &tags, false).unwrap();
 
         assert_eq!(
             stored(&path).get_string(ItemKey::RecordingDate),
@@ -625,11 +923,69 @@ pub(super) mod tests {
 
         let mut tags = read(&path).unwrap();
         tags.date = "2010".to_owned();
-        write(&path, &tags).unwrap();
+        write(&path, &tags, false).unwrap();
 
         assert_eq!(
             stored(&path).get_string(ItemKey::RecordingDate),
             Some("2010")
         );
+    }
+
+    /// Regression for #2203: a save that rewrote the file in place shifted the audio under the
+    /// decoder playing it, which then skipped or blipped.
+    #[test]
+    fn saving_leaves_an_open_file_reading_the_old_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.flac");
+        flac(&path, &["TITLE=Song"]);
+        let before = std::fs::read(&path).unwrap();
+        let mut playing = File::open(&path).unwrap();
+
+        let mut tags = read(&path).unwrap();
+        tags.title = "A much longer title than the one the file had".to_owned();
+        write(&path, &tags, false).unwrap();
+
+        let mut seen = Vec::new();
+        playing.read_to_end(&mut seen).unwrap();
+        assert_eq!(seen, before);
+        assert_eq!(stored(&path).title().as_deref(), Some(tags.title.as_str()));
+        let left: Vec<_> = std::fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["song.flac"]);
+    }
+
+    #[test]
+    fn saving_leaves_a_file_named_like_the_copy_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.flac");
+        let other = root.path().join(".sonora-song.flac");
+        flac(&path, &["TITLE=Song"]);
+        std::fs::write(&other, b"not ours").unwrap();
+
+        let mut tags = read(&path).unwrap();
+        tags.title = "Renamed".to_owned();
+        write(&path, &tags, false).unwrap();
+
+        assert_eq!(std::fs::read(&other).unwrap(), b"not ours");
+        assert_eq!(stored(&path).title().as_deref(), Some("Renamed"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_through_a_link_keeps_the_link() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.flac");
+        let link = root.path().join("link.flac");
+        flac(&path, &["TITLE=Song"]);
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+
+        let mut tags = read(&link).unwrap();
+        tags.title = "Renamed".to_owned();
+        write(&link, &tags, false).unwrap();
+
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(stored(&path).title().as_deref(), Some("Renamed"));
     }
 }

@@ -1038,6 +1038,9 @@ struct StateValues {
     theme_variants: HashMap<String, String>,
     /// The search results the listener chose, newest first, without repeats.
     picks: Vec<Picked>,
+    /// Whether the tag editor puts back the dates of the files it rewrites, as the listener
+    /// last left its checkbox.
+    keep_tag_dates: bool,
 }
 
 impl Default for StateValues {
@@ -1071,6 +1074,7 @@ impl Default for StateValues {
             system_theme: ThemeKind::Dark.id().to_owned(),
             theme_variants: HashMap::new(),
             picks: Vec::new(),
+            keep_tag_dates: false,
         }
     }
 }
@@ -2879,6 +2883,16 @@ impl AppSettings {
         }
         self.values.silenced_requirements.push(slug.to_owned());
         self.schedule_save(cx);
+    }
+
+    /// Whether a tag edit leaves the modification time of the files it rewrites as it was.
+    pub fn keep_tag_dates(&self) -> bool {
+        self.state.keep_tag_dates
+    }
+
+    pub fn set_keep_tag_dates(&mut self, keep: bool, cx: &mut Context<Self>) {
+        self.state.keep_tag_dates = keep;
+        self.schedule_state_save(cx);
     }
 
     pub fn set_startup(&mut self, screen: impl Into<String>, cx: &mut Context<Self>) {
