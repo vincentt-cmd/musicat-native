@@ -9,9 +9,9 @@
 //! whole list against the revision it was read at, so a change made elsewhere in between is
 //! refused rather than overwritten.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
@@ -45,6 +45,8 @@ const ARTWORK_LENGTH: usize = 2048;
 /// The most artists the API keeps for a song, and the most songs for a playlist.
 const ARTISTS: usize = 50;
 const SONGS: usize = 5000;
+/// The most removed rows a session keeps for an Undo, the oldest going first.
+const REMOVED: usize = SONGS;
 
 /// A signed-in session of the Musicat account. Its library is its playlists, which hold songs of
 /// other services only, so the account's own engine plays nothing.
@@ -58,6 +60,7 @@ pub(crate) fn session(account: identity::Account, config: identity::Config) -> P
         account,
         base: config.api,
         rejected: AtomicBool::new(false),
+        removed: Mutex::default(),
     }));
     ProviderSession {
         profile,
@@ -82,7 +85,16 @@ struct Inner {
     /// Whether the sign-in service or the API turned the account's credentials away, which
     /// makes the session stale so the app restores it, or asks for a new sign-in.
     rejected: AtomicBool,
+    /// The rows this account's removals took out, kept so an Undo puts a song back exactly as it
+    /// was, artist ids included, which the page's [`Track`] does not carry.
+    removed: Mutex<Removed>,
 }
+
+/// Rows taken out of the account's playlists, each under its playlist, at most [`REMOVED`].
+/// A row is handed back only for a song shown exactly as the row shows it, which is what an
+/// Undo sends, and is then forgotten.
+#[derive(Default)]
+struct Removed(VecDeque<(Uuid, Row)>);
 
 /// The account's playlists as `GET /playlists` lists them.
 #[derive(Deserialize)]
@@ -169,6 +181,13 @@ impl AccountApi {
     ) -> Result<T> {
         self.send(http()?.request(method, self.url(path)).json(body))
             .await
+    }
+
+    fn removed(&self) -> std::sync::MutexGuard<'_, Removed> {
+        self.0
+            .removed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn url(&self, path: &str) -> String {
@@ -406,8 +425,19 @@ impl MusicApi for AccountApi {
             .iter()
             .map(|id| TrackId::from(id.as_str()))
             .collect();
-        self.rewrite(playlist_id, |rows| Ok(without(rows, &gone)))
-            .await
+        let mut taken = Vec::new();
+        self.rewrite(playlist_id, |rows| {
+            taken = rows
+                .iter()
+                .filter(|row| row.track_id().is_some_and(|id| gone.contains(&id)))
+                .cloned()
+                .collect();
+            Ok(without(rows, &gone))
+        })
+        .await?;
+        let id = playlist_uuid(playlist_id)?;
+        self.removed().keep(id, taken);
+        Ok(())
     }
 
     async fn saved_albums(&self) -> Result<Vec<Album>> {
@@ -460,11 +490,15 @@ impl OutsideInPlaylists for AccountApi {
 
     /// Adds the songs in one write. A song the playlist holds already keeps its place, and the
     /// first song refused stops the list there, with the ones before it still going in.
+    /// A song shown exactly as a row this session removed from the playlist goes back as that
+    /// row, which is how an Undo returns it whole.
     async fn add_songs(&self, playlist_id: &str, tracks: &[Track]) -> Result<()> {
+        let id = playlist_uuid(playlist_id)?;
         let mut rows = Vec::with_capacity(tracks.len());
         let mut refused = None;
         for track in tracks {
-            match Row::of(track) {
+            let kept = self.removed().find(id, track);
+            match kept.map_or_else(|| Row::of(track), Ok) {
                 Ok(row) => rows.push(row),
                 Err(error) => {
                     refused = Some(error);
@@ -473,8 +507,10 @@ impl OutsideInPlaylists for AccountApi {
             }
         }
         if !rows.is_empty() {
+            let back = rows.clone();
             self.rewrite(playlist_id, |held| Ok(appended(held, rows)))
                 .await?;
+            self.removed().forget(id, &back);
         }
         refused.map_or(Ok(()), Err)
     }
@@ -616,9 +652,51 @@ impl Row {
         })
     }
 
+    /// Whether `track` is this row as the playlist's page lists it, leaving out when it was added.
+    fn shows(&self, track: &Track) -> bool {
+        Track {
+            added_at: None,
+            ..track.clone()
+        } == self.track()
+    }
+
     /// Whether two rows are the same song, which a playlist holds once.
     fn same(&self, other: &Self) -> bool {
         self.source == other.source && self.provider_id == other.provider_id
+    }
+}
+
+impl Removed {
+    /// Keeps `rows` as just removed from `playlist`, each in place of any older copy of it.
+    fn keep(&mut self, playlist: Uuid, rows: Vec<Row>) {
+        for row in rows {
+            self.0
+                .retain(|(held, kept)| *held != playlist || !kept.same(&row));
+            self.0.push_back((
+                playlist,
+                Row {
+                    added_at: None,
+                    ..row
+                },
+            ));
+        }
+        while self.0.len() > REMOVED {
+            self.0.pop_front();
+        }
+    }
+
+    /// The row removed from `playlist` that `track` shows exactly, as the page listed it.
+    fn find(&self, playlist: Uuid, track: &Track) -> Option<Row> {
+        self.0
+            .iter()
+            .find(|(held, row)| *held == playlist && row.shows(track))
+            .map(|(_, row)| row.clone())
+    }
+
+    /// Forgets the rows of `playlist` that went back in.
+    fn forget(&mut self, playlist: Uuid, back: &[Row]) {
+        self.0
+            .retain(|(held, kept)| *held != playlist || !back.iter().any(|row| row.same(kept)));
     }
 }
 
@@ -899,6 +977,39 @@ mod tests {
             }
         );
         assert!(!back.track().playable);
+    }
+
+    /// An Undo hands back the removed row whole, artist ids included, but only for the song
+    /// shown as the row was, only in its own playlist, and only once.
+    #[test]
+    fn an_undo_keeps_the_artist_ids_of_the_removed_row() {
+        let playlist = Uuid::from_u128(1);
+        let mut kept = row(SOUNDCLOUD, "293:track/1");
+        kept.artists = vec![Credited {
+            name: "Someone".to_owned(),
+            provider_id: Some("soundcloud:users:42".to_owned()),
+        }];
+        let shown = kept.track();
+        assert_eq!(shown.artist_refs[0].id, None);
+        let mut removed = Removed::default();
+        removed.keep(playlist, vec![kept.clone()]);
+
+        assert_eq!(removed.find(Uuid::from_u128(2), &shown), None);
+        let edited = Track {
+            name: "Other title".to_owned(),
+            ..shown.clone()
+        };
+        assert_eq!(removed.find(playlist, &edited), None);
+        let back = removed.find(playlist, &shown).unwrap();
+        assert_eq!(
+            back,
+            Row {
+                added_at: None,
+                ..kept
+            }
+        );
+        removed.forget(playlist, &[back]);
+        assert_eq!(removed.find(playlist, &shown), None);
     }
 
     #[test]

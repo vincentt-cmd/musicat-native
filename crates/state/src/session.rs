@@ -227,6 +227,11 @@ pub struct Session {
     /// Where the last password change got to, while it runs or after it failed.
     password: Option<PasswordChange>,
     password_task: Option<Task<()>>,
+    /// Counts the restores and sign-ins begun, so a sign-out's retry button, which holds the count
+    /// it was made at, does nothing once a newer credential may have taken the old one's place.
+    sign_ins: u64,
+    /// The sign-out retry toast up now, withdrawn when a sign-in or restore begins.
+    retry_toast: Option<usize>,
 }
 
 /// How long the service gets to end a session after the sign-out here, before it is left to run
@@ -327,6 +332,8 @@ impl Session {
             reopened: false,
             password: None,
             password_task: None,
+            sign_ins: 0,
+            retry_toast: None,
         };
         session.keep_spares();
         // a launch opens only on the identity provider, whatever another provider or a
@@ -1100,6 +1107,7 @@ impl Session {
     }
 
     fn restore_at(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.supersede_retry(cx);
         self.active = Some(index);
         // In offline mode the account is not reached at all. Going online tries it again.
         if self.settings.read(cx).offline_mode() && self.providers[index].stored() {
@@ -1218,6 +1226,7 @@ impl Session {
             return;
         };
         let slug = self.providers[index].slug();
+        self.supersede_retry(cx);
         self.resume = None;
         self.error = None;
         self.awaiting = Some(index);
@@ -1280,6 +1289,7 @@ impl Session {
             log::warn!("session: {slug} cannot carry the app, sign-in refused");
             return;
         }
+        self.supersede_retry(cx);
         self.resume = match &self.state {
             SessionState::SignedIn(profile) => self.active.map(|active| (active, profile.clone())),
             _ => None,
@@ -1664,21 +1674,44 @@ impl Session {
             provider.name()
         );
         let slug = provider.slug();
+        let name = provider.name();
+        let detail = format!("{error:#}");
         let session = cx.entity().downgrade();
-        let toast = Toast::new(Outcome::Failed, "toast-sign-out-failed")
-            .name(provider.name())
-            .detail(format!("{error:#}"))
-            .action("trouble-retry", move |cx| {
-                session
-                    .update(cx, |session, cx| session.forget(slug, cx))
-                    .ok();
-            })
-            .lasting();
         // posted after the sign-out's own event has cleared the account's toasts, or it would
-        // go with them
+        // go with them. The button is bound to the count read here, once the sign-out is over,
+        // so a restore or sign-in begun later leaves it inert and takes the toast down.
         cx.defer(move |cx| {
-            Toasts::post(toast, cx);
+            let Ok(count) = session.read_with(cx, |session, _| session.sign_ins) else {
+                return;
+            };
+            let retry = session.clone();
+            let toast = Toast::new(Outcome::Failed, "toast-sign-out-failed")
+                .name(name)
+                .detail(detail)
+                .action("trouble-retry", move |cx| {
+                    retry
+                        .update(cx, |session, cx| {
+                            if session.sign_ins == count {
+                                session.forget(slug, cx);
+                            }
+                        })
+                        .ok();
+                })
+                .lasting();
+            let id = Toasts::post(toast, cx);
+            session
+                .update(cx, |session, _| session.retry_toast = Some(id))
+                .ok();
         });
+    }
+
+    /// Ends the claim of a sign-out's retry button on the credential it failed to delete, as a
+    /// restore or sign-in begins and may put a new one in its place. Other toasts stay.
+    fn supersede_retry(&mut self, cx: &mut Context<Self>) {
+        self.sign_ins += 1;
+        if let Some(id) = self.retry_toast.take() {
+            Toasts::close(id, cx);
+        }
     }
 
     /// Whether the active provider has an account stored, which is what tells a failed restore
