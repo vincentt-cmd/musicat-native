@@ -124,6 +124,12 @@ jiff = { version = "1.0", default-features = false, features = [
     "tzdb-zoneinfo",
 ] }
 kakasi = "0.1"
+keyring = { version = "3.6", features = [
+    "apple-native",
+    "windows-native",
+    "sync-secret-service",
+    "crypto-rust",
+] }
 ksni = { version = "0.3", default-features = false, features = [
     "async-io",
     "blocking",
@@ -238,6 +244,7 @@ tray-icon = { version = "0.27", default-features = false }
 unic-langid = { version = "0.9", features = ["macros"] }
 unicode-bidi = "0.3"
 unicode-segmentation = "1.13"
+uuid = { version = "1.29", features = ["v4"] }
 ytmusic = { git = "https://github.com/sonorahq/ytmusic-rs", rev = "f625709" }
 
 percent-encoding = "2.3"

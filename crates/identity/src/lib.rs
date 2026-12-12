@@ -7,15 +7,19 @@
 //! and takes the code only from the callback that carries that `state`. The access token is then
 //! shown to the Musicat API's `GET /me`, which answers with the account.
 //!
-//! Nothing is kept on disk yet: the account lasts as long as the run.
+//! A finished sign-in is kept only once [`Account::persist`] is called: its refresh token goes
+//! into this instance's keychain entry, and [`Account::restore`] signs in from it on a later
+//! run. The access token itself never leaves memory.
 
 mod api;
 mod config;
+mod grant;
+mod keep;
 mod loopback;
 mod provider;
 
-use std::sync::OnceLock;
-use std::time::{Duration, SystemTime};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
 use reqwest::Client;
@@ -23,6 +27,7 @@ use tokio::sync::oneshot;
 
 pub use config::{Config, ISSUER};
 
+use grant::Grant;
 use loopback::Listener;
 use provider::{Provider, Secrets};
 
@@ -79,7 +84,8 @@ pub struct Pages {
     pub failed: String,
 }
 
-/// A signed-in Musicat account, as the API and Authentik describe it.
+/// A signed-in Musicat account, as the API and Authentik describe it. Its clones share one set
+/// of tokens, and [`Account::bearer`] hands out a fresh access token.
 #[derive(Clone)]
 pub struct Account {
     /// The account's id in the Musicat API.
@@ -89,8 +95,7 @@ pub struct Account {
     pub name: Option<String>,
     pub username: Option<String>,
     pub email: Option<String>,
-    access_token: String,
-    expires_at: Option<SystemTime>,
+    grant: Arc<Grant>,
 }
 
 /// Prints no field at all, so an account printed into a log never carries its id, name, email
@@ -111,14 +116,6 @@ impl Account {
             .map(|said| said.trim())
             .find(|said| !said.is_empty())
             .unwrap_or(&self.subject)
-    }
-
-    /// The access token for the Musicat API, while it lasts.
-    pub fn access_token(&self) -> Option<&str> {
-        let fresh = self
-            .expires_at
-            .is_none_or(|expires_at| SystemTime::now() < expires_at);
-        fresh.then_some(self.access_token.as_str())
     }
 }
 
@@ -161,7 +158,7 @@ impl Attempt {
     }
 
     /// Waits for the browser to come back, exchanges the code and asks the API who signed in.
-    /// The wait ends with [`Problem::TimedOut`] after the configured time, and with
+    /// Nothing is kept until [`Account::persist`] is called. The wait ends with [`Problem::TimedOut`] after the configured time, and with
     /// [`Problem::Cancelled`] as soon as `cancel` is sent or dropped.
     pub async fn finish(self, pages: Pages, cancel: oneshot::Receiver<()>) -> Result<Account> {
         let Self {
@@ -203,17 +200,10 @@ impl Attempt {
             );
         }
         log::info!("identity: Musicat sign-in succeeded");
-        Ok(Account {
-            id: me.id,
-            subject: claims.sub,
-            name: claims.name,
-            username: claims.preferred_username,
-            email: claims.email,
-            access_token: tokens.access_token,
-            expires_at: tokens
-                .expires_in
-                .map(|seconds| SystemTime::now() + Duration::from_secs(seconds)),
-        })
+        let epoch = config.store.epoch();
+        let refresh_token = tokens.refresh_token.clone();
+        let grant = Grant::new(config, provider, tokens, refresh_token, epoch, false);
+        Ok(Account::new(me.id, claims, grant))
     }
 }
 
@@ -244,18 +234,26 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio::sync::oneshot;
 
-    use super::{Attempt, Config, Pages, Problem, provider};
+    use super::{Account, Attempt, Config, Pages, Problem, keep, provider};
 
-    /// What the fake issuer learned from the authorization request, to check the exchange by.
+    /// What the fake issuer learned from the authorization request, to check the exchange by,
+    /// and how it answers a refresh.
     #[derive(Default)]
     struct Seen {
         challenge: Option<String>,
         exchanged: bool,
+        /// The one refresh token that works. Every refresh rotates it.
+        refresh: Option<String>,
+        refreshes: u32,
+        /// The token endpoint answers 503 to a refresh.
+        down: bool,
+        /// How long a refresh takes to answer.
+        slow: Duration,
     }
 
     /// An issuer and a Musicat API on one loopback port: discovery, token, userinfo and `/me`.
     /// The token endpoint gives out the access token only for a verifier that matches the
-    /// challenge the browser was sent with.
+    /// challenge the browser was sent with, and refreshes only with the newest refresh token.
     async fn fake(seen: Arc<Mutex<Seen>>) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
@@ -284,9 +282,15 @@ mod tests {
                     let mut body = vec![0; length];
                     reader.read_exact(&mut body).await.unwrap();
                     let body = String::from_utf8(body).unwrap();
-                    let bearer =
-                        headers.get("authorization").map(String::as_str) == Some("Bearer access-1");
+                    let bearer = headers
+                        .get("authorization")
+                        .is_some_and(|said| said.starts_with("Bearer access-"));
                     let path = first.split_whitespace().nth(1).unwrap().to_owned();
+                    let form: HashMap<String, String> = Url::parse(&format!("http://x/?{body}"))
+                        .unwrap()
+                        .query_pairs()
+                        .into_owned()
+                        .collect();
                     let (status, json) = match path.as_str() {
                         "/application/o/musicat/.well-known/openid-configuration" => (
                             "200 OK",
@@ -298,37 +302,12 @@ mod tests {
                                 "code_challenge_methods_supported": ["S256"],
                             }),
                         ),
-                        "/token/" => {
-                            let form: HashMap<String, String> =
-                                Url::parse(&format!("http://x/?{body}"))
-                                    .unwrap()
-                                    .query_pairs()
-                                    .into_owned()
-                                    .collect();
-                            let mut seen = seen.lock().unwrap();
-                            let proved = seen.challenge.as_deref()
-                                == Some(provider::challenge(&form["code_verifier"]).as_str());
-                            match proved
-                                && form["code"] == "code-1"
-                                && form["client_id"] == "client-1"
-                            {
-                                true => {
-                                    seen.exchanged = true;
-                                    (
-                                        "200 OK",
-                                        serde_json::json!({
-                                            "access_token": "access-1",
-                                            "token_type": "Bearer",
-                                            "expires_in": 300,
-                                        }),
-                                    )
-                                }
-                                false => (
-                                    "400 Bad Request",
-                                    serde_json::json!({ "error": "invalid_grant" }),
-                                ),
-                            }
+                        "/token/" if form["grant_type"] == "refresh_token" => {
+                            let slow = seen.lock().unwrap().slow;
+                            tokio::time::sleep(slow).await;
+                            refresh(&mut seen.lock().unwrap(), &form)
                         }
+                        "/token/" => exchange(&mut seen.lock().unwrap(), &form),
                         "/userinfo/" if bearer => (
                             "200 OK",
                             serde_json::json!({ "sub": "subject-1", "name": "Ada", "email": "ada@example.com" }),
@@ -357,6 +336,60 @@ mod tests {
         base
     }
 
+    fn exchange(
+        seen: &mut Seen,
+        form: &HashMap<String, String>,
+    ) -> (&'static str, serde_json::Value) {
+        let proved =
+            seen.challenge.as_deref() == Some(provider::challenge(&form["code_verifier"]).as_str());
+        match proved && form["code"] == "code-1" && form["client_id"] == "client-1" {
+            true => {
+                seen.exchanged = true;
+                seen.refresh = Some("refresh-1".to_owned());
+                (
+                    "200 OK",
+                    serde_json::json!({
+                        "access_token": "access-1",
+                        "token_type": "Bearer",
+                        "expires_in": 300,
+                        "refresh_token": "refresh-1",
+                    }),
+                )
+            }
+            false => (
+                "400 Bad Request",
+                serde_json::json!({ "error": "invalid_grant" }),
+            ),
+        }
+    }
+
+    fn refresh(
+        seen: &mut Seen,
+        form: &HashMap<String, String>,
+    ) -> (&'static str, serde_json::Value) {
+        if seen.down {
+            return ("503 Service Unavailable", serde_json::json!({}));
+        }
+        if seen.refresh.as_deref() != Some(form["refresh_token"].as_str()) {
+            return (
+                "400 Bad Request",
+                serde_json::json!({ "error": "invalid_grant" }),
+            );
+        }
+        seen.refreshes += 1;
+        let next = seen.refreshes + 1;
+        seen.refresh = Some(format!("refresh-{next}"));
+        (
+            "200 OK",
+            serde_json::json!({
+                "access_token": format!("access-{next}"),
+                "token_type": "Bearer",
+                "expires_in": 300,
+                "refresh_token": format!("refresh-{next}"),
+            }),
+        )
+    }
+
     fn config(base: &str, wait: Duration) -> Config {
         let _ = rustls::crypto::ring::default_provider().install_default();
         Config {
@@ -364,6 +397,7 @@ mod tests {
             client_id: "client-1".to_owned(),
             api: base.to_owned(),
             wait,
+            store: keep::Store::memory(),
         }
     }
 
@@ -381,12 +415,41 @@ mod tests {
         let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
         assert_eq!(query["code_challenge_method"], "S256");
         assert_eq!(query["response_type"], "code");
+        assert!(
+            query["scope"]
+                .split(' ')
+                .any(|scope| scope == "offline_access")
+        );
         seen.lock().unwrap().challenge = Some(query["code_challenge"].clone());
         (query["redirect_uri"].clone(), query["state"].clone())
     }
 
     async fn visit(url: String) -> reqwest::StatusCode {
         reqwest::get(url).await.unwrap().status()
+    }
+
+    /// A whole browser sign-in against the fake issuer, kept in the config's store.
+    async fn kept(seen: &Arc<Mutex<Seen>>) -> (Config, Account) {
+        let base = fake(seen.clone()).await;
+        let config = config(&base, Duration::from_secs(10));
+        let attempt = Attempt::begin(config.clone()).await.unwrap();
+        let (redirect, state) = browse(&attempt, seen);
+        let (_cancel, cancelled) = oneshot::channel();
+        let finished = tokio::spawn(attempt.finish(pages(), cancelled));
+        visit(format!("{redirect}?code=code-1&state={state}")).await;
+        let account = finished.await.unwrap().unwrap();
+        assert_eq!(Account::stored_id(&config), None, "finish keeps nothing");
+        account.persist(&config).unwrap();
+        (config, account)
+    }
+
+    fn kept_token(config: &Config) -> Option<String> {
+        config
+            .store
+            .read()
+            .unwrap()
+            .1
+            .map(|record| record.refresh_token)
     }
 
     #[tokio::test]
@@ -410,23 +473,12 @@ mod tests {
         let account = finished.await.unwrap().unwrap();
         assert_eq!(account.id, "account-1");
         assert_eq!(account.label(), "Ada");
-        assert_eq!(account.access_token(), Some("access-1"));
+        assert_eq!(account.bearer().await.unwrap(), "access-1");
         assert!(seen.lock().unwrap().exchanged);
         // the listener is gone with the attempt
         assert!(reqwest::get(redirect).await.is_err());
-    }
 
-    #[test]
-    fn a_printed_account_carries_nothing_that_identifies_it() {
-        let account = super::Account {
-            id: "account-1".to_owned(),
-            subject: "subject-1".to_owned(),
-            name: Some("Ada".to_owned()),
-            username: Some("ada".to_owned()),
-            email: Some("ada@example.com".to_owned()),
-            access_token: "access-1".to_owned(),
-            expires_at: None,
-        };
+        // a printed account carries nothing that identifies it
         let printed = format!("{account:?}");
         for secret in [
             "account-1",
@@ -434,9 +486,92 @@ mod tests {
             "Ada",
             "ada@example.com",
             "access-1",
+            "refresh-1",
         ] {
             assert!(!printed.contains(secret), "{secret} was printed");
         }
+    }
+
+    /// The kept sign-in comes back on the next run with its refresh token rotated, and only
+    /// for the issuer, client and API it was issued for.
+    #[tokio::test]
+    async fn a_kept_sign_in_is_restored_with_a_rotated_refresh_token() {
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let (config, _) = kept(&seen).await;
+        assert_eq!(Account::stored_id(&config).as_deref(), Some("account-1"));
+        let other = Config {
+            client_id: "client-2".to_owned(),
+            ..config.clone()
+        };
+        assert_eq!(Account::stored_id(&other), None);
+        assert!(Account::restore(&other).await.unwrap().is_none());
+
+        let restored = Account::restore(&config).await.unwrap().unwrap();
+        assert_eq!(
+            (restored.id.as_str(), restored.label()),
+            ("account-1", "Ada")
+        );
+        assert_eq!(restored.bearer().await.unwrap(), "access-2");
+        assert_eq!(kept_token(&config).as_deref(), Some("refresh-2"));
+
+        // overlapping calls on an expired token spend the refresh token once
+        restored.grant.expire();
+        let (a, b) = tokio::join!(restored.bearer(), restored.bearer());
+        assert_eq!(
+            (a.unwrap(), b.unwrap()),
+            ("access-3".into(), "access-3".into())
+        );
+        assert_eq!(seen.lock().unwrap().refreshes, 2);
+        assert_eq!(kept_token(&config).as_deref(), Some("refresh-3"));
+    }
+
+    /// An outage keeps the sign-in for a later try. The issuer refusing the refresh token
+    /// removes it.
+    #[tokio::test]
+    async fn an_outage_keeps_the_sign_in_and_a_refusal_forgets_it() {
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let (config, account) = kept(&seen).await;
+
+        seen.lock().unwrap().down = true;
+        let error = Account::restore(&config).await.unwrap_err();
+        assert_eq!(Problem::of(&error), Some(Problem::Unreachable));
+        account.grant.expire();
+        let error = account.bearer().await.unwrap_err();
+        assert_eq!(Problem::of(&error), Some(Problem::Unreachable));
+        assert_eq!(kept_token(&config).as_deref(), Some("refresh-1"));
+
+        {
+            let mut issuer = seen.lock().unwrap();
+            issuer.down = false;
+            issuer.refresh = Some("revoked".to_owned());
+        }
+        let error = account.bearer().await.unwrap_err();
+        assert_eq!(Problem::of(&error), Some(Problem::Refused));
+        assert_eq!(Account::stored_id(&config), None);
+        assert!(Account::restore(&config).await.unwrap().is_none());
+    }
+
+    /// A refresh still out when the person signs out lands after it, and neither keeps its
+    /// rotated token nor hands out its access token.
+    #[tokio::test]
+    async fn a_refresh_that_lands_after_sign_out_keeps_nothing() {
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let (config, account) = kept(&seen).await;
+        seen.lock().unwrap().slow = Duration::from_millis(300);
+        account.grant.expire();
+        let refreshing = tokio::spawn({
+            let account = account.clone();
+            async move { account.bearer().await }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        Account::forget(&config).unwrap();
+
+        let error = refreshing.await.unwrap().unwrap_err();
+        assert_eq!(Problem::of(&error), Some(Problem::Refused));
+        assert_eq!(seen.lock().unwrap().refreshes, 1, "the refresh did land");
+        assert_eq!(kept_token(&config), None);
+        assert!(account.bearer().await.is_err());
+        assert!(account.persist(&config).is_err());
     }
 
     #[tokio::test]

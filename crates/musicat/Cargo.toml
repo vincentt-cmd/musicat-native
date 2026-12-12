@@ -10,6 +10,7 @@ async-trait.workspace = true
 bytes.workspace = true
 engine.workspace = true
 http-body.workspace = true
+identity.workspace = true
 jiff.workspace = true
 lofty.workspace = true
 log.workspace = true
@@ -22,6 +23,7 @@ serde_json.workspace = true
 sha2.workspace = true
 sound.workspace = true
 tokio.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 logic.workspace = true

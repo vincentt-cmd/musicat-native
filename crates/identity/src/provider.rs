@@ -12,8 +12,12 @@ use serde::Deserialize;
 
 use crate::Problem;
 
-/// What the browser is asked to let Musicat see: who the account is, its name and its email.
-const SCOPES: &str = "openid profile email";
+/// What the browser is asked to let Musicat see: who the account is, its name and its email,
+/// and a refresh token so the sign-in outlasts the run.
+const SCOPES: &str = "openid profile email offline_access";
+/// The errors with which the token endpoint says a refresh token will never work again. Any
+/// other answer may pass, so the kept sign-in survives it.
+const ENDED: [&str; 3] = ["invalid_grant", "invalid_client", "unauthorized_client"];
 
 /// The endpoints the issuer's discovery document names.
 pub(crate) struct Provider {
@@ -29,7 +33,7 @@ pub(crate) struct Secrets {
     pub(crate) verifier: String,
 }
 
-/// The issuer's answer to the code exchange.
+/// The issuer's answer to the code exchange or a refresh.
 #[derive(Deserialize)]
 pub(crate) struct Tokens {
     pub(crate) access_token: String,
@@ -37,6 +41,10 @@ pub(crate) struct Tokens {
     token_type: String,
     #[serde(default)]
     pub(crate) expires_in: Option<u64>,
+    /// A new refresh token. An issuer that rotates them sends one with every refresh, and the
+    /// one it replaces stops working.
+    #[serde(default)]
+    pub(crate) refresh_token: Option<String>,
 }
 
 /// The account as the issuer describes it to the holder of its access token.
@@ -178,10 +186,46 @@ impl Provider {
             .await
             .context("cannot read the issued tokens")
             .context(Problem::Refused)?;
-        if tokens.access_token.is_empty() || !tokens.token_type.eq_ignore_ascii_case("bearer") {
-            return Err(anyhow!("the issuer sent no bearer access token").context(Problem::Refused));
+        tokens.checked().context(Problem::Refused)
+    }
+
+    /// Trades a refresh token for fresh tokens. The answer carries [`Problem::Refused`] only
+    /// when the issuer says the refresh token will never work again, and
+    /// [`Problem::Unreachable`] for anything that may pass, so only the first ends a kept
+    /// sign-in.
+    pub(crate) async fn refresh(
+        &self,
+        http: &Client,
+        client_id: &str,
+        refresh_token: &str,
+    ) -> Result<Tokens> {
+        let response = http
+            .post(self.token.clone())
+            .header(ACCEPT, "application/json")
+            .form(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", client_id),
+                ("refresh_token", refresh_token),
+            ])
+            .send()
+            .await
+            .context("cannot reach the Musicat sign-in service")
+            .context(Problem::Unreachable)?;
+        let status = response.status();
+        if !status.is_success() {
+            let said = response.json::<Refusal>().await.ok();
+            let problem = match ended(status, said.as_ref()) {
+                true => Problem::Refused,
+                false => Problem::Unreachable,
+            };
+            return Err(refused("the refresh", status, said).context(problem));
         }
-        Ok(tokens)
+        let tokens: Tokens = response
+            .json()
+            .await
+            .context("cannot read the refreshed tokens")
+            .context(Problem::Unreachable)?;
+        tokens.checked().context(Problem::Unreachable)
     }
 
     /// The account's claims, as the issuer gives them for `access_token`.
@@ -205,6 +249,17 @@ impl Provider {
             .context(Problem::Refused)?;
         anyhow::ensure!(!claims.sub.is_empty(), Problem::Refused);
         Ok(claims)
+    }
+}
+
+impl Tokens {
+    /// The tokens, once they hold a bearer access token.
+    fn checked(self) -> Result<Self> {
+        anyhow::ensure!(
+            !self.access_token.is_empty() && self.token_type.eq_ignore_ascii_case("bearer"),
+            "the issuer sent no bearer access token"
+        );
+        Ok(self)
     }
 }
 
@@ -232,6 +287,19 @@ fn random() -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
+/// Whether the token endpoint's refusal says the refresh token is dead for good, rather than an
+/// outage or a hiccup that a later try gets past.
+fn ended(status: StatusCode, said: Option<&Refusal>) -> bool {
+    match said {
+        Some(refusal) => {
+            status.is_client_error()
+                && status != StatusCode::TOO_MANY_REQUESTS
+                && ENDED.contains(&refusal.error.as_str())
+        }
+        None => status == StatusCode::UNAUTHORIZED,
+    }
+}
+
 fn refused(what: &str, status: StatusCode, said: Option<Refusal>) -> anyhow::Error {
     match said {
         Some(Refusal {
@@ -245,7 +313,9 @@ fn refused(what: &str, status: StatusCode, said: Option<Refusal>) -> anyhow::Err
 
 #[cfg(test)]
 mod tests {
-    use super::{Discovery, Provider};
+    use reqwest::StatusCode;
+
+    use super::{Discovery, Provider, Refusal, ended};
 
     const ISSUER: &str = "https://auth.example/application/o/musicat/";
 
@@ -273,5 +343,35 @@ mod tests {
         assert!(
             Provider::from_document(document(ISSUER, token, Some(&["plain"])), ISSUER).is_err()
         );
+    }
+
+    /// Only the issuer saying the refresh token is dead ends a kept sign-in. An outage, a rate
+    /// limit or a refusal it does not explain keeps it for the next try.
+    #[test]
+    fn only_a_dead_refresh_token_ends_the_sign_in() {
+        let said = |error: &str| Refusal {
+            error: error.to_owned(),
+            error_description: None,
+        };
+        assert!(ended(StatusCode::BAD_REQUEST, Some(&said("invalid_grant"))));
+        assert!(ended(
+            StatusCode::UNAUTHORIZED,
+            Some(&said("invalid_client"))
+        ));
+        assert!(ended(StatusCode::UNAUTHORIZED, None));
+        assert!(!ended(StatusCode::BAD_REQUEST, None));
+        assert!(!ended(
+            StatusCode::BAD_REQUEST,
+            Some(&said("invalid_request"))
+        ));
+        assert!(!ended(
+            StatusCode::TOO_MANY_REQUESTS,
+            Some(&said("invalid_grant"))
+        ));
+        assert!(!ended(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Some(&said("invalid_grant"))
+        ));
+        assert!(!ended(StatusCode::SERVICE_UNAVAILABLE, None));
     }
 }

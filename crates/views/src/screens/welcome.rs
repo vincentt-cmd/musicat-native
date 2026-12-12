@@ -5,9 +5,10 @@
 //! straight into the library and signing out comes back here. The account it opens is the first
 //! provider's that takes invites, so the view never names a provider.
 //!
-//! Under the form, when this run is configured for it, Continue in browser signs in to the
-//! Musicat account through the system browser and shows the account the Musicat API answers
-//! with. That sign-in is `state::Account`'s and does not open the library yet.
+//! A run configured for the Musicat account signed in through the system browser has that
+//! account in place of the invite-taking provider. The right half then holds only a heading and
+//! Continue in browser, which signs in through the same session and opens the browser on the
+//! address the sign-in asks for.
 
 use gpui::Focusable as _;
 use gpui::accesskit::Role;
@@ -17,12 +18,10 @@ use gpui::{
     SharedString, Window, div, img, px, relative,
 };
 use i18n::t;
-use music::{Declined, Invite, SignIn, SignInProblem};
-use state::{Account, AccountProblem, AccountState, Failure, Session, SessionEvent, Sonora};
+use music::{Declined, Invite, SignIn, SignInProblem, SignInPrompt};
+use state::{Failure, Session, SessionEvent, SessionState};
 use ui::ActiveTheme as _;
-use ui::{
-    Button, Fact, Field, Form, InfoCard, Input, LEADING, Room, Scrollbar, Scroller, Separator, Text,
-};
+use ui::{Button, Field, Form, Input, LEADING, Room, Scrollbar, Scroller, Text};
 
 use super::login::LoginView;
 use crate::chrome::Chrome;
@@ -38,11 +37,14 @@ const COLUMN: Pixels = px(360.);
 
 pub struct WelcomeView {
     session: Entity<Session>,
-    /// The Musicat account signed in through the browser.
-    account: Entity<Account>,
-    /// The provider the form signs in to and makes accounts on: the first that takes invites.
-    /// With none, the welcome is Sonora's own sign-in screen.
+    /// The provider the welcome signs in to: the Musicat account signed in through the browser,
+    /// or else the first that takes invites. With none, the welcome is Sonora's own sign-in
+    /// screen.
     slug: Option<&'static str>,
+    /// Whether `slug` signs in through the system browser, which leaves the form out.
+    browser: bool,
+    /// The address the browser was last opened on, so a prompt redrawn is not opened twice.
+    opened: Option<String>,
     /// Sonora's own sign-in screen, shown only when no provider takes invites. With Musicat
     /// there, no other provider or the music folders open the app without its account.
     others: Entity<LoginView>,
@@ -62,16 +64,26 @@ pub struct WelcomeView {
 impl WelcomeView {
     pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
         let id = cx.entity_id();
-        cx.observe(&session, |_, _, cx| cx.notify()).detach();
-        let account = Sonora::global(cx).account.clone();
-        cx.observe(&account, |_, _, cx| cx.notify()).detach();
+        cx.observe(&session, |this, _, cx| {
+            this.open_browser(cx);
+            cx.notify();
+        })
+        .detach();
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
-        let slug = session
-            .read(cx)
-            .providers()
-            .find(|info| info.invites)
-            .map(|info| info.slug);
+        let (slug, browser) = {
+            let providers: Vec<_> = session.read(cx).providers().collect();
+            match providers.iter().find(|info| info.browser) {
+                Some(info) => (Some(info.slug), true),
+                None => (
+                    providers
+                        .iter()
+                        .find(|info| info.invites)
+                        .map(|info| info.slug),
+                    false,
+                ),
+            }
+        };
         let others = cx.new(|cx| LoginView::new(session.clone(), cx));
         let email = cx.new(|cx| Input::new("", cx).name("welcome-email"));
         let password = cx.new(|cx| Input::new("", cx).name("welcome-password").masked());
@@ -100,8 +112,9 @@ impl WelcomeView {
         .detach();
         Self {
             session,
-            account,
             slug,
+            browser,
+            opened: None,
             others,
             joining: false,
             email,
@@ -139,10 +152,43 @@ impl WelcomeView {
         empty.is_empty()
     }
 
-    /// Whether a sign-in is under way, through the form or through the browser, so neither
-    /// starts while the other runs.
+    /// Whether a sign-in is under way, so another does not start while it runs.
     fn busy(&self, cx: &App) -> bool {
-        self.session.read(cx).is_pending() || self.account.read(cx).waiting()
+        self.session.read(cx).is_pending()
+    }
+
+    /// Opens the system browser on the address the browser sign-in asks for, once per address.
+    fn open_browser(&mut self, cx: &mut Context<Self>) {
+        if !self.browser {
+            return;
+        }
+        let session = self.session.read(cx);
+        let ours = session
+            .providers()
+            .any(|info| info.pending && Some(info.slug) == self.slug);
+        let url = match session.state() {
+            SessionState::Authorizing(Some(SignInPrompt::Url(url))) if ours => url.clone(),
+            _ => return,
+        };
+        if self.opened.as_ref() == Some(&url) {
+            return;
+        }
+        cx.open_url(&url);
+        self.opened = Some(url);
+    }
+
+    /// Signs in to the Musicat account through the system browser, through the session.
+    fn continue_in_browser(&mut self, cx: &mut Context<Self>) {
+        let Some(slug) = self.slug else {
+            return;
+        };
+        if self.busy(cx) {
+            return;
+        }
+        self.signed_here = true;
+        self.opened = None;
+        self.session
+            .update(cx, |session, cx| session.sign_in(slug, SignIn::Default, cx));
     }
 
     /// Whether an invite already made the account, so trying again only signs in and never
@@ -231,6 +277,9 @@ impl WelcomeView {
             .providers()
             .find(|info| info.slug == slug)?
             .error?;
+        if self.browser {
+            return Some(alert("welcome-failure", browser_problem(&failure), cx));
+        }
         if let Some(declined) = &failure.declined {
             return Some(alert("welcome-failure", declined_words(declined), cx));
         }
@@ -244,8 +293,11 @@ impl WelcomeView {
     fn heading(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let (title, intro) = match self.joining {
-            true => (t!("welcome-join-title"), t!("welcome-join-intro")),
-            false => (t!("welcome-title"), t!("welcome-intro")),
+            true => (t!("welcome-join-title"), Some(t!("welcome-join-intro"))),
+            false => (
+                t!("welcome-title"),
+                (!self.browser).then(|| t!("welcome-intro")),
+            ),
         };
         div()
             .flex()
@@ -263,13 +315,15 @@ impl WelcomeView {
                     .line_height(relative(1.15))
                     .child(title),
             )
-            .child(
-                div()
-                    .text_size(theme.text(Text::Body))
-                    .line_height(relative(LEADING))
-                    .text_color(theme.muted_foreground)
-                    .child(intro),
-            )
+            .when_some(intro, |this, intro| {
+                this.child(
+                    div()
+                        .text_size(theme.text(Text::Body))
+                        .line_height(relative(LEADING))
+                        .text_color(theme.muted_foreground)
+                        .child(intro),
+                )
+            })
     }
 
     /// The fields, the error if there is one, and the button that sends them.
@@ -329,125 +383,57 @@ impl WelcomeView {
             )
     }
 
-    /// Continue in browser, under an "or" rule: the button, what the browser is waiting on, why
-    /// the last attempt failed, or the account it signed in to. Nothing when this run has no
-    /// client id configured, or on the invite form.
-    fn browser(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let account = self.account.read(cx);
-        if self.joining || !account.offered() {
-            return None;
-        }
-        let state = account.state().clone();
-        let pending = self.session.read(cx).is_pending();
+    /// Continue in browser and what stands under it: what the browser is waiting on with a way
+    /// to cancel, or why the last attempt failed with a way to try again.
+    fn browser(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tint = cx.theme().muted_foreground;
-        let start = Button::new("welcome-browser")
-            .outline()
-            .large()
-            .w_full()
-            .icon("icons/external-link.svg")
-            .label(t!("welcome-browser"))
-            .disabled(pending)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.account.update(cx, |account, cx| account.sign_in(cx));
-            }));
-        let body = match state {
-            AccountState::Idle => start.into_any_element(),
-            AccountState::Failed(problem) => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(alert(
-                    "welcome-browser-failure",
-                    browser_problem(problem),
-                    cx,
-                ))
-                .child(start)
-                .into_any_element(),
-            AccountState::Waiting => {
-                let note = t!("welcome-browser-note");
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        Button::new("welcome-browser")
-                            .outline()
-                            .large()
-                            .w_full()
-                            .icon("icons/external-link.svg")
-                            .label(t!("welcome-browser-waiting"))
-                            .disabled(true),
-                    )
-                    .child(
-                        div()
-                            .id("welcome-browser-note")
-                            .role(Role::Status)
-                            .aria_label(note.clone())
-                            .text_size(cx.theme().text(Text::Small))
-                            .line_height(relative(LEADING))
-                            .text_color(tint)
-                            .child(note),
-                    )
-                    .child(
-                        Button::new("welcome-browser-cancel")
-                            .ghost()
-                            .small()
-                            .tint(tint)
-                            .label(t!("common-cancel"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.account.update(cx, |account, cx| account.cancel(cx));
-                            })),
-                    )
-                    .into_any_element()
-            }
-            AccountState::SignedIn(signed) => {
-                let mut card = InfoCard::new(t!("welcome-account-title"))
-                    .spoken("welcome-account")
-                    .action(
-                        Button::new("welcome-account-sign-out")
-                            .ghost()
-                            .small()
-                            .icon("icons/log-out.svg")
-                            .label(t!("welcome-account-sign-out"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.account.update(cx, |account, cx| account.sign_out(cx));
-                            })),
-                    )
-                    .child(
-                        Fact::new(t!("welcome-account-name"), signed.label().to_owned())
-                            .spoken("welcome-account-name"),
-                    );
-                if let Some(email) = signed.email.clone() {
-                    card = card.child(
-                        Fact::new(t!("welcome-account-email"), email)
-                            .spoken("welcome-account-email")
-                            .striped(true),
-                    );
-                }
-                card = card
-                    .child(
-                        Fact::new(t!("welcome-account-id"), signed.id).spoken("welcome-account-id"),
-                    )
-                    .child(
-                        div()
-                            .text_size(cx.theme().text(Text::Small))
-                            .line_height(relative(LEADING))
-                            .text_color(tint)
-                            .child(t!("welcome-account-note")),
-                    );
-                card.into_any_element()
-            }
+        let busy = self.busy(cx);
+        let waiting = matches!(self.session.read(cx).state(), SessionState::Authorizing(_));
+        let failure = self.failure(cx);
+        let label = match (busy, failure.is_some()) {
+            (true, _) => t!("welcome-browser-waiting"),
+            (false, true) => t!("welcome-browser-retry"),
+            (false, false) => t!("welcome-browser"),
         };
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .mt_4()
-                .child(Separator::horizontal().label(t!("login-or")))
-                .child(body)
-                .into_any_element(),
-        )
+        let note = t!("welcome-browser-note");
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(failure.filter(|_| !busy))
+            .child(
+                Button::new("welcome-browser")
+                    .primary()
+                    .large()
+                    .w_full()
+                    .icon("icons/external-link.svg")
+                    .label(label)
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.continue_in_browser(cx))),
+            )
+            .when(waiting, |this| {
+                this.child(
+                    div()
+                        .id("welcome-browser-note")
+                        .role(Role::Status)
+                        .aria_label(note.clone())
+                        .text_size(cx.theme().text(Text::Small))
+                        .line_height(relative(LEADING))
+                        .text_color(tint)
+                        .child(note),
+                )
+                .child(
+                    Button::new("welcome-browser-cancel")
+                        .ghost()
+                        .small()
+                        .tint(tint)
+                        .label(t!("common-cancel"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.session
+                                .update(cx, |session, cx| session.cancel_sign_in(cx));
+                        })),
+                )
+            })
     }
 
     /// The link under the form to the other form, signing in or joining with an invite.
@@ -527,9 +513,12 @@ impl Render for WelcomeView {
                                     .w_full()
                                     .max_w(COLUMN)
                                     .child(self.heading(cx))
-                                    .child(self.form(busy, cx))
-                                    .children(self.browser(cx))
-                                    .child(self.links(busy, cx)),
+                                    .map(|this| match self.browser {
+                                        true => this.child(self.browser(cx)),
+                                        false => this
+                                            .child(self.form(busy, cx))
+                                            .child(self.links(busy, cx)),
+                                    }),
                             ),
                     ),
                 ),
@@ -554,14 +543,16 @@ fn alert(id: &'static str, words: SharedString, cx: &App) -> AnyElement {
 }
 
 /// What to tell the person about a browser sign-in that ended without an account.
-fn browser_problem(problem: Option<AccountProblem>) -> SharedString {
-    match problem {
-        Some(AccountProblem::Declined) => t!("welcome-browser-declined"),
-        Some(AccountProblem::TimedOut) => t!("welcome-browser-timed-out"),
-        Some(AccountProblem::Refused) => t!("welcome-browser-refused"),
-        Some(AccountProblem::Unreachable) => t!("welcome-browser-unreachable"),
-        Some(AccountProblem::Rejected) => t!("welcome-browser-rejected"),
-        Some(AccountProblem::Cancelled) | None => t!("welcome-browser-failed"),
+fn browser_problem(failure: &Failure) -> SharedString {
+    if failure.offline() {
+        return t!("welcome-browser-unreachable");
+    }
+    match failure.problem {
+        Some(SignInProblem::Cancelled) => t!("welcome-browser-declined"),
+        Some(SignInProblem::Refused) => t!("welcome-browser-refused"),
+        Some(SignInProblem::Network) => t!("welcome-browser-unreachable"),
+        Some(SignInProblem::Credentials) => t!("welcome-browser-rejected"),
+        _ => t!("welcome-browser-failed"),
     }
 }
 

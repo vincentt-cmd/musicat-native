@@ -7,6 +7,9 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
+instance.workspace = true
+# The OS keychain: Credential Manager, the macOS keychain and the Secret Service.
+keyring.workspace = true
 log.workspace = true
 reqwest.workspace = true
 ring.workspace = true

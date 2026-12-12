@@ -1,4 +1,3 @@
-mod account;
 mod ahead;
 mod ai_filter;
 mod artist;
@@ -61,7 +60,6 @@ mod vault;
 mod wake;
 mod window_shape;
 
-pub use account::{Account, AccountState};
 pub use ahead::{Ahead, Peek, Spot};
 pub use ai_filter::AiFilter;
 pub use artist::{ArtistDetail, ArtistDetailEvent, OutsidePage, ProfileCheck};
@@ -80,8 +78,6 @@ pub use folder::FolderShuffle;
 pub use genre::{BrowsePage, GenreDetails, Genres};
 pub use history::{History, HistoryState};
 pub use home::Home;
-/// Why a browser sign-in to the Musicat account did not finish.
-pub use identity::Problem as AccountProblem;
 pub use library::{
     Addition, CoverEdit, Leaving, Library, LibraryEvent, LibraryPart, LibraryState, Problem,
     QueuePlan, Ready, Shelf, cover_problem,
@@ -308,8 +304,6 @@ pub(crate) fn settled<T>(result: Result<T>, cx: &mut gpui::App) -> std::result::
 
 pub struct Sonora {
     pub session: Entity<Session>,
-    /// The Musicat account signed in through the browser, apart from the provider session.
-    pub account: Entity<Account>,
     /// Reads the page of the link the pointer rests on before it is pressed.
     pub ahead: Entity<Ahead>,
     pub control: Entity<Control>,
@@ -554,9 +548,7 @@ pub fn init(
         cx,
     );
 
-    let account = cx.new(|_| Account::default());
     cx.set_global(Sonora {
-        account,
         ahead,
         sponsorblock,
         ai_filter,

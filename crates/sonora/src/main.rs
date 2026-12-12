@@ -126,6 +126,17 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // A build that names the Musicat client signs in to the Musicat account in the browser. A
+    // client it names but cannot use stops the launch rather than falling back to the legacy
+    // sign-in and whatever account that one kept.
+    let browser = match identity::Config::configured() {
+        Ok(config) => config,
+        Err(error) => {
+            log::error!("sonora: cannot configure the musicat sign-in: {error:#}");
+            eprintln!("sonora: cannot configure the musicat sign-in: {error:#}");
+            return ExitCode::FAILURE;
+        }
+    };
 
     let app = gpui_platform::application()
         .with_assets(assets::Assets)
@@ -148,6 +159,11 @@ fn main() -> ExitCode {
             spotify::SpotifyProvider::from_env()
                 .with_browser_confirmation(|| i18n::t!("login-browser-confirmed").to_string()),
         );
+        // the browser account leaves the legacy project and its lyrics out
+        let musicat: Arc<dyn music::MusicProvider> = match browser.clone() {
+            Some(config) => Arc::new(musicat::BrowserProvider::new(config, browser_pages)),
+            None => Arc::new(musicat::MusicatProvider::new()),
+        };
         let providers: Vec<Arc<dyn music::MusicProvider>> = vec![
             Arc::new(youtube::YouTubeProvider::new()),
             spotify.clone(),
@@ -155,7 +171,7 @@ fn main() -> ExitCode {
             Arc::new(tidal::TidalProvider::new()),
             Arc::new(deezer::DeezerProvider::new()),
             Arc::new(jellyfin::JellyfinProvider::new()),
-            Arc::new(musicat::MusicatProvider::new()),
+            musicat,
             Arc::new(plex::PlexProvider::new()),
             Arc::new(subsonic::SubsonicProvider::new()),
         ];
@@ -167,11 +183,10 @@ fn main() -> ExitCode {
             storage::Cache::standard(),
         ));
         let lyrics_http = music::tls::client();
-        let lyrics: Vec<Arc<dyn LyricsProvider>> = vec![
+        let mut lyrics: Vec<Arc<dyn LyricsProvider>> = vec![
             Arc::new(local::LocalLyrics),
             Arc::new(subsonic::SubsonicLyrics::new()),
             Arc::new(jellyfin::JellyfinLyrics::new()),
-            Arc::new(musicat::MusicatLyrics::new()),
             Arc::new(plex::PlexLyrics::new()),
             Arc::new(spotify.lyrics()),
             Arc::new(youtube::YouTubeLyrics::new()),
@@ -180,6 +195,12 @@ fn main() -> ExitCode {
             Arc::new(lyric_sources::kugou::Kugou::new(lyrics_http.clone())),
             Arc::new(lyric_sources::netease::NetEase::new(lyrics_http)),
         ];
+        // the browser account keeps its tracks from other sources but never reads the legacy
+        // sign-in to ask
+        lyrics.insert(
+            3,
+            Arc::new(musicat::MusicatLyrics::new().browser(browser.is_some())),
+        );
         state::init(cx, io, database, providers, local_provider, lyrics);
         #[cfg(target_os = "windows")]
         state::install_rounded_window_hook(set_corner_preference, cx);
@@ -331,6 +352,15 @@ fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
     THUMBNAILS
         .iter()
         .find_map(|thumbnail| thumbnail(cover, edge))
+}
+
+/// The text of the pages the browser lands on when a Musicat sign-in comes back, in the app's
+/// language at that moment.
+fn browser_pages() -> identity::Pages {
+    identity::Pages {
+        done: i18n::t!("login-browser-confirmed").to_string(),
+        failed: i18n::t!("login-browser-unfinished").to_string(),
+    }
 }
 
 /// The page a link opens on, for the kinds of link that open a page.
