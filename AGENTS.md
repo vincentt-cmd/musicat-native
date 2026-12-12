@@ -28,6 +28,8 @@ crates/
   lyric-sources/
               the standalone lyrics sources: LRCLIB, NetEase, Kugou and lrc.red
   artwork/    public cover lookup and upload for a track whose own art cannot be shared
+  identity/   the Musicat account's browser sign-in: OIDC with PKCE over a loopback listener, and
+              the Musicat API's `GET /me` (no GPUI)
   probe/      ignored live tests against real accounts, and the lyrics probing examples
   storage/    the state.sqlite and cache.sqlite paths, schema and connection setup
   instance/   which Musicat this process is: the folder, instance pipe and keychain names
@@ -49,6 +51,7 @@ sonora → views → state → logic → lyrics → music → sound
          sonora → lyric-sources → lyrics
          providers, state, views → lyrics
          state → artwork → music
+         state → identity
          spotify → soloist → music
          spotify → spotifyapis
          state, views → soloist, scrobble → music

@@ -3509,6 +3509,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "913a7d294ad056474749152107309fdee3ec17d2482d1ab70fdc61a81c64b9a3"
 
 [[package]]
+name = "identity"
+version = "0.52.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "log",
+ "reqwest 0.13.5",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "idna"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7569,6 +7584,7 @@ dependencies = [
  "gpui",
  "i18n",
  "icons",
+ "identity",
  "image",
  "instance",
  "jiff",
